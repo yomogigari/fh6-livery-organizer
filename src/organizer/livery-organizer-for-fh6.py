@@ -1262,6 +1262,12 @@ class LiveryRecord:
     # Livery ID由来の接尾辞を付けて別カードとして保持します。
     ui_key: str = ""
 
+    # 作成者のまとめ（名前が変わった作成者を同じ人として扱う）の代表名と、同じ人の名前の一覧。
+    # 元の作成者名は creator のまま残し、レポートの表示と集計だけを代表名でまとめます。
+    # 結び付けていない作成者は、代表名が creator と同じで、一覧は空です。
+    creator_representative: str = ""
+    creator_aliases: list[str] = field(default_factory=list)
+
 
 def localized_authorship_audit_display(audit: Optional[dict[str, object]]) -> str:
     """利用者向け監査結果は暫定スコアだけを返します。
@@ -2526,7 +2532,17 @@ def support_environment_info(
             export_analysis_data=export_analysis_data,
         ),
         "preflight": preflight,
+        "creator_links": _creator_links_support_counts(),
     }
+
+
+def _creator_links_support_counts() -> tuple[int, int]:
+    """設定に保存した作成者のまとめの (組の数, 名前の数) です（読めなければ 0, 0）。"""
+    try:
+        groups = normalize_creator_links(load_settings().get(CREATOR_LINKS_SETTINGS_KEY))
+    except Exception:
+        return 0, 0
+    return len(groups), sum(len(group) for group in groups)
 
 
 def format_support_environment_text(info: dict) -> str:
@@ -2550,6 +2566,9 @@ def format_support_environment_text(info: dict) -> str:
         f"{tr('support.field.output_root')}: {info.get('output_root', '')}",
         f"{tr('support.field.output_bundle')}: {info.get('output_bundle', '')}",
         f"{tr('support.field.preflight')}: {state_labels.get(preflight.get('state', ''), preflight.get('state', ''))} / {preflight.get('summary', '')}",
+        f"{tr('support.field.creator_links')}: "
+        + tr("support.creator_links_value", groups=(info.get("creator_links") or (0, 0))[0],
+             names=(info.get("creator_links") or (0, 0))[1]),
     ]
     for item in preflight.get("items", []):
         lines.append(
@@ -4068,7 +4087,20 @@ def _parse_livery_dir(root: Path, livery_dir: Path) -> Optional[LiveryRecord]:
     )
 
 
+# レポートの作成と、作成者のまとめの画面の読み込みが同時に走らないようにします
+# （解析キャッシュ・プロセスの並びは1回の読み取りに1つです）。
+_SCAN_LIVERIES_LOCK = threading.Lock()
+
+
 def scan_liveries(
+    root: Path,
+    progress: Optional[Callable[[str], None]] = None,
+) -> tuple[list[LiveryRecord], list[LiveryRecord], dict]:
+    with _SCAN_LIVERIES_LOCK:
+        return _scan_liveries_unlocked(root, progress)
+
+
+def _scan_liveries_unlocked(
     root: Path,
     progress: Optional[Callable[[str], None]] = None,
 ) -> tuple[list[LiveryRecord], list[LiveryRecord], dict]:
@@ -4273,7 +4305,7 @@ def _xlsx_localized_column_widths(headers: list[str]) -> tuple[list[float], int]
     """
     base_widths = [
         24, 12, 10, 34, 18, 24, 9, 24, 20, 12, 28, 12, 26, 40,
-        20, 22, 36, 12, 12, 20, 30, 24, 32, 48, 40,
+        20, 22, 36, 12, 12, 20, 30, 24, 32, 48, 40, 20,
     ]
     if len(headers) != len(base_widths):
         raise ValueError("Excel header/column width count mismatch")
@@ -4429,6 +4461,8 @@ def write_excel_report(
         tr("excel.header.livery_reference_id"), tr("excel.header.paint_id"),
         tr("excel.header.fingerprint"), tr("excel.header.thumbnail_source"),
         tr("excel.header.source_folder"), tr("excel.header.analysis_notes"),
+        # 作成者のまとめの代表名（既存の列の位置を変えないよう、最後に置きます）
+        tr("excel.header.creator_representative"),
     ]
 
     rows: list[list] = []
@@ -4466,6 +4500,7 @@ def write_excel_report(
             r.image_path,
             r.source_dir,
             " | ".join(r.parse_warnings),
+            r.creator_representative or r.creator,
         ])
 
     row_count = len(rows) + 1
@@ -4720,6 +4755,221 @@ def write_excel_report(
     return xlsx_path, len(image_row_refs)
 
 
+# =======================================================================
+# 名前が変わった作成者を、同じ人としてまとめる（作成者のまとめ）
+# =======================================================================
+# FH6のheaderの作成者名は、ペイントを取得した時点の名前です。作成者が名前を変えると、
+# 前に取得したペイントは旧名のまま、新しく取得したペイントは新しい名前になります。
+# 利用者がOrganizerの画面で名前を結び付けると、レポートの作成者の一覧・絞り込み・検索・カードで1人として扱います。
+# 元の作成者名（LiveryRecord.creator）は消さず、表示と集計だけを代表名（creator_representative）でまとめます。
+#
+# settings.json の creator_links：
+#   {"version": 1, "groups": [["名前A", "名前B"], ...]}
+# 名前は header の作成者名をそのまま（大文字・小文字も区別して）使います。重なる組は1つにつなぎます。
+# 代表名は自動で決めます：組の名前のうち、そのペイントの取得日時（Liveryフォルダー名の日時。
+# timestamp_raw、UTC）が一番新しい物の名前です。同じ日時なら名前の順（casefoldの小さい方）にします。
+CREATOR_LINKS_SETTINGS_KEY = "creator_links"
+CREATOR_LINKS_VERSION = 1
+CREATOR_LINK_CANDIDATE_LIMIT = 50
+
+
+def _union_creator_name_groups(groups: Iterable[Iterable[str]]) -> list[list[str]]:
+    parent: dict[str, str] = {}
+
+    def find(name: str) -> str:
+        parent.setdefault(name, name)
+        while parent[name] != name:
+            parent[name] = parent[parent[name]]
+            name = parent[name]
+        return name
+
+    for group in groups:
+        names = [name for name in group if isinstance(name, str) and name.strip()]
+        for name in names:
+            find(name)
+        for other in names[1:]:
+            root_a, root_b = find(names[0]), find(other)
+            if root_a != root_b:
+                parent[root_b] = root_a
+    members: dict[str, set[str]] = {}
+    for name in parent:
+        members.setdefault(find(name), set()).add(name)
+    result = [
+        sorted(names, key=lambda value: (value.casefold(), value))
+        for names in members.values() if len(names) >= 2
+    ]
+    result.sort(key=lambda names: (names[0].casefold(), names[0]))
+    return result
+
+
+def normalize_creator_links(raw) -> list[list[str]]:
+    """settings.json の creator_links を、作成者名の組の並びにします。
+
+    読めない値・知らない版は空（まとめない）にします。重なる組はつなぎ、2人に満たない組は捨てます。
+    """
+    if not isinstance(raw, dict) or raw.get("version") != CREATOR_LINKS_VERSION:
+        return []
+    groups = raw.get("groups")
+    if not isinstance(groups, list):
+        return []
+    return _union_creator_name_groups(group for group in groups if isinstance(group, list))
+
+
+def creator_links_payload(groups: Iterable[Iterable[str]]) -> dict:
+    return {"version": CREATOR_LINKS_VERSION, "groups": _union_creator_name_groups(groups)}
+
+
+def link_creator_names(groups: list[list[str]], names: Iterable[str]) -> list[list[str]]:
+    """名前を結び付けます（名前が入っている組どうしも1つになります）。"""
+    names = [name for name in names if isinstance(name, str) and name.strip()]
+    return _union_creator_name_groups([*groups, names])
+
+
+def unlink_creator_name(groups: list[list[str]], name: str) -> list[list[str]]:
+    """名前を組から外します（残りが1人になった組はなくなります）。"""
+    return _union_creator_name_groups([[member for member in group if member != name] for group in groups])
+
+
+def _creator_acquired_key(record) -> str:
+    raw = str(getattr(record, "timestamp_raw", "") or "")
+    return raw if len(raw) == 14 and raw.isdigit() else ""
+
+
+def creator_representatives(records: Iterable, groups: list[list[str]]) -> dict[str, str]:
+    """結び付けた名前ごとの代表名です（その組のペイントが1件も無ければ、組の名前は入りません）。"""
+    group_of: dict[str, int] = {}
+    for index, group in enumerate(groups):
+        for name in group:
+            group_of[name] = index
+    best: dict[int, tuple[str, tuple[str, str], str]] = {}
+    for record in records:
+        name = str(getattr(record, "creator", "") or "")
+        index = group_of.get(name)
+        if index is None:
+            continue
+        acquired = _creator_acquired_key(record)
+        # 取得日時が新しいほど、同じなら名前の順で小さいほど代表名にします。
+        current = best.get(index)
+        if current is None or acquired > current[0] or (
+            acquired == current[0] and (name.casefold(), name) < current[1]
+        ):
+            best[index] = (acquired, (name.casefold(), name), name)
+    result: dict[str, str] = {}
+    for index, (_acquired, _order, representative) in best.items():
+        for name in groups[index]:
+            result[name] = representative
+    return result
+
+
+def creator_link_candidates(records: list, groups: list[list[str]], *, limit: int = CREATOR_LINK_CANDIDATE_LIMIT) -> list[dict]:
+    """類似候補「ペイントの中身が近い」で、作成者（代表名）が違うのに中身が近い組を返します。
+
+    同じ作成者が名前を変えたのかもしれない候補です。他人の作品の再投稿も当たるため、
+    自動では結び付けず、利用者が確かめてから結び付けます。
+    戻り値は {"names": (名前A, 名前B), "score": 一致の割合, "pairs": 組の数, "cars": [Car ID],
+    "examples": [(題名A, 題名B), ...]} の並びで、一致の割合の高い順です。
+    """
+    representatives = creator_representatives(records, groups)
+    found: dict[tuple[str, str], dict] = {}
+    for car_id, members, _best in build_paint_content_groups(records):
+        named = [member for member in members if member.creator]
+        for index, a in enumerate(named):
+            rep_a = representatives.get(a.creator, a.creator)
+            for b in named[index + 1:]:
+                rep_b = representatives.get(b.creator, b.creator)
+                if rep_a == rep_b:
+                    continue
+                if a.c_livery_sha256_16 and a.c_livery_sha256_16 == b.c_livery_sha256_16:
+                    score = 1.0
+                else:
+                    pair_key = ":".join(sorted((a.c_livery_sha256_16 or "", b.c_livery_sha256_16 or "")))
+                    with _AUTHORSHIP_AUDIT_CACHE_LOCK:
+                        cached = _PAINT_CONTENT_PAIR_CACHE.get(pair_key)
+                    if cached is not None:
+                        score = float(cached)
+                    else:
+                        score, _exact = _paint_content_pair_estimate(
+                            a.content_signature, b.content_signature,
+                            frozenset(a.content_signature["sketch"]), frozenset(b.content_signature["sketch"]),
+                        )
+                if score < PAINT_CONTENT_SIMILARITY_THRESHOLD:
+                    continue
+                first, second = sorted((rep_a, rep_b), key=lambda value: (value.casefold(), value))
+                titles = (a.title, b.title) if first == rep_a else (b.title, a.title)
+                entry = found.setdefault((first, second), {
+                    "names": (first, second), "score": 0.0, "pairs": 0, "cars": [], "examples": [],
+                })
+                entry["score"] = max(entry["score"], score)
+                entry["pairs"] += 1
+                if car_id not in entry["cars"]:
+                    entry["cars"].append(car_id)
+                if len(entry["examples"]) < 3 and titles not in entry["examples"]:
+                    entry["examples"].append(titles)
+    result = sorted(found.values(), key=lambda item: (-item["score"], -item["pairs"], item["names"][0].casefold()))
+    return result[:limit]
+
+
+def apply_creator_links(records: Iterable, groups: list[list[str]]) -> dict[str, str]:
+    """記録に代表名（creator_representative）と、同じ人の名前の一覧（creator_aliases）を入れます。"""
+    records = list(records)
+    representatives = creator_representatives(records, groups)
+    names_by_rep: dict[str, list[str]] = {}
+    present = {str(getattr(record, "creator", "") or "") for record in records}
+    for name, representative in representatives.items():
+        if name in present:
+            names_by_rep.setdefault(representative, []).append(name)
+    for names in names_by_rep.values():
+        names.sort(key=lambda value: (value.casefold(), value))
+    for record in records:
+        name = str(record.creator or "")
+        representative = representatives.get(name, name)
+        record.creator_representative = representative
+        record.creator_aliases = list(names_by_rep.get(representative, [])) if name in representatives else []
+    return representatives
+
+
+def creator_links_overview(records: list, groups: list[list[str]]) -> dict:
+    """作成者のまとめの画面に出す一覧を作ります（窓を使わない部分。試験から呼べるようにしています）。
+
+    戻り値：
+      creators：[{name, count, latest, representative}]（ペイントの多い順）
+      links：[{representative, names: [{name, count, latest}]}]（結び付けた組。ペイントが無い名前は count 0）
+      candidates：creator_link_candidates の戻り値
+    latest は、その名前のペイントの取得日時（timestamp_local_guess）の一番新しい物です。
+    """
+    representatives = creator_representatives(records, groups)
+    counts: dict[str, int] = {}
+    latest_raw: dict[str, str] = {}
+    latest_display: dict[str, str] = {}
+    for record in records:
+        name = str(record.creator or "")
+        if not name:
+            continue
+        counts[name] = counts.get(name, 0) + 1
+        acquired = _creator_acquired_key(record)
+        if name not in latest_raw or acquired > latest_raw[name]:
+            latest_raw[name] = acquired
+            latest_display[name] = str(record.timestamp_local_guess or "")
+    creators = [
+        {"name": name, "count": count, "latest": latest_display.get(name, ""),
+         "representative": representatives.get(name, name)}
+        for name, count in counts.items()
+    ]
+    creators.sort(key=lambda item: (-item["count"], item["name"].casefold(), item["name"]))
+    links = []
+    for group in groups:
+        representative = next((representatives[name] for name in group if name in representatives), group[0])
+        links.append({
+            "representative": representative,
+            "names": [
+                {"name": name, "count": counts.get(name, 0), "latest": latest_display.get(name, "")}
+                for name in group
+            ],
+        })
+    links.sort(key=lambda item: (item["representative"].casefold(), item["representative"]))
+    return {"creators": creators, "links": links, "candidates": creator_link_candidates(records, groups)}
+
+
 def write_report(
     root: Path,
     records: list[LiveryRecord],
@@ -4919,7 +5169,7 @@ def write_report(
         "整理状態", "Car ID", "車両名", "メーカー", "モデル", "年式",
         "車両アセット", "作成者", "バイナル数", "作成方法監査", "監査スコア", "タイトル", "説明", "取得日時",
         "タグ", "メモ", "お気に入り", "後で確認", "Livery参照ID", "ペイントID",
-        "フィンガープリント", "サムネイル元", "保存元", "解析メモ",
+        "フィンガープリント", "サムネイル元", "保存元", "解析メモ", "作成者（代表名）",
     ]
     # v0.2.3: ここではPython標準のcsvモジュールを使いません。実データのLivery
     # メタデータでcsv.Error("need to escape, but no escapechar set")が発生したため、
@@ -4965,6 +5215,7 @@ def write_report(
             r.image_path,
             r.source_dir,
             " | ".join(r.parse_warnings),
+            r.creator_representative or r.creator,
         ])
 
     csv_text = "\r\n".join(
@@ -4976,12 +5227,16 @@ def write_report(
         csv_path.write_text("\ufeff" + csv_text, encoding="utf-8")
     # HTMLレポート上部に表示する統計値です。
     unique_makes = sorted({r.vehicle_make for r in records if r.vehicle_make})
-    unique_creators = sorted({r.creator for r in records if r.creator})
+    # 作成者のまとめで結び付けた名前は、代表名の1人として数えます。
+    def creator_of(record: LiveryRecord) -> str:
+        return record.creator_representative or record.creator or ""
+
+    unique_creators = sorted({creator_of(r) for r in records if creator_of(r)})
 
     creator_counts: dict[str, int] = {}
     for r in records:
-        if r.creator:
-            creator_counts[r.creator] = creator_counts.get(r.creator, 0) + 1
+        if creator_of(r):
+            creator_counts[creator_of(r)] = creator_counts.get(creator_of(r), 0) + 1
 
     creator_ranked = sorted(
         creator_counts.items(),
@@ -5241,7 +5496,7 @@ def write_report(
             search_text = " ".join([
                 str(r.car_id), r.vehicle_display_name, r.vehicle_make,
                 r.vehicle_model, r.vehicle_asset, r.title, r.description,
-                r.creator, r.applied_state, r.timestamp_raw,
+                r.creator, creator_of(r), *r.creator_aliases, r.applied_state, r.timestamp_raw,
                 str(r.vinyl_count or ""), r.livery_id, r.source_dir,
                 audit_display, "作成方法監査"
             ]).lower()
@@ -5307,21 +5562,30 @@ def write_report(
                 "normal"
             )
 
+            card_creator = creator_of(r)
+            # 作成者のまとめで代表名と違う名前のペイントは「代表名（旧名：元の名前）」と出します。
+            creator_former_html = (
+                f'<span class="creator-former-name" title="{html.escape(report_text("FH6の作成者名", "Creator name in FH6"))}">'
+                f'{html.escape(report_text("（旧名：", " (formerly: "))}{html.escape(r.creator)}'
+                f'{html.escape(report_text("）", ")"))}</span>'
+                if r.creator and card_creator != r.creator else ""
+            )
             creator_color_control_html = (
                 (
-                    f'<span class="creator-color-badge" data-creator-color-name="{html.escape(r.creator)}">'
+                    f'<span class="creator-color-badge" data-creator-color-name="{html.escape(card_creator)}">'
                     f'<button class="link-filter creator-name-button" type="button" '
-                    f'data-filter-type="creator" data-filter-value="{html.escape((r.creator or "").lower())}">'
-                    f'{html.escape(r.creator)}</button>'
+                    f'data-filter-type="creator" data-filter-value="{html.escape(card_creator.lower())}">'
+                    f'{html.escape(card_creator)}</button>'
                     f'<button class="creator-color-button" type="button" '
-                    f'data-creator-color-name="{html.escape(r.creator)}" '
+                    f'data-creator-color-name="{html.escape(card_creator)}" '
                     f'aria-label="作成者カラーを設定" title="作成者カラーを設定" '
                     f'aria-haspopup="dialog" aria-expanded="false">'
                     f'<span class="creator-color-dot" aria-hidden="true"></span>'
                     f'<span class="creator-color-chevron" aria-hidden="true">▾</span></button>'
                     f'</span>'
+                    f'{creator_former_html}'
                 )
-                if r.creator else "—"
+                if card_creator else "—"
             )
 
             cards.append(f"""
@@ -5332,8 +5596,10 @@ def write_report(
          data-make="{html.escape((r.vehicle_make or "").lower())}"
          data-model="{html.escape((r.vehicle_model or r.vehicle_display_name or "").lower())}"
          data-year="{r.vehicle_year or 0}"
-         data-creator="{html.escape((r.creator or "").lower())}"
-         data-creator-display="{html.escape(r.creator or "")}"
+         data-creator="{html.escape(card_creator.lower())}"
+         data-creator-display="{html.escape(card_creator)}"
+         data-creator-original="{html.escape(r.creator or "")}"
+         data-creator-aliases="{html.escape(" / ".join(r.creator_aliases).lower())}"
          data-timestamp="{html.escape(r.timestamp_raw)}"
          data-timestamp-display="{html.escape(r.timestamp_local_guess or "")}"
          data-fh6-date="{html.escape(r.fh6_date_raw or "")}"
@@ -5475,6 +5741,7 @@ def write_report(
             "year": str(r.vehicle_year) if r.vehicle_year else "",
             "vehicle_asset": r.vehicle_asset or "",
             "creator": r.creator or "",
+            "creator_representative": r.creator_representative or r.creator or "",
             "vinyl_count": str(r.vinyl_count) if r.vinyl_count is not None else "",
             "authorship_audit": localized_authorship_audit_display(r.authorship_audit),
             "authorship_audit_score": (
@@ -11155,6 +11422,14 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator
   border-radius:999px;
   vertical-align:middle;
 }}
+/* 作成者のまとめ：代表名の後ろに、FH6の作成者名（旧名）を小さく出します。 */
+.creator-former-name {{
+  margin-left:4px;
+  font-size:.86em;
+  color:var(--muted);
+  overflow-wrap:anywhere;
+  vertical-align:middle;
+}}
 .creator-color-badge.creator-colored {{
   border-color:color-mix(in srgb, var(--creator-color) 52%, var(--line));
   background:color-mix(in srgb, var(--creator-color) 15%, var(--surface));
@@ -12128,6 +12403,7 @@ body.dark-theme .creator-color-palette {{
           <li><b>タグ・メモ</b>：任意の分類と自由記述です。どちらも検索対象になります。</li>
           <li><b>作成方法監査</b>：保存済みの C_livery から 5 項目の統計的特徴を確認し、条件に一致した項目数を <b>0/5～5/5</b> で表示します。監査スコアは作成方法の判定結果ではありません。次回以降は解析結果をキャッシュから読み込み、監査ロジックのバージョンが変わった場合は再計算します。</li>
           <li><b>作成者カラー</b>：作成者名の横にある色ボタンから設定します。同じ作成者名の全カードへ反映し、現在のペイントが 0 件になっても設定を保持します。</li>
+          <li><b>作成者のまとめ</b>：名前を変えた作成者は、Organizer の「作成者のまとめ」で名前を結び付けると、作成者の一覧・絞り込み・検索で 1 人として数えます。カードには代表名（取得日時が一番新しいペイントの作成者名）と旧名を出し、作成者カラーは代表名の色になります。CSV・Excel の最後の列に代表名を出します。</li>
         </ul>
         <div class="help-tip">
           <b>作成者カラー管理</b>：
@@ -13372,7 +13648,7 @@ cards.forEach(card => {{
   if (!creator) return;
   creatorCounts.set(creator, (creatorCounts.get(creator) || 0) + 1);
   const record = CSV_RECORDS[card.dataset.key];
-  if (!creatorLabels.has(creator)) creatorLabels.set(creator, record?.creator || creator);
+  if (!creatorLabels.has(creator)) creatorLabels.set(creator, card.dataset.creatorDisplay || record?.creator || creator);
 }});
 addOptions(
   creatorFilter,
@@ -15670,6 +15946,8 @@ function staticCardSearchData(card) {{
     make:normFilterValue(card.dataset.make),
     year:String(card.dataset.year || "").trim(),
     creator:normFilterValue(card.dataset.creator),
+    // 検索の c: は、作成者のまとめで結び付けた名前（旧名を含む）にも当てます。
+    creatorSearch:normFilterValue([card.dataset.creator, card.dataset.creatorAliases].filter(Boolean).join(" / ")),
     title:normFilterValue(card.dataset.title),
     description:normFilterValue(card.dataset.description),
     paintCount:Number(card.dataset.paintCount || 0),
@@ -16016,7 +16294,7 @@ function cardMatchesCriteria(card, overrides = {{}}, criteria = null) {{
         if (Number(card.dataset.car || -1) !== Number(needle)) return false;
       }} else if (!vehicleSearchText.includes(needle)) return false;
     }} else if (clause.field === "c") {{
-      if (!cardCreator.includes(needle)) return false;
+      if (!staticSearch.creatorSearch.includes(needle)) return false;
     }} else if (clause.field === "n") {{
       if (!cardTitle.includes(needle)) return false;
     }} else if (clause.field === "d") {{
@@ -17855,6 +18133,9 @@ async function runSelfDiagnostics() {{
       ["絞り込みプリセット", Boolean(document.getElementById("filterPresetSelect")), "localStorage"],
       ["作成者ボタン", document.querySelectorAll(".creator-chip").length === Math.max(0, creatorFilter.options.length - 1),
         `${{document.querySelectorAll(".creator-chip").length}} / ${{Math.max(0, creatorFilter.options.length - 1)}}人`],
+      ["作成者のまとめ", cards.every(card => !card.dataset.creatorOriginal || card.dataset.creatorOriginal === card.dataset.creatorDisplay
+          || Boolean(card.querySelector(".creator-former-name"))),
+        `${{cards.filter(card => card.dataset.creatorOriginal && card.dataset.creatorOriginal !== card.dataset.creatorDisplay).length}}件`],
       ["カード識別子", cards.every(card => Boolean(card.dataset.key)), "fingerprint"],
       ["判定ボタン", cards.every(card => card.querySelectorAll(".decision button[data-state]").length === 3), "各カード3個"],
       ["車種別整理進捗", [...document.querySelectorAll(".car-group")].every(group => Boolean(group.querySelector("[data-group-progress] [data-group-progress-text]"))),
@@ -19573,7 +19854,7 @@ function exportDecisionCsv(visibleOnly = false) {{
     "整理状態","Car ID","車両名","メーカー","モデル","年式",
     "車両アセット","作成者","バイナル数","作成方法監査","監査スコア","タイトル","説明","取得日時",
     "タグ","メモ","お気に入り","後で確認","Livery参照ID","ペイントID",
-    "フィンガープリント","サムネイル元","保存元","解析メモ"
+    "フィンガープリント","サムネイル元","保存元","解析メモ","作成者（代表名）"
   ]];
 
   // 表示中CSVは、現在画面に見えている順番をそのままCSVの行順へ反映する。
@@ -19607,7 +19888,8 @@ function exportDecisionCsv(visibleOnly = false) {{
       record.fingerprint,
       record.image_path,
       record.source_dir,
-      record.analysis_notes
+      record.analysis_notes,
+      record.creator_representative || record.creator
     ]);
   }});
   const csv = rows.map(row => row.map(csvEscape).join(",")).join("\\r\\n");
@@ -20003,7 +20285,9 @@ def scan_and_report(
     verbose: bool = True,
     game_root: Optional[Path] = None,
     export_analysis_data: bool = False,
+    creator_links: Optional[list[list[str]]] = None,
 ) -> Path:
+    """creator_links を省くと、Organizer の設定（settings.json）の作成者のまとめを使います。"""
     # 任意のdata/出力を作成する前に安全性を確認します。
     ensure_safe_output_directory(root, outdir)
 
@@ -20012,6 +20296,9 @@ def scan_and_report(
             print(msg, flush=True)
 
     records, fh6_records, stats = scan_liveries(root, progress=progress)
+    if creator_links is None:
+        creator_links = normalize_creator_links(load_settings().get(CREATOR_LINKS_SETTINGS_KEY))
+    apply_creator_links([*records, *fh6_records], creator_links)
     applied_stats = skip_applied_livery_reference_scan(
         records, progress=progress
     )
@@ -20096,6 +20383,11 @@ class App:
         default_out = saved_out or detected_out
         default_copy = bool(saved.get("embed_thumbnails", saved.get("copy_thumbnails", True)))
         default_analysis = bool(saved.get("export_analysis_data", False))
+        # 作成者のまとめ（名前が変わった作成者を同じ人として扱う結び付け）
+        self._creator_links_raw = saved.get(CREATOR_LINKS_SETTINGS_KEY)
+        self._creator_links = normalize_creator_links(self._creator_links_raw)
+        self._creator_links_edited = False
+        self._creator_links_window = None
 
         frm = ttk.Frame(master, padding=14)
         frm.pack(fill="both", expand=True)
@@ -20184,6 +20476,9 @@ class App:
             theme_combo.bind("<<ComboboxSelected>>", self._on_theme_selected)
         # Viewer と Navigator Bridge の Organizer 連携を、まとめて登録・解除する（2026-11-21。窓の高さを増やさないよう、この行の右に置く）
         ttk.Button(language_row, text=tr("button.integration"), command=self.show_integration_dialog).pack(side="right")
+        # 名前が変わった作成者を、同じ人として結び付ける窓
+        ttk.Button(language_row, text=tr("button.creator_links"), command=self.show_creator_links_dialog).pack(
+            side="right", padx=(0, 8))
         ttk.Label(
             language_row,
             text=tr("language.env_override") if self._language_env_override else tr("language.note"),
@@ -20343,6 +20638,7 @@ class App:
             "output_root": native_path_text(self.out_var.get().strip()),
             "embed_thumbnails": bool(self.copy_var.get()),
             "export_analysis_data": bool(self.analysis_var.get()),
+            CREATOR_LINKS_SETTINGS_KEY: self._creator_links_setting(),
         }
 
     def _schedule_save_settings(self, *_):
@@ -20653,6 +20949,253 @@ class App:
         position_child_window(win, self.master, max(700, win.winfo_reqwidth()), win.winfo_reqheight())
         win.deiconify()
         win.lift()
+
+    def _creator_links_setting(self):
+        """settings.json へ書く creator_links です。知らない版の値は、画面で変えるまで書き換えずに残します。"""
+        raw = self._creator_links_raw
+        if (
+            not self._creator_links_edited
+            and isinstance(raw, dict)
+            and raw.get("version") != CREATOR_LINKS_VERSION
+        ):
+            return raw
+        return creator_links_payload(self._creator_links)
+
+    def _set_creator_links(self, groups: list[list[str]], message: str) -> None:
+        self._creator_links = creator_links_payload(groups)["groups"]
+        self._creator_links_edited = True
+        self._save_settings_now()
+        self.log(message)
+
+    def show_creator_links_dialog(self):
+        """名前が変わった作成者を、同じ人として結び付ける・外す窓。
+
+        保存領域のペイントを読み取って（キャッシュを使うので2回目からは速い）作成者の一覧を出し、
+        利用者が選んだ名前を結び付けます。中身が近いのに作成者が違う組は候補として出しますが、
+        自動では結び付けません。結び付けは settings.json に保存し、次のレポートから反映します。
+        """
+        import queue
+        root_text = native_path_text(self.root_var.get().strip())
+        root = Path(root_text) if root_text else None
+        if root is None or not root.is_dir():
+            messagebox.showwarning(tr("creator_links.title"), tr("creator_links.no_root"))
+            return
+        existing = getattr(self, "_creator_links_window", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.deiconify()
+                    existing.lift()
+                    return
+            except tk.TclError:
+                pass
+        win = tk.Toplevel(self.master)
+        win.withdraw()
+        self._creator_links_window = win
+        win.title(f"{APP_NAME} — {tr('creator_links.title')}")
+        try:
+            win.transient(self.master)
+        except Exception:
+            pass
+        outer = ttk.Frame(win, padding=14)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text=tr("creator_links.title"),
+                  font=(GUI_FONT_FAMILY, GUI_HEADING_FONT_SIZE, "bold")).pack(anchor="w")
+        ttk.Label(outer, text=tr("creator_links.intro"), wraplength=900, justify="left").pack(anchor="w", pady=(3, 6))
+        status_var = tk.StringVar(value=tr("creator_links.loading"))
+        ttk.Label(outer, textvariable=status_var, style="Muted.TLabel", wraplength=900,
+                  justify="left").pack(anchor="w", pady=(0, 8))
+
+        panes = ttk.Frame(outer)
+        panes.pack(fill="both", expand=True)
+        panes.columnconfigure(0, weight=1, uniform="creator-links")
+        panes.columnconfigure(1, weight=1, uniform="creator-links")
+        panes.rowconfigure(1, weight=1)
+        panes.rowconfigure(3, weight=1)
+
+        def list_box(parent, height: int, mode: str):
+            frame = ttk.Frame(parent)
+            box = tk.Listbox(frame, height=height, width=48, selectmode=mode, exportselection=False,
+                             activestyle="dotbox")
+            bar = ttk.Scrollbar(frame, orient="vertical", command=box.yview)
+            box.configure(yscrollcommand=bar.set)
+            box.pack(side="left", fill="both", expand=True)
+            bar.pack(side="right", fill="y")
+            return frame, box
+
+        # 左：作成者の一覧（検索・複数選択して結び付ける）
+        left_head = ttk.Frame(panes)
+        left_head.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        ttk.Label(left_head, text=tr("creator_links.creators"), font=(GUI_FONT_FAMILY, GUI_FONT_SIZE, "bold")).pack(side="left")
+        search_var = tk.StringVar()
+        search_entry = ttk.Entry(left_head, textvariable=search_var, width=22)
+        search_entry.pack(side="right")
+        ttk.Label(left_head, text=tr("creator_links.search")).pack(side="right", padx=(0, 4))
+        creators_frame, creators_box = list_box(panes, 14, "extended")
+        creators_frame.grid(row=1, column=0, sticky="nsew", padx=(0, 10))
+        left_buttons = ttk.Frame(panes)
+        left_buttons.grid(row=2, column=0, sticky="ew", padx=(0, 10), pady=(6, 10))
+        link_button = ttk.Button(left_buttons, text=tr("creator_links.link_selected"))
+        link_button.pack(side="left")
+        ttk.Label(left_buttons, text=tr("creator_links.link_hint"), style="Muted.TLabel", wraplength=300,
+                  justify="left").pack(side="left", padx=(8, 0))
+
+        # 右：結び付けた作成者（名前を選んで外す）
+        ttk.Label(panes, text=tr("creator_links.links"), font=(GUI_FONT_FAMILY, GUI_FONT_SIZE, "bold")).grid(
+            row=0, column=1, sticky="w")
+        links_frame, links_box = list_box(panes, 14, "browse")
+        links_frame.grid(row=1, column=1, sticky="nsew")
+        right_buttons = ttk.Frame(panes)
+        right_buttons.grid(row=2, column=1, sticky="ew", pady=(6, 10))
+        unlink_button = ttk.Button(right_buttons, text=tr("creator_links.unlink_selected"))
+        unlink_button.pack(side="left")
+        ttk.Label(right_buttons, text=tr("creator_links.representative_note"), style="Muted.TLabel",
+                  wraplength=300, justify="left").pack(side="left", padx=(8, 0))
+
+        # 下：同じ作成者かもしれない候補
+        candidates_head = ttk.Frame(panes)
+        candidates_head.grid(row=3, column=0, columnspan=2, sticky="new")
+        ttk.Label(candidates_head, text=tr("creator_links.candidates"),
+                  font=(GUI_FONT_FAMILY, GUI_FONT_SIZE, "bold")).pack(anchor="w")
+        ttk.Label(candidates_head, text=tr("creator_links.candidates_note"), style="Muted.TLabel", wraplength=900,
+                  justify="left").pack(anchor="w", pady=(0, 4))
+        candidates_frame, candidates_box = list_box(candidates_head, 6, "browse")
+        candidates_box.configure(width=110)
+        candidates_frame.pack(fill="both", expand=True)
+        candidate_buttons = ttk.Frame(candidates_head)
+        candidate_buttons.pack(fill="x", pady=(6, 0))
+        candidate_button = ttk.Button(candidate_buttons, text=tr("creator_links.link_candidate"))
+        candidate_button.pack(side="left")
+
+        bottom = ttk.Frame(outer)
+        bottom.pack(fill="x", pady=(12, 0))
+        ttk.Label(bottom, text=tr("creator_links.saved_note", path=display_path_text(settings_path())),
+                  style="Muted.TLabel", wraplength=700, justify="left").pack(side="left")
+        ttk.Button(bottom, text=tr("button.close"), command=win.destroy).pack(side="right")
+
+        state: dict = {"records": None, "overview": None, "creator_rows": [], "link_rows": [], "candidate_rows": []}
+
+        def refresh() -> None:
+            records = state["records"]
+            if records is None:
+                for button in (link_button, unlink_button, candidate_button):
+                    button.configure(state="disabled")
+                return
+            overview = creator_links_overview(records, self._creator_links)
+            state["overview"] = overview
+            needle = search_var.get().strip().casefold()
+            creators_box.delete(0, "end")
+            state["creator_rows"] = []
+            for item in overview["creators"]:
+                if needle and needle not in item["name"].casefold():
+                    continue
+                text = tr("creator_links.creator_row", name=item["name"], count=item["count"])
+                if any(item["name"] in group for group in self._creator_links):
+                    text += tr("creator_links.creator_row_linked", representative=item["representative"])
+                creators_box.insert("end", text)
+                state["creator_rows"].append(item["name"])
+            links_box.delete(0, "end")
+            state["link_rows"] = []
+            for link in overview["links"]:
+                links_box.insert("end", tr("creator_links.link_row_head", representative=link["representative"]))
+                state["link_rows"].append(None)
+                for entry in link["names"]:
+                    links_box.insert("end", tr(
+                        "creator_links.link_row_name", name=entry["name"], count=entry["count"],
+                        latest=entry["latest"] or "—",
+                    ))
+                    state["link_rows"].append(entry["name"])
+            if not overview["links"]:
+                links_box.insert("end", tr("creator_links.no_links"))
+                state["link_rows"].append(None)
+            candidates_box.delete(0, "end")
+            state["candidate_rows"] = []
+            for candidate in overview["candidates"]:
+                first, second = candidate["names"]
+                example = " / ".join(f"{a or '—'} ⇔ {b or '—'}" for a, b in candidate["examples"][:1])
+                candidates_box.insert("end", tr(
+                    "creator_links.candidate_row", first=first, second=second,
+                    percent=paint_content_percent(candidate["score"]), pairs=candidate["pairs"], example=example,
+                ))
+                state["candidate_rows"].append(candidate["names"])
+            if not overview["candidates"]:
+                candidates_box.insert("end", tr("creator_links.no_candidates"))
+                state["candidate_rows"].append(None)
+            link_button.configure(state="normal")
+            unlink_button.configure(state="normal")
+            candidate_button.configure(state="normal" if overview["candidates"] else "disabled")
+
+        def link_selected() -> None:
+            names = [state["creator_rows"][index] for index in creators_box.curselection()
+                     if index < len(state["creator_rows"])]
+            if len(set(names)) < 2:
+                messagebox.showinfo(tr("creator_links.title"), tr("creator_links.need_two"), parent=win)
+                return
+            groups = link_creator_names(self._creator_links, names)
+            self._set_creator_links(groups, tr("creator_links.log_linked", names=" / ".join(names)))
+            refresh()
+
+        def unlink_selected() -> None:
+            selection = links_box.curselection()
+            name = state["link_rows"][selection[0]] if selection and selection[0] < len(state["link_rows"]) else None
+            if not name:
+                messagebox.showinfo(tr("creator_links.title"), tr("creator_links.need_name"), parent=win)
+                return
+            groups = unlink_creator_name(self._creator_links, name)
+            self._set_creator_links(groups, tr("creator_links.log_unlinked", name=name))
+            refresh()
+
+        def link_candidate() -> None:
+            selection = candidates_box.curselection()
+            names = (state["candidate_rows"][selection[0]]
+                     if selection and selection[0] < len(state["candidate_rows"]) else None)
+            if not names:
+                messagebox.showinfo(tr("creator_links.title"), tr("creator_links.need_candidate"), parent=win)
+                return
+            groups = link_creator_names(self._creator_links, names)
+            self._set_creator_links(groups, tr("creator_links.log_linked", names=" / ".join(names)))
+            refresh()
+
+        link_button.configure(command=link_selected)
+        unlink_button.configure(command=unlink_selected)
+        candidate_button.configure(command=link_candidate)
+        search_var.trace_add("write", lambda *_: refresh())
+        refresh()
+
+        results: "queue.Queue" = queue.Queue()
+
+        def load() -> None:
+            try:
+                records, _fh6_records, _stats = scan_liveries(root)
+                _save_authorship_audit_cache()
+                results.put(("ok", records))
+            except Exception as exc:
+                results.put(("error", exc))
+
+        def poll() -> None:
+            try:
+                kind, value = results.get_nowait()
+            except queue.Empty:
+                if win.winfo_exists():
+                    win.after(150, poll)
+                return
+            if not win.winfo_exists():
+                return
+            if kind == "error":
+                status_var.set(tr("creator_links.load_failed", error=value))
+                return
+            state["records"] = value
+            creators = {record.creator for record in value if record.creator}
+            status_var.set(tr("creator_links.loaded", creators=len(creators), paints=len(value)))
+            refresh()
+
+        threading.Thread(target=load, name="lo4fh6-creator-links", daemon=True).start()
+        win.after(150, poll)
+        width, height = fit_window_to_content(win)
+        position_child_window(win, self.master, width, height)
+        win.deiconify()
+        win.lift()
+        search_entry.focus_set()
 
     def _show_vehicle_metadata_update_result_dialog(
         self,
@@ -21047,12 +21590,15 @@ class App:
             ),
         ))
 
+        creator_links = [list(group) for group in self._creator_links]
+
         def worker():
             try:
                 records, fh6_records, stats = scan_liveries(
                     root,
                     progress=lambda text: self.master.after(0, self.log, text),
                 )
+                apply_creator_links([*records, *fh6_records], creator_links)
                 applied_stats = skip_applied_livery_reference_scan(
                     records,
                     progress=lambda text: self.master.after(0, self.log, text),
