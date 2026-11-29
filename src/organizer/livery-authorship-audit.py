@@ -6,9 +6,14 @@ It deliberately never returns a positive "manual" classification.
 """
 from __future__ import annotations
 
+import array
 import collections
+import itertools
 import math
+import operator
+import re
 import struct
+import sys
 from typing import Iterable, Sequence
 
 CALIBRATION_ID = "lo4fh6-2026-09-provisional-v1"
@@ -56,7 +61,96 @@ def _parse_shape_at(blob: bytes, offset: int, end: int):
     return int(shape_id), tuple(float(v) for v in values), tuple(int(v) for v in color), (32 if prefix_len == 2 else 31)
 
 
+# 1件の図形の記録の本体（接頭の後の30バイト）：shape_id(u16)・6つのfloat・RGBA。
+_SHAPE_BODY = struct.Struct("<H6f4B")
+# 2バイトの接頭（00/01 + 0x02）の記録32バイトを、接頭を飛ばして読む形です。
+_RUN_RECORD = struct.Struct("<2xH6f4B")
+_FLOAT_LIMIT = 10_000_000.0
+# 2バイトの接頭の記録が隙間なく続き、値を1つずつ確かめなくても読めると分かる所を、正規表現でまとめて探します。
+# float32 は上位のバイト（リトルエンディアンの4バイト目）の下7ビットが指数の上7ビットです。
+#   _SAFE：下7ビットが75未満（0x00〜0x4A・0x80〜0xCA）。指数が149以下で |値| < 2**23 < 1000万なので、
+#          有限で範囲の内です。
+#   _SAFE_SCALE：さらに下7ビットが44以上（0x2C〜0x4A・0xAC〜0xCA）。指数が88以上で |値| >= 2**-39 > 1e-12 なので、
+#          拡大率が小さすぎることもありません。
+# どちらにも当たらない記録（0 の拡大率・大きい値など）は、ここでは読まずに1件ずつの判定に任せます。
+_SAFE = rb"[\x00-\x4a\x80-\xca]"
+_SAFE_SCALE = rb"[\x2c-\x4a\xac-\xca]"
+_SAFE_RUN_OF_RECORDS = re.compile(
+    rb"(?:[\x00\x01]\x02.." + (rb"..." + _SAFE) * 3 + (rb"..." + _SAFE_SCALE) * 2 + rb"..." + _SAFE + rb"....)*",
+    re.DOTALL,
+)
+
+
+def _valid_values(v0: float, v1: float, v2: float, v3: float, v4: float, v5: float) -> bool:
+    """_parse_shape_at と同じ判定です（6値が有限で |値| <= 1000万、拡大率の2値が0か1e-12以上）。"""
+    limit = _FLOAT_LIMIT
+    if not (
+        -limit <= v0 <= limit and -limit <= v1 <= limit and -limit <= v2 <= limit
+        and -limit <= v3 <= limit and -limit <= v4 <= limit and -limit <= v5 <= limit
+    ):
+        return False
+    return not ((v3 != 0.0 and abs(v3) < 1e-12) or (v4 != 0.0 and abs(v4) < 1e-12))
+
+
 def _scan_records(decompressed: bytes, artwork_start: int, artwork_end: int):
+    """_parse_shape_at を1バイトずつずらして当てるのと同じ結果を、候補の位置だけを当てて返します。
+
+    記録の始まりは、接頭の 0x02（1バイト）か 00/01 + 0x02（2バイト）なので、
+    0x02 が無い位置では必ず読めません。次の 0x02 を bytes.find で探し、その位置と1つ前だけを調べます。
+    2バイトの接頭の記録が続く所は、正規表現でまとめて見つけ、struct.iter_unpack でまとめて読みます。
+    読めた・読めないの判定は _parse_shape_at と同じです（_reasonable_float と同じ範囲の比べ）。
+    """
+    records = []
+    append = records.append
+    blob = decompressed
+    offset = max(0, artwork_start)
+    end = min(len(blob), artwork_end)
+    find = blob.find
+    unpack_from = _SHAPE_BODY.unpack_from
+    match_safe_run = _SAFE_RUN_OF_RECORDS.match
+    iter_unpack = _RUN_RECORD.iter_unpack
+    while offset < end:
+        q = find(b"\x02", offset, end)
+        if q < 0:
+            break
+        if q > offset and blob[q - 1] <= 1:
+            # 00/01 + 0x02 の2バイトの接頭の候補です。
+            offset = q - 1
+            if offset + 32 > end:
+                # 2バイトの接頭に足りず、0x02 の位置は前が 00/01 なので1バイトの接頭にもなりません。
+                offset = q + 1
+                continue
+            run_end = match_safe_run(blob, offset, end).end()
+            if run_end > offset:
+                # 1件ずつ読んでも、どれも読めて32バイトずつ進む所です。まとめて読みます。
+                records += [
+                    (item[0], item[1:7], item[7:]) for item in iter_unpack(blob[offset:run_end])
+                ]
+                offset = run_end
+                continue
+            shape_id, v0, v1, v2, v3, v4, v5, c0, c1, c2, c3 = unpack_from(blob, q + 1)
+            if not _valid_values(v0, v1, v2, v3, v4, v5):
+                offset += 1
+                continue
+            append((shape_id, (v0, v1, v2, v3, v4, v5), (c0, c1, c2, c3)))
+            offset += 32
+            continue
+        # 0x02 の1バイトの接頭の候補です（前が 00/01 なら _parse_shape_at と同じく読みません）。
+        offset = q
+        if offset + 31 > end or (offset > 0 and blob[offset - 1] <= 1):
+            offset += 1
+            continue
+        shape_id, v0, v1, v2, v3, v4, v5, c0, c1, c2, c3 = unpack_from(blob, q + 1)
+        if not _valid_values(v0, v1, v2, v3, v4, v5):
+            offset += 1
+            continue
+        append((shape_id, (v0, v1, v2, v3, v4, v5), (c0, c1, c2, c3)))
+        offset += 31
+    return records
+
+
+def _scan_records_bytewise(decompressed: bytes, artwork_start: int, artwork_end: int):
+    """1バイトずつずらして _parse_shape_at を当てる元の読み取りです（試験で結果の一致を確かめるために残します）。"""
     records = []
     offset = max(0, artwork_start)
     end = min(len(decompressed), artwork_end)
@@ -86,13 +180,21 @@ def _entropy(values: Sequence[object]) -> float:
     return -sum((count / total) * math.log2(count / total) for count in counter.values())
 
 
+def _entropy_of_counts(counter: collections.Counter, total: int) -> float:
+    """数え終えた Counter から、_entropy と同じ順・同じ式で多様性を求めます。"""
+    return -sum((count / total) * math.log2(count / total) for count in counter.values())
+
+
 def _dominant_ratio(values: Sequence[object]) -> float:
     if not values:
         return 0.0
     return max(collections.Counter(values).values()) / len(values)
 
 
-def _mantissa_low8_zero_ratio(values: Iterable[float]) -> float:
+_FLOAT32_MAX = 3.4028234663852886e38
+
+
+def _mantissa_low8_zero_ratio_slow(values: Iterable[float]) -> float:
     hits = 0
     total = 0
     for value in values:
@@ -106,6 +208,30 @@ def _mantissa_low8_zero_ratio(values: Iterable[float]) -> float:
     return hits / total if total else 0.0
 
 
+def _mantissa_low8_zero_ratio(values: Iterable[float]) -> float:
+    """0でない有限の値のうち、float32 の仮数の下位8ビットが0の割合です。
+
+    値を float32 の並び（array）にまとめ、リトルエンディアンの各4バイトの先頭（仮数の下位8ビット）が
+    0 の数を bytes.count で数えます。±0.0 も先頭は0なので、その数を引きます。
+    無限・NaN・float32 の範囲の外を含むときは、1つずつ数える元のやり方に任せます。
+    """
+    values = values if isinstance(values, list) else list(values)
+    if not values:
+        return 0.0
+    total_sum = sum(values)
+    if not (math.isfinite(total_sum) and -_FLOAT32_MAX <= min(values) and max(values) <= _FLOAT32_MAX):
+        return _mantissa_low8_zero_ratio_slow(values)
+    packed = array.array("f", values)
+    if sys.byteorder != "little":
+        packed.byteswap()
+    zeros = values.count(0.0)
+    total = len(values) - zeros
+    if not total:
+        return 0.0
+    hits = packed.tobytes()[0::4].count(0) - zeros
+    return hits / total
+
+
 def _extract_features(records) -> dict[str, float | int]:
     if not records:
         return {
@@ -116,15 +242,17 @@ def _extract_features(records) -> dict[str, float | int]:
             "dominant_color_ratio": 0.0,
             "mantissa_low8_zero_ratio": 0.0,
         }
-    shape_ids = [record[0] for record in records]
-    transforms = [value for record in records for value in record[1]]
-    colors = [record[2] for record in records]
+    total = len(records)
+    # 形と色は、それぞれ1回だけ数えて、多様性と最多の割合の両方に使います（_entropy・_dominant_ratio と同じ値）。
+    shape_counts = collections.Counter(map(operator.itemgetter(0), records))
+    color_counts = collections.Counter(map(operator.itemgetter(2), records))
+    transforms = list(itertools.chain.from_iterable(map(operator.itemgetter(1), records)))
     return {
-        "record_count": len(records),
-        "dominant_shape_ratio": round(_dominant_ratio(shape_ids), 6),
-        "shape_entropy_bits": round(_entropy(shape_ids), 6),
-        "color_entropy_bits": round(_entropy(colors), 6),
-        "dominant_color_ratio": round(_dominant_ratio(colors), 6),
+        "record_count": total,
+        "dominant_shape_ratio": round(max(shape_counts.values()) / total, 6),
+        "shape_entropy_bits": round(_entropy_of_counts(shape_counts, total), 6),
+        "color_entropy_bits": round(_entropy_of_counts(color_counts, total), 6),
+        "dominant_color_ratio": round(max(color_counts.values()) / total, 6),
         "mantissa_low8_zero_ratio": round(_mantissa_low8_zero_ratio(transforms), 6),
     }
 

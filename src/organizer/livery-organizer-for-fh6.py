@@ -47,18 +47,22 @@ from __future__ import annotations
 
 import argparse
 import base64
+import collections
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import heapq
 import html
 import io
 import importlib
+import itertools
 import json
 import math
+import operator
 import os
 import platform
 import re
 import shutil
+import stat as stat_module
 import struct
 import sys
 import threading
@@ -72,7 +76,7 @@ from dataclasses import dataclass, asdict, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
-from typing import Callable, Iterable, Optional
+from typing import Callable, Iterable, NamedTuple, Optional
 
 try:
     from .organizer_preview_report_integration import build_report_preview_manifest
@@ -2314,11 +2318,16 @@ def initialize_ui_language(settings: Optional[dict] = None) -> str:
     return set_language(requested)
 
 
-def normpath(p: Path) -> str:
+def _normpath_and_status(p: Path) -> tuple[str, bool]:
+    """normpath の値と、realpath で解決できたか（Falseなら絶対パスにしただけ）を返します。"""
     try:
-        return str(p.resolve())
+        return str(p.resolve()), True
     except OSError:
-        return str(p.absolute())
+        return str(p.absolute()), False
+
+
+def normpath(p: Path) -> str:
+    return _normpath_and_status(p)[0]
 
 
 def display_path_text(value: object) -> str:
@@ -3134,6 +3143,12 @@ def _load_authorship_audit_cache() -> None:
                 str(key): float(value) for key, value in pairs.items()
                 if isinstance(key, str) and isinstance(value, (int, float)) and 0.0 <= float(value) <= 1.0
             })
+        files = payload.get("files")
+        if payload.get("files_version") == LIVERY_FILE_CACHE_VERSION and isinstance(files, dict):
+            _LIVERY_FILE_CACHE.update({
+                key: value for key, value in files.items()
+                if isinstance(key, str) and isinstance(value, dict)
+            })
 
 
 def _save_authorship_audit_cache() -> None:
@@ -3149,6 +3164,12 @@ def _save_authorship_audit_cache() -> None:
             "content_hash_probe": PAINT_CONTENT_HASH_PROBE,
             "entries": _AUTHORSHIP_AUDIT_CACHE,
             "content_pairs": _PAINT_CONTENT_PAIR_CACHE,
+            "files_version": LIVERY_FILE_CACHE_VERSION,
+            # 今回読んだフォルダーと、まだあるフォルダーの記録だけを残します（古いスナップショットの分を溜めない）。
+            "files": {
+                key: value for key, value in _LIVERY_FILE_CACHE.items()
+                if key in _LIVERY_FILE_CACHE_SEEN or os.path.isdir(key)
+            },
         }
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -3193,21 +3214,31 @@ def _artwork_start_offset(gyvl_offset: int, artwork_end: int) -> int:
 
 
 def _paint_content_element_hashes(records) -> list[int]:
-    """図形の記録を、出現の番号つきの鍵の64bitハッシュの並びにします（多重集合を集合として扱うため）。"""
-    seen: dict[tuple, int] = {}
+    """図形の記録を、出現の番号つきの鍵の64bitハッシュの並びにします（多重集合を集合として扱うため）。
+
+    同じ鍵のk回目（0から数える）の出現を hash((鍵, k)) にします。鍵は map と Counter でまとめて作り、
+    同じ鍵をまとめた順に並べます。使う側は個数・集合・小さい方からk個しか見ないので、並びには意味がありません。
+    """
     mask = _PAINT_CONTENT_HASH_MASK
-    hashes: list[int] = []
-    append = hashes.append
-    for shape_id, values, rgba in records:
-        key = (
-            shape_id,
-            round(values[0] / 4), round(values[1] / 4),
-            round(values[3] * 8), round(values[4] * 8),
-            rgba[0] >> 4, rgba[1] >> 4, rgba[2] >> 4, rgba[3] >> 4,
-        )
-        occurrence = seen.get(key, 0)
-        seen[key] = occurrence + 1
-        append(hash((key, occurrence)) & mask)
+    getter = operator.itemgetter
+    values = list(map(getter(1), records))
+    rgba = list(map(getter(2), records))
+    keys = zip(
+        map(getter(0), records),
+        map(round, map(operator.truediv, map(getter(0), values), itertools.repeat(4))),
+        map(round, map(operator.truediv, map(getter(1), values), itertools.repeat(4))),
+        map(round, map(operator.mul, map(getter(3), values), itertools.repeat(8))),
+        map(round, map(operator.mul, map(getter(4), values), itertools.repeat(8))),
+        map(operator.rshift, map(getter(0), rgba), itertools.repeat(4)),
+        map(operator.rshift, map(getter(1), rgba), itertools.repeat(4)),
+        map(operator.rshift, map(getter(2), rgba), itertools.repeat(4)),
+        map(operator.rshift, map(getter(3), rgba), itertools.repeat(4)),
+    )
+    counts = collections.Counter(keys)
+    hashes = list(map(operator.and_, map(hash, zip(counts, itertools.repeat(0))), itertools.repeat(mask)))
+    for key, count in counts.items():
+        if count > 1:
+            hashes.extend(hash((key, occurrence)) & mask for occurrence in range(1, count))
     return hashes
 
 
@@ -3373,8 +3404,11 @@ def paint_content_percent(score: float) -> int:
 
 
 def _cached_c_livery_analysis(data: bytes):
+    return _cached_c_livery_analysis_by_digest(hashlib.sha256(data).hexdigest())
+
+
+def _cached_c_livery_analysis_by_digest(digest: str):
     _load_authorship_audit_cache()
-    digest = hashlib.sha256(data).hexdigest()
     with _AUTHORSHIP_AUDIT_CACHE_LOCK:
         entry = _AUTHORSHIP_AUDIT_CACHE.get(digest)
         if not isinstance(entry, dict):
@@ -3429,22 +3463,44 @@ def inspect_c_livery_with_audit(
 
 def inspect_c_livery_full(path: Path):
     """inspect_c_livery_with_audit の7要素に、中身の要約（content_signature）を足した8要素を返します。"""
-    warnings: list[str] = []
+    return _inspect_c_livery_full_and_digest(path)[0]
+
+
+def _inspect_c_livery_full_and_digest(path: Path):
+    """inspect_c_livery_full の8要素と、読めたC_liveryのSHA-256（読めなければ空）を返します。"""
     audit = empty_assessment()
     if not path.exists():
-        return None, None, None, False, None, audit, ["C_livery missing"], {}
+        return (None, None, None, False, None, audit, ["C_livery missing"], {}), ""
 
     try:
         data = path.read_bytes()
     except OSError as e:
-        return None, None, None, False, None, audit, [f"C_livery read failed: {e}"], {}
+        return (None, None, None, False, None, audit, [f"C_livery read failed: {e}"], {}), ""
 
     cache_digest, cached_result = _cached_c_livery_analysis(data)
     if cached_result is not None:
-        return cached_result
+        return cached_result, cache_digest
+    return _analyze_c_livery_data(data, cache_digest), cache_digest
+
+
+def _analyze_c_livery_data(data: bytes, cache_digest: str):
+    """キャッシュに無いC_liveryの中身を解析し、結果を解析キャッシュへ入れて返します。"""
+    result, cacheable = _run_c_livery_analysis(data)
+    if cacheable:
+        _store_c_livery_analysis(cache_digest, result)
+    return result
+
+
+def analyze_c_livery_bytes(data: bytes):
+    """C_liveryのファイルの中身だけから、inspect_c_livery_full の8要素を求めます（ファイル・キャッシュに触れない）。
+
+    戻り値は (8要素, キャッシュへ入れてよいか) です。別のプロセスで動かしても同じ結果になります。
+    """
+    warnings: list[str] = []
+    audit = empty_assessment()
 
     if len(data) < 8:
-        return None, None, None, False, None, audit, ["C_livery shorter than 8-byte size header"], {}
+        return (None, None, None, False, None, audit, ["C_livery shorter than 8-byte size header"], {}), False
 
     compressed_size, uncompressed_size = struct.unpack_from("<II", data, 0)
     payload = data[8:]
@@ -3458,9 +3514,7 @@ def inspect_c_livery_full(path: Path):
         dec = zlib.decompress(payload)
     except zlib.error as e:
         warnings.append(f"C_livery zlib decode failed: {e}")
-        result = (compressed_size, uncompressed_size, None, False, None, audit, warnings, {})
-        _store_c_livery_analysis(cache_digest, result)
-        return result
+        return (compressed_size, uncompressed_size, None, False, None, audit, warnings, {}), True
 
     valid = True
     if len(dec) != uncompressed_size:
@@ -3547,8 +3601,7 @@ def inspect_c_livery_full(path: Path):
         warnings,
         paint_content_signature(artwork_records) if artwork_records else {},
     )
-    _store_c_livery_analysis(cache_digest, result)
-    return result
+    return result, True
 
 
 def inspect_c_livery(
@@ -3616,6 +3669,319 @@ def find_livery_dirs(root: Path) -> Iterable[Path]:
                     pass
 
 
+# =======================================================================
+# キャッシュに無いC_liveryの解析を、別のプロセスで並べて動かす
+# =======================================================================
+# 図形の読み取り・監査の特徴・中身の要約は Python の計算で、読み取りのスレッドだけでは1つのCPUしか使えません。
+# 1回の読み取りでキャッシュに無いC_liveryが ANALYSIS_PROCESS_START_AFTER 件を超えたら、
+# プロセスの並び（spawn）を作り、残りの解析をそちらで動かします（結果は同じ関数の戻り値なので変わりません）。
+# 並びを作れない・途中で壊れた場合は、その場でスレッドの中の計算に戻します。
+# Python のまま動かすときだけ使います（EXE にした物では、子のプロセスの起動のしかたが違うため使いません）。
+# 環境変数 FH6_ORGANIZER_ANALYSIS_PROCESSES=0 で止められます。
+ANALYSIS_PROCESS_START_AFTER = 24
+
+
+def _analysis_process_count() -> int:
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        return 0
+    raw = os.environ.get("FH6_ORGANIZER_ANALYSIS_PROCESSES", "").strip()
+    if raw:
+        try:
+            return max(0, min(16, int(raw)))
+        except ValueError:
+            return 0
+    return max(0, min(LIVERY_SCAN_WORKERS, (os.cpu_count() or 1) - 1))
+
+
+class _AnalysisProcessPool:
+    """1回のペイントの読み取りの間だけ使う、C_liveryの解析のプロセスの並び。"""
+
+    def __init__(self, processes: int) -> None:
+        self.processes = processes
+        self.misses = 0
+        self.executor = None
+        self.failed = processes <= 1
+        self.lock = threading.Lock()
+
+    def _get_executor(self):
+        with self.lock:
+            self.misses += 1
+            if self.failed or self.misses <= ANALYSIS_PROCESS_START_AFTER:
+                return None
+            if self.executor is None:
+                try:
+                    import multiprocessing
+                    from concurrent.futures import ProcessPoolExecutor
+                    self.executor = ProcessPoolExecutor(
+                        max_workers=self.processes,
+                        mp_context=multiprocessing.get_context("spawn"),
+                    )
+                except Exception:
+                    self.failed = True
+                    return None
+            return self.executor
+
+    def analyze(self, data: bytes):
+        executor = self._get_executor()
+        if executor is not None:
+            try:
+                return executor.submit(analyze_c_livery_bytes, data).result()
+            except Exception:
+                # 子のプロセスが使えないときは、以後この読み取りではスレッドの中で計算します。
+                with self.lock:
+                    self.failed = True
+        return analyze_c_livery_bytes(data)
+
+    def close(self) -> None:
+        with self.lock:
+            executor, self.executor = self.executor, None
+            self.failed = True
+        if executor is not None:
+            try:
+                executor.shutdown(wait=True, cancel_futures=True)
+            except Exception:
+                pass
+
+
+_ANALYSIS_POOL: Optional[_AnalysisProcessPool] = None
+
+
+def _run_c_livery_analysis(data: bytes):
+    pool = _ANALYSIS_POOL
+    if pool is None:
+        return analyze_c_livery_bytes(data)
+    return pool.analyze(data)
+
+
+# =======================================================================
+# Liveryフォルダーの3ファイルの読み取りの結果のキャッシュ（解析キャッシュの "files"）
+# =======================================================================
+# 鍵はLiveryフォルダーの正規化したパスです。3ファイル（header・C_livery・bigThumb.webp）の
+# 名前・有無・大きさ・更新日時（ナノ秒）が記録と全部同じなら、ファイルを読み直さずに、
+# headerの解析・参照ID・SHA-256・フィンガープリント・正規化したパスを使い回します。
+# C_liveryの解析は、記録したSHA-256で解析キャッシュの "entries" から引きます（無ければ読み直します）。
+# headerの読み方は版で変わり得るため、Organizerの版が違う記録は使いません。
+LIVERY_FILE_CACHE_VERSION = f"{VERSION}/1"
+LIVERY_MEMBER_NAMES = ("header", "C_livery", "bigThumb.webp")
+_LIVERY_FILE_CACHE: dict[str, dict[str, object]] = {}
+_LIVERY_FILE_CACHE_SEEN: set[str] = set()
+
+
+class _LiveryDirParts(NamedTuple):
+    """1つのLiveryフォルダーの3ファイルから得た値（読み直しても、キャッシュから引いても同じ）。"""
+
+    dir_path: str
+    member_paths: tuple[str, str, str]
+    exists: tuple[bool, bool, bool]
+    sizes: tuple[int, int, int]
+    sha256_16: tuple[str, str, str]
+    fingerprint: str
+    header_fields: tuple
+    reference: tuple
+    c_livery_result: tuple
+
+
+# Liveryフォルダーの親（ContainersRoot）ごとの、正規化したパスとリンクでない子フォルダーの名前。
+# ペイントの読み取りを始めるたびに空にします（scan_liveries）。
+_LIVERY_PARENT_CACHE: dict[str, tuple[str, bool, frozenset[str]]] = {}
+_LIVERY_PARENT_CACHE_LOCK = threading.Lock()
+
+
+def clear_livery_path_cache() -> None:
+    with _LIVERY_PARENT_CACHE_LOCK:
+        _LIVERY_PARENT_CACHE.clear()
+
+
+def _livery_dir_normpath(livery_dir: Path) -> tuple[str, bool]:
+    """Liveryフォルダーの normpath です。親の realpath を覚えて、リンクでない子は名前をつなげます。
+
+    親を1回だけ realpath し、親の一覧（os.scandir。リンク・ジャンクションかは一覧の情報で分かる）に
+    同じ綴りで載っている普通のフォルダーは、realpath と同じ「親の実際のパス + ディスク上の名前」になります。
+    一覧に無い（読み取りの途中で増えた・綴りが違う）物やリンクは、今までどおり realpath します。
+    """
+    parent = livery_dir.parent
+    key = str(parent)
+    with _LIVERY_PARENT_CACHE_LOCK:
+        info = _LIVERY_PARENT_CACHE.get(key)
+    if info is None:
+        parent_path, resolved = _normpath_and_status(parent)
+        plain: set[str] = set()
+        if resolved:
+            try:
+                with os.scandir(parent) as entries:
+                    plain = {
+                        entry.name for entry in entries
+                        if entry.is_dir(follow_symlinks=False) and not entry.is_symlink() and not entry.is_junction()
+                    }
+            except OSError:
+                plain = set()
+        info = (parent_path, resolved, frozenset(plain))
+        with _LIVERY_PARENT_CACHE_LOCK:
+            _LIVERY_PARENT_CACHE[key] = info
+    parent_path, resolved, plain = info
+    if resolved and livery_dir.name in plain:
+        return os.path.join(parent_path, livery_dir.name), True
+    return _normpath_and_status(livery_dir)
+
+
+def _livery_file_state(path: Path) -> Optional[list]:
+    """キャッシュの照合に使う [名前, 有無, 大きさ, 更新日時ns] を返します。普通のファイル・無い以外はNone。"""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return [path.name, False, 0, 0]
+    except OSError:
+        return None
+    if not stat_module.S_ISREG(st.st_mode):
+        return None
+    return [path.name, True, int(st.st_size), int(st.st_mtime_ns)]
+
+
+def _livery_member_normpaths(livery_dir: Path, dir_path: str, resolved: bool, paths, exists) -> tuple[str, str, str]:
+    """3ファイルの正規化したパスです。シンボリックリンクでないファイルは、フォルダーのパスに名前をつなげます。
+
+    realpath は実在するファイルの名前を、ディスクに書かれた大文字・小文字で返すので、
+    フォルダーの一覧に同じ綴りの名前があり、リンクでない物だけを、つなげた形にします（ほかは normpath）。
+    """
+    plain: set[str] = set()
+    if resolved:
+        try:
+            with os.scandir(livery_dir) as entries:
+                plain = {entry.name for entry in entries if not entry.is_symlink()}
+        except OSError:
+            plain = set()
+    result = []
+    for path, present in zip(paths, exists):
+        if not present:
+            result.append("")
+        elif path.name in plain:
+            result.append(os.path.join(dir_path, path.name))
+        else:
+            result.append(normpath(path))
+    return tuple(result)
+
+
+def _cached_livery_dir_parts(dir_path: str, states: list) -> Optional[_LiveryDirParts]:
+    if any(state is None for state in states):
+        return None
+    with _AUTHORSHIP_AUDIT_CACHE_LOCK:
+        entry = _LIVERY_FILE_CACHE.get(dir_path)
+    if not isinstance(entry, dict) or entry.get("stat") != states:
+        return None
+    try:
+        exists = tuple(bool(state[1]) for state in states)
+        digest = str(entry.get("c_digest") or "")
+        if exists[1]:
+            _digest, c_result = _cached_c_livery_analysis_by_digest(digest) if digest else ("", None)
+            if c_result is None:
+                return None
+        else:
+            c_result = (None, None, None, False, None, empty_assessment(), ["C_livery missing"], {})
+        header_fields = entry["header"]
+        reference = entry["reference"]
+        if len(header_fields) != 7 or len(reference) != 2:
+            return None
+        title, description, creator, date_raw, date_display, strings, header_warnings = header_fields
+        parts = _LiveryDirParts(
+            dir_path=dir_path,
+            member_paths=tuple(str(value) for value in entry["paths"]),
+            exists=exists,
+            sizes=tuple(int(value) for value in entry["sizes"]),
+            sha256_16=tuple(str(value) for value in entry["sha256_16"]),
+            fingerprint=str(entry["fingerprint"]),
+            header_fields=(
+                str(title), str(description), str(creator), str(date_raw), str(date_display),
+                [str(value) for value in strings], [str(value) for value in header_warnings],
+            ),
+            reference=(str(reference[0]), [str(value) for value in reference[1]]),
+            c_livery_result=c_result,
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+    if len(parts.member_paths) != 3 or len(parts.sizes) != 3 or len(parts.sha256_16) != 3:
+        return None
+    return parts
+
+
+def _store_livery_dir_parts(parts: _LiveryDirParts, states: list, c_digest: str) -> None:
+    global _AUTHORSHIP_AUDIT_CACHE_DIRTY
+    entry = {
+        "stat": states,
+        "paths": list(parts.member_paths),
+        "sizes": list(parts.sizes),
+        "sha256_16": list(parts.sha256_16),
+        "fingerprint": parts.fingerprint,
+        "header": list(parts.header_fields),
+        "reference": list(parts.reference),
+        "c_digest": c_digest,
+    }
+    try:
+        # 書き出せない文字（対にならないサロゲートなど）を含む記録は入れません（キャッシュ全体の保存を止めないため）。
+        json.dumps(entry, ensure_ascii=False).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError):
+        return
+    with _AUTHORSHIP_AUDIT_CACHE_LOCK:
+        if _LIVERY_FILE_CACHE.get(parts.dir_path) != entry:
+            _LIVERY_FILE_CACHE[parts.dir_path] = entry
+            _AUTHORSHIP_AUDIT_CACHE_DIRTY = True
+
+
+def _livery_dir_parts(livery_dir: Path, header_path: Path, c_livery_path: Path, image_path: Path) -> _LiveryDirParts:
+    """3ファイルを読んで解析します。大きさ・更新日時が記録と同じなら、読まずにキャッシュの値を返します。"""
+    paths = (header_path, c_livery_path, image_path)
+    dir_path, resolved = _livery_dir_normpath(livery_dir)
+    states = [_livery_file_state(path) for path in paths]
+    with _AUTHORSHIP_AUDIT_CACHE_LOCK:
+        _LIVERY_FILE_CACHE_SEEN.add(dir_path)
+    cached = _cached_livery_dir_parts(dir_path, states)
+    if cached is not None:
+        return cached
+
+    # 3ファイルは物理ディスクから各1回だけ読み込みます。
+    header = _read_livery_file_once(header_path)
+    c_livery = _read_livery_file_once(c_livery_path)
+    image = _read_livery_file_once(image_path)
+    files = (header, c_livery, image)
+
+    header_fields = parse_header(header)
+    reference = extract_livery_reference_id(header)
+    c_result, c_digest = _inspect_c_livery_full_and_digest(c_livery)
+    exists = tuple(item.exists() for item in files)
+    if c_digest:
+        # 読めたC_liveryのSHA-256は、sha256_short と同じ値です（同じ中身を2回ハッシュしません）。
+        c_sha = c_digest[:16]
+    else:
+        c_sha = sha256_short(c_livery) if exists[1] else ""
+    parts = _LiveryDirParts(
+        dir_path=dir_path,
+        member_paths=_livery_member_normpaths(livery_dir, dir_path, resolved, paths, exists),
+        exists=exists,
+        sizes=tuple(item.size if present else 0 for item, present in zip(files, exists)),
+        sha256_16=(
+            sha256_short(header) if exists[0] else "",
+            c_sha,
+            sha256_short(image) if exists[2] else "",
+        ),
+        fingerprint=hash_record_parts(header, c_livery, image),
+        header_fields=header_fields,
+        reference=reference,
+        c_livery_result=c_result,
+    )
+
+    # 読んでいる間に変わっていない、普通に読めたファイルだけの結果を記録します。
+    clean = all(
+        state is not None
+        and (
+            (state[1] and item.is_file() and item._error is None and item.size == state[2])
+            or (not state[1] and not item.exists())
+        )
+        for state, item in zip(states, files)
+    )
+    if clean and (c_digest or not exists[1]) and [_livery_file_state(path) for path in paths] == states:
+        _store_livery_dir_parts(parts, states, c_digest)
+    return parts
+
+
 def _parse_livery_dir(root: Path, livery_dir: Path) -> Optional[LiveryRecord]:
     """1つのLiveryフォルダーを独立して解析します。並列workerから呼び出せる純粋な単位です。"""
     m = LIVERY_DIR_RE.match(livery_dir.name)
@@ -3628,18 +3994,14 @@ def _parse_livery_dir(root: Path, livery_dir: Path) -> Optional[LiveryRecord]:
     c_livery_path = livery_dir / "C_livery"
     image_path = livery_dir / "bigThumb.webp"
 
-    # 3ファイルは物理ディスクから各1回だけ読み込みます。
-    header = _read_livery_file_once(header_path)
-    c_livery = _read_livery_file_once(c_livery_path)
-    image = _read_livery_file_once(image_path)
-
+    parts = _livery_dir_parts(livery_dir, header_path, c_livery_path, image_path)
     (
         title, description, creator, fh6_date_raw, fh6_date_display, strings, hw,
-    ) = parse_header(header)
-    reference_id, rw = extract_livery_reference_id(header)
+    ) = parts.header_fields
+    reference_id, rw = parts.reference
     (
         c_comp, c_uncomp, c_car_id, zvalid, vinyl_count, authorship_audit, cw, content_signature,
-    ) = inspect_c_livery_full(c_livery)
+    ) = parts.c_livery_result
     warnings = hw + rw + cw
 
     verified = c_car_id == folder_car_id if c_car_id is not None else False
@@ -3653,7 +4015,8 @@ def _parse_livery_dir(root: Path, livery_dir: Path) -> Optional[LiveryRecord]:
     except ValueError:
         rel_dir = str(livery_dir)
 
-    fp = hash_record_parts(header, c_livery, image)
+    fp = parts.fingerprint
+    header_exists, c_livery_exists, image_exists = parts.exists
 
     return LiveryRecord(
         livery_id=livery_dir.name,
@@ -3675,20 +4038,20 @@ def _parse_livery_dir(root: Path, livery_dir: Path) -> Optional[LiveryRecord]:
         vehicle_year=None,
         vehicle_asset="",
         vehicle_source="",
-        source_dir=normpath(livery_dir),
+        source_dir=parts.dir_path,
         relative_source_dir=rel_dir,
         snapshot_name=snapshot_name_for_livery_dir(livery_dir),
         preferred_copy=False,
-        header_path=normpath(header_path) if header.exists() else "",
-        c_livery_path=normpath(c_livery_path) if c_livery.exists() else "",
-        image_path=normpath(image_path) if image.exists() else "",
+        header_path=parts.member_paths[0] if header_exists else "",
+        c_livery_path=parts.member_paths[1] if c_livery_exists else "",
+        image_path=parts.member_paths[2] if image_exists else "",
         report_image="",
-        header_size=header.size if header.exists() else 0,
-        c_livery_size=c_livery.size if c_livery.exists() else 0,
-        image_size=image.size if image.exists() else 0,
-        header_sha256_16=sha256_short(header) if header.exists() else "",
-        c_livery_sha256_16=sha256_short(c_livery) if c_livery.exists() else "",
-        image_sha256_16=sha256_short(image) if image.exists() else "",
+        header_size=parts.sizes[0] if header_exists else 0,
+        c_livery_size=parts.sizes[1] if c_livery_exists else 0,
+        image_size=parts.sizes[2] if image_exists else 0,
+        header_sha256_16=parts.sha256_16[0] if header_exists else "",
+        c_livery_sha256_16=parts.sha256_16[1] if c_livery_exists else "",
+        image_sha256_16=parts.sha256_16[2] if image_exists else "",
         fingerprint=fp,
         c_livery_compressed_size=c_comp,
         c_livery_uncompressed_size=c_uncomp,
@@ -3713,30 +4076,40 @@ def scan_liveries(
     raw_records: list[LiveryRecord] = []
     livery_dirs = list(find_livery_dirs(root))
     worker_count = LIVERY_SCAN_WORKERS
+    clear_livery_path_cache()
     _load_authorship_audit_cache()
-
-    if worker_count == 1:
-        for idx, livery_dir in enumerate(livery_dirs, 1):
-            if progress and idx % 25 == 0:
-                progress(tr("progress.livery.parse", current=idx, total=len(livery_dirs)))
-            record = _parse_livery_dir(root, livery_dir)
-            if record is not None:
-                raw_records.append(record)
-    else:
-        with ThreadPoolExecutor(
-            max_workers=worker_count,
-            thread_name_prefix="fh6-livery",
-        ) as executor:
-            futures = [
-                executor.submit(_parse_livery_dir, root, livery_dir)
-                for livery_dir in livery_dirs
-            ]
-            for idx, future in enumerate(as_completed(futures), 1):
-                record = future.result()
-                if record is not None:
-                    raw_records.append(record)
+    global _ANALYSIS_POOL
+    analysis_pool = _AnalysisProcessPool(_analysis_process_count())
+    if not analysis_pool.failed and worker_count > 1:
+        # 子のプロセスが解析している間も、読み取りのスレッドが次のファイルを読めるよう、スレッドを足します。
+        worker_count = max(worker_count, analysis_pool.processes + 2)
+    _ANALYSIS_POOL = analysis_pool
+    try:
+        if worker_count == 1:
+            for idx, livery_dir in enumerate(livery_dirs, 1):
                 if progress and idx % 25 == 0:
                     progress(tr("progress.livery.parse", current=idx, total=len(livery_dirs)))
+                record = _parse_livery_dir(root, livery_dir)
+                if record is not None:
+                    raw_records.append(record)
+        else:
+            with ThreadPoolExecutor(
+                max_workers=worker_count,
+                thread_name_prefix="fh6-livery",
+            ) as executor:
+                futures = [
+                    executor.submit(_parse_livery_dir, root, livery_dir)
+                    for livery_dir in livery_dirs
+                ]
+                for idx, future in enumerate(as_completed(futures), 1):
+                    record = future.result()
+                    if record is not None:
+                        raw_records.append(record)
+                    if progress and idx % 25 == 0:
+                        progress(tr("progress.livery.parse", current=idx, total=len(livery_dirs)))
+    finally:
+        _ANALYSIS_POOL = None
+        analysis_pool.close()
 
     _save_authorship_audit_cache()
 
@@ -4329,7 +4702,8 @@ def write_excel_report(
                 zf.writestr('xl/drawings/drawing1.xml', drawing_xml)
                 zf.writestr('xl/drawings/_rels/drawing1.xml.rels', drawing_rels)
                 for media in media_by_source.values():
-                    zf.write(media['source'], f'xl/media/{media["filename"]}')
+                    # 画像（WebPなど）は圧縮済みなので、縮めずに入れます（中身は同じで、書き出しが速い）。
+                    zf.write(media['source'], f'xl/media/{media["filename"]}', compress_type=zipfile.ZIP_STORED)
         _validate_xlsx_package(
             tmp_path,
             expected_rows=len(rows) + 1,
