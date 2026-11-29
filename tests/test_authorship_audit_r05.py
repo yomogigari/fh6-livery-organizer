@@ -203,7 +203,8 @@ class AuthorshipAuditR05Tests(unittest.TestCase):
         for marker in (
             '<option value="audit-desc">監査スコア:高い順</option>',
             '<option value="audit-asc">監査スコア:低い順</option>',
-            'mode === "audit-asc" || mode === "audit-desc"',
+            '"audit-asc", "audit-desc",',
+            'if (FLAT_SORT_MODES.includes(mode)) {{',
             'if (av < 0 && bv >= 0) return 1;',
             '監査スコアは 5 項目のうち条件に一致した項目数です。',
             '監査スコアは作成方法の判定結果ではありません。',

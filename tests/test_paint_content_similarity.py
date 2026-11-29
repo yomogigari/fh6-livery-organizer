@@ -259,7 +259,7 @@ class SimilarityReportSourceTests(unittest.TestCase):
         group = self.text[start:self.text.index("</optgroup>", start)]
         self.assertIn('<option value="similar-desc">類似候補:高い順</option>', group)
         self.assertIn('<option value="similar-asc">類似候補:低い順</option>', group)
-        self.assertIn('mode === "similar-asc" || mode === "similar-desc" ||', self.text)
+        self.assertIn('"similar-asc", "similar-desc",', self.text)
         start = self.text.index("function similarSortValue(card)")
         block = self.text[start:self.text.index("}}", start)]
         # 類似候補でない物は -1（末尾）、サムネイル完全一致は 100。
@@ -272,7 +272,6 @@ class SimilarityReportSourceTests(unittest.TestCase):
         self.assertIn("a.dataset.similarGroup", block)
         self.assertIn("defaultOrder.get(a) - defaultOrder.get(b)", block)
         # ライブ検索・動作診断・ヘルプも同じ並び順を扱います。
-        self.assertIn('"similar-asc","similar-desc","timestamp-asc"', self.text)
         self.assertIn('["類似候補順", ["similar-desc","similar-asc"]', self.text)
         self.assertIn("<tr><td>類似候補順</td>", self.text)
         for marker in ('"類似候補:高い順": "Similar: highest first"', '"類似候補:低い順": "Similar: lowest first"', '"類似候補順": "Similar order"'):

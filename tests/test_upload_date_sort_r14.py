@@ -20,7 +20,9 @@ class UploadDateSortR14Tests(unittest.TestCase):
         self.assertIn('<option value="upload-asc">アップロード日:古い順</option>', self.source)
 
     def test_upload_date_sort_uses_fh6_date_dataset(self) -> None:
-        self.assertIn('mode === "upload-asc" || mode === "upload-desc"', self.source)
+        # 平らな一覧で並べる値は FLAT_SORT_MODES の1か所にまとめてあります。
+        self.assertIn('"upload-asc", "upload-desc",', self.source)
+        self.assertIn('if (FLAT_SORT_MODES.includes(mode)) {{', self.source)
         self.assertIn('mode.startsWith("upload-")', self.source)
         self.assertIn('const av = String(a.dataset.fh6Date || "").trim();', self.source)
         self.assertIn('const bv = String(b.dataset.fh6Date || "").trim();', self.source)

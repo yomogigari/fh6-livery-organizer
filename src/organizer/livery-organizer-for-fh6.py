@@ -12523,6 +12523,17 @@ const CARD_META_CACHE = new WeakMap();
 const CARD_SEARCH_STATIC_CACHE = new WeakMap();
 let flatSortOrderCache = [];
 let flatSortOrderMode = "";
+// 車種のグループをまたいでカード単位に並べる（平らな一覧で表示する）並べ替えの値です。
+// applySort() と、検索中の表示を更新する syncLiveSearchLayout() の両方がこの1か所を使います。
+// 片方にだけ足すと、検索中に平らな一覧の件数の表示が更新されなくなります。
+const FLAT_SORT_MODES = Object.freeze([
+  "title", "decision",
+  "vinyl-asc", "vinyl-desc",
+  "audit-asc", "audit-desc",
+  "similar-asc", "similar-desc",
+  "upload-asc", "upload-desc",
+  "timestamp-asc", "timestamp-desc",
+]);
 const VEHICLE_CARDS = new Map();
 cards.forEach(card => {{
   const carId = String(card.dataset.car || "");
@@ -15113,14 +15124,7 @@ function applySort() {{
     return;
   }}
 
-  if (
-    mode === "title" || mode === "decision" ||
-    mode === "vinyl-asc" || mode === "vinyl-desc" ||
-    mode === "audit-asc" || mode === "audit-desc" ||
-    mode === "similar-asc" || mode === "similar-desc" ||
-    mode === "upload-asc" || mode === "upload-desc" ||
-    mode === "timestamp-asc" || mode === "timestamp-desc"
-  ) {{
+  if (FLAT_SORT_MODES.includes(mode)) {{
     document.body.classList.remove("creator-sort-mode");
     // フラット並び替えグリッドへ移動する前に、各カードの元グループを記録します。
     groups.forEach(group => {{
@@ -16103,7 +16107,7 @@ function syncLiveSearchLayout() {{
     updateCreatorLiveSearchVisibility();
     return;
   }}
-  if (["title","decision","vinyl-asc","vinyl-desc","similar-asc","similar-desc","timestamp-asc","timestamp-desc"].includes(mode)) {{
+  if (FLAT_SORT_MODES.includes(mode)) {{
     updateFlatLiveSearchVisibility(mode);
     return;
   }}
