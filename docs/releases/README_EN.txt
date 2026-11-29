@@ -217,7 +217,7 @@ responsibility and check the game's terms of use.
 - Real-slot numbers such as #001 and FH6 positions such as #001U / #001D
 - Position or vehicle-name jump within FH6 My Designs order
 - Creator upload date in FH6-style DD/MM/YYYY format
-- Similar-design comparison by image or creator/title match
+- Similar-design comparison by exact image match or similar paint content (70% or more)
 - Separate handling of identical re-downloaded liveries that currently occupy
   different GameSave slots
 - Dedicated re-download duplicate review

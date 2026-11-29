@@ -49,6 +49,7 @@ import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
+import heapq
 import html
 import io
 import importlib
@@ -107,6 +108,7 @@ def _import_sibling_module(filename_stem: str):
 _livery_authorship_audit = _import_sibling_module("livery-authorship-audit")
 assess_decompressed_c_livery = _livery_authorship_audit.assess_decompressed_c_livery
 empty_assessment = _livery_authorship_audit.empty_assessment
+scan_artwork_records = _livery_authorship_audit.scan_artwork_records
 AUTHORSHIP_AUDIT_CALIBRATION_ID = _livery_authorship_audit.CALIBRATION_ID
 AUTHORSHIP_AUDIT_ALGORITHM_VERSION = _livery_authorship_audit.ALGORITHM_VERSION
 
@@ -1245,6 +1247,11 @@ class LiveryRecord:
     # C_liveryの構造から算出した作成方法監査。制作方法を断定する情報ではなく、
     # 自動生成が含まれる可能性を確認するための暫定監査シグナルです。
     authorship_audit: dict[str, object] = field(default_factory=dict)
+
+    # 類似候補「ペイントの中身が近い」に使う、図形の記録の要約。
+    # {"n": 図形の数, "sketch": 鍵の64bitハッシュの小さい方からPAINT_CONTENT_SKETCH_SIZE個}。
+    # 図形を読めなかったペイントは空のままで、中身の比べから外します。
+    content_signature: dict[str, object] = field(default_factory=dict)
 
     # HTML/ブラウザ上で1件の物理Liveryスロットを一意に扱うための安定キー。
     # 通常は内容fingerprintをそのまま使い、同一内容の再ダウンロードだけ
@@ -3062,12 +3069,16 @@ def parse_header(path: Path) -> tuple[str, str, str, str, str, list[str], list[s
         )
     return title, description, creator, "", "", texts, warnings
 
-AUTHORSHIP_AUDIT_CACHE_SCHEMA_VERSION = 2
+# 3: 類似候補「ペイントの中身が近い」の要約（content）と、組の正確な一致（content_pairs）を足した。
+AUTHORSHIP_AUDIT_CACHE_SCHEMA_VERSION = 3
 AUTHORSHIP_AUDIT_CACHE_FILENAME = "livery-analysis-cache.json"
 _AUTHORSHIP_AUDIT_CACHE_LOCK = threading.Lock()
 _AUTHORSHIP_AUDIT_CACHE: dict[str, dict[str, object]] = {}
 _AUTHORSHIP_AUDIT_CACHE_LOADED = False
 _AUTHORSHIP_AUDIT_CACHE_DIRTY = False
+# 中身の一致を要約では決めきれなかった組の、正確な一致の割合。
+# 鍵は2件のC_liveryのSHA-256（先頭16桁）を小さい順に「:」でつないだ物です。
+_PAINT_CONTENT_PAIR_CACHE: dict[str, float] = {}
 
 
 def _authorship_audit_cache_path() -> Path:
@@ -3105,6 +3116,10 @@ def _load_authorship_audit_cache() -> None:
         if payload.get("algorithm_version") != AUTHORSHIP_AUDIT_ALGORITHM_VERSION:
             _AUTHORSHIP_AUDIT_CACHE = {}
             return
+        if payload.get("content_hash_probe") != PAINT_CONTENT_HASH_PROBE:
+            # 中身の要約のハッシュが今のPythonと違う形で作られたキャッシュは使いません。
+            _AUTHORSHIP_AUDIT_CACHE = {}
+            return
         entries = payload.get("entries")
         if not isinstance(entries, dict):
             _AUTHORSHIP_AUDIT_CACHE = {}
@@ -3113,6 +3128,12 @@ def _load_authorship_audit_cache() -> None:
             str(key): value for key, value in entries.items()
             if isinstance(key, str) and len(key) == 64 and isinstance(value, dict)
         }
+        pairs = payload.get("content_pairs")
+        if isinstance(pairs, dict):
+            _PAINT_CONTENT_PAIR_CACHE.update({
+                str(key): float(value) for key, value in pairs.items()
+                if isinstance(key, str) and isinstance(value, (int, float)) and 0.0 <= float(value) <= 1.0
+            })
 
 
 def _save_authorship_audit_cache() -> None:
@@ -3125,7 +3146,9 @@ def _save_authorship_audit_cache() -> None:
             "schema_version": AUTHORSHIP_AUDIT_CACHE_SCHEMA_VERSION,
             "calibration": AUTHORSHIP_AUDIT_CALIBRATION_ID,
             "algorithm_version": AUTHORSHIP_AUDIT_ALGORITHM_VERSION,
+            "content_hash_probe": PAINT_CONTENT_HASH_PROBE,
             "entries": _AUTHORSHIP_AUDIT_CACHE,
+            "content_pairs": _PAINT_CONTENT_PAIR_CACHE,
         }
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -3139,6 +3162,214 @@ def _save_authorship_audit_cache() -> None:
         except OSError:
             # キャッシュ保存失敗はレポート生成を失敗させません。
             pass
+
+
+# =======================================================================
+# 類似候補「ペイントの中身が近い」
+# =======================================================================
+# C_liveryのgyvlから最初のyrvlまでにある図形の記録（監査と同じ読み取り）を、
+# 次の鍵の多重集合として比べます。
+#   (shape_id, round(x/4), round(y/4), round(scale_x*8), round(scale_y*8), RGBAを16段に丸めた値)
+# 値の並びは values[0]=x, values[1]=y, values[3]=scale_x, values[4]=scale_y です。
+# 一致の割合は多重集合のJaccard（共通の個数の合計 / どちらかにある個数の合計）です。
+#
+# 1件に数千〜数万の図形があるため、鍵を出現の番号つきで64bitのハッシュにし、
+# 小さい方からPAINT_CONTENT_SKETCH_SIZE個（下位k個の要約）だけを保持します。
+# 2件の要約から一致の割合を見積もり、しきい値の近く（PAINT_CONTENT_EXACT_BAND）だけ
+# C_liveryを読み直して正確に数えます。正確な値は組ごとにキャッシュへ保存します。
+PAINT_CONTENT_SIMILARITY_THRESHOLD = 0.70
+PAINT_CONTENT_SKETCH_SIZE = 256
+PAINT_CONTENT_EXACT_BAND = (0.55, 0.85)
+_PAINT_CONTENT_HASH_MASK = (1 << 64) - 1
+# 鍵のハッシュには、整数だけのタプルの hash() を使います（BLAKE2b より約 10 倍速い）。
+# 整数とタプルの hash() は PYTHONHASHSEED に左右されませんが、Python の版で変わり得るため、
+# 決まったタプルの値をキャッシュに記録し、違えばキャッシュを作り直します。
+PAINT_CONTENT_HASH_PROBE = hash((1, 2, 3, -4, 5, 1 << 40)) & _PAINT_CONTENT_HASH_MASK
+
+
+def _artwork_start_offset(gyvl_offset: int, artwork_end: int) -> int:
+    start = gyvl_offset + 0x15
+    return start if start <= artwork_end else gyvl_offset + 4
+
+
+def _paint_content_element_hashes(records) -> list[int]:
+    """図形の記録を、出現の番号つきの鍵の64bitハッシュの並びにします（多重集合を集合として扱うため）。"""
+    seen: dict[tuple, int] = {}
+    mask = _PAINT_CONTENT_HASH_MASK
+    hashes: list[int] = []
+    append = hashes.append
+    for shape_id, values, rgba in records:
+        key = (
+            shape_id,
+            round(values[0] / 4), round(values[1] / 4),
+            round(values[3] * 8), round(values[4] * 8),
+            rgba[0] >> 4, rgba[1] >> 4, rgba[2] >> 4, rgba[3] >> 4,
+        )
+        occurrence = seen.get(key, 0)
+        seen[key] = occurrence + 1
+        append(hash((key, occurrence)) & mask)
+    return hashes
+
+
+def paint_content_signature(records) -> dict[str, object]:
+    """図形の記録から、中身の比べに使う要約 {"n": 図形の数, "sketch": 下位k個のハッシュ} を作ります。"""
+    if not records:
+        return {}
+    hashes = _paint_content_element_hashes(records)
+    return {
+        "n": len(hashes),
+        "sketch": tuple(heapq.nsmallest(PAINT_CONTENT_SKETCH_SIZE, hashes)),
+    }
+
+
+def _encode_paint_content_signature(signature) -> Optional[dict[str, object]]:
+    if not isinstance(signature, dict) or not signature.get("n"):
+        return None
+    sketch = signature.get("sketch") or ()
+    return {
+        "n": int(signature["n"]),
+        "sketch": base64.b64encode(struct.pack(f"<{len(sketch)}Q", *sketch)).decode("ascii"),
+    }
+
+
+def _decode_paint_content_signature(entry) -> dict[str, object]:
+    if not isinstance(entry, dict):
+        return {}
+    try:
+        n = int(entry.get("n") or 0)
+        raw = base64.b64decode(str(entry.get("sketch") or ""), validate=True)
+    except (TypeError, ValueError):
+        return {}
+    if n <= 0 or len(raw) % 8:
+        return {}
+    return {"n": n, "sketch": struct.unpack(f"<{len(raw) // 8}Q", raw)}
+
+
+def _paint_content_elements_from_path(path: str) -> Optional[frozenset[int]]:
+    """C_liveryを読み直し、正確な比べに使う全部のハッシュを返します（読めなければNone）。"""
+    if not path:
+        return None
+    try:
+        data = Path(path).read_bytes()
+        dec = zlib.decompress(data[8:])
+    except (OSError, zlib.error):
+        return None
+    gyvl = dec.find(b"gyvl")
+    end = dec.find(b"yrvl", gyvl + 4) if gyvl >= 0 else -1
+    if end < 0:
+        return None
+    records = scan_artwork_records(dec, _artwork_start_offset(gyvl, end), end)
+    return frozenset(_paint_content_element_hashes(records)) if records else None
+
+
+def _paint_content_pair_estimate(a: dict, b: dict, set_a: frozenset, set_b: frozenset) -> tuple[float, bool]:
+    """2件の要約から一致の割合を見積もります。戻り値は (割合, 正確な値か)。"""
+    k = PAINT_CONTENT_SKETCH_SIZE
+    n_a, n_b = int(a["n"]), int(b["n"])
+    common = len(set_a & set_b)
+    if n_a <= k and n_b <= k:
+        # 要約が全部の図形を含むので正確です。
+        return (common / (n_a + n_b - common) if common else 0.0), True
+    if not common:
+        return 0.0, False
+    if len(set_a) >= k and len(set_b) >= k and common < k * PAINT_CONTENT_EXACT_BAND[0]:
+        # 見積もりは common / k を超えないので、帯より下と分かれば詳しく数えません。
+        return common / k, False
+    union_k = heapq.nsmallest(k, set_a | set_b)
+    both = sum(1 for value in union_k if value in set_a and value in set_b)
+    return both / len(union_k), False
+
+
+def build_paint_content_groups(records: list[LiveryRecord]) -> list[tuple[int, list[LiveryRecord], dict[str, float]]]:
+    """同じCar IDの中で、中身の一致がしきい値以上の組をつなげた塊を返します。
+
+    中身の近さは推移的でないため（A〜B・B〜Cが近くてもA〜Cは遠いことがある）、
+    近い組でつながった物を1つのグループにします。比べの画面はこのグループを並べ、
+    各ペイントには同じグループの中で一番近い相手との一致（best）を表示します。
+    戻り値は (Car ID, メンバー, {ui_key: best}) の並びです。
+    """
+    global _AUTHORSHIP_AUDIT_CACHE_DIRTY
+    threshold = PAINT_CONTENT_SIMILARITY_THRESHOLD
+    low, high = PAINT_CONTENT_EXACT_BAND
+    by_car: dict[int, list[LiveryRecord]] = {}
+    for r in records:
+        signature = r.content_signature or {}
+        if signature.get("n") and signature.get("sketch"):
+            by_car.setdefault(r.car_id, []).append(r)
+
+    exact_elements: dict[str, Optional[frozenset[int]]] = {}
+
+    def elements_of(record: LiveryRecord) -> Optional[frozenset[int]]:
+        key = record.c_livery_sha256_16 or record.c_livery_path
+        if key not in exact_elements:
+            exact_elements[key] = _paint_content_elements_from_path(record.c_livery_path)
+        return exact_elements[key]
+
+    groups: list[tuple[int, list[LiveryRecord], dict[str, float]]] = []
+    for car_id, items in by_car.items():
+        if len(items) < 2:
+            continue
+        items.sort(key=lambda r: int(r.content_signature["n"]))
+        sets = [frozenset(r.content_signature["sketch"]) for r in items]
+        parent = list(range(len(items)))
+
+        def find(i: int) -> int:
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        best = [0.0] * len(items)
+        for i, a in enumerate(items):
+            n_a = int(a.content_signature["n"])
+            for j in range(i + 1, len(items)):
+                b = items[j]
+                # 一致の割合は図形の数の比（少ない方 / 多い方）を超えません。
+                if n_a < threshold * int(b.content_signature["n"]):
+                    break
+                if a.c_livery_sha256_16 and a.c_livery_sha256_16 == b.c_livery_sha256_16:
+                    score, exact = 1.0, True
+                else:
+                    score, exact = _paint_content_pair_estimate(
+                        a.content_signature, b.content_signature, sets[i], sets[j],
+                    )
+                if not exact and low <= score < high and a.c_livery_sha256_16 and b.c_livery_sha256_16:
+                    pair_key = ":".join(sorted((a.c_livery_sha256_16, b.c_livery_sha256_16)))
+                    with _AUTHORSHIP_AUDIT_CACHE_LOCK:
+                        cached = _PAINT_CONTENT_PAIR_CACHE.get(pair_key)
+                    if cached is not None:
+                        score = cached
+                    else:
+                        full_a, full_b = elements_of(a), elements_of(b)
+                        if full_a and full_b:
+                            common = len(full_a & full_b)
+                            score = common / (len(full_a) + len(full_b) - common)
+                            with _AUTHORSHIP_AUDIT_CACHE_LOCK:
+                                _PAINT_CONTENT_PAIR_CACHE[pair_key] = round(score, 6)
+                                _AUTHORSHIP_AUDIT_CACHE_DIRTY = True
+                if score >= threshold:
+                    best[i] = max(best[i], score)
+                    best[j] = max(best[j], score)
+                    root_a, root_b = find(i), find(j)
+                    if root_a != root_b:
+                        parent[root_b] = root_a
+        members_by_root: dict[int, list[int]] = {}
+        for index in range(len(items)):
+            if best[index] > 0.0:
+                members_by_root.setdefault(find(index), []).append(index)
+        for indexes in members_by_root.values():
+            members = [items[index] for index in indexes]
+            groups.append((
+                car_id,
+                members,
+                {(items[index].ui_key or items[index].fingerprint): best[index] for index in indexes},
+            ))
+    return groups
+
+
+def paint_content_percent(score: float) -> int:
+    """一致の割合を表示用の整数の百分率にします（しきい値を切り上げて見せないよう切り捨て）。"""
+    return max(0, min(100, int(math.floor(score * 100 + 1e-9))))
 
 
 def _cached_c_livery_analysis(data: bytes):
@@ -3157,6 +3388,7 @@ def _cached_c_livery_analysis(data: bytes):
                 entry.get("vinyl_count"),
                 dict(entry.get("audit") or {}),
                 list(entry.get("warnings") or []),
+                _decode_paint_content_signature(entry.get("content")),
             )
         except (TypeError, ValueError):
             return digest, None
@@ -3165,7 +3397,7 @@ def _cached_c_livery_analysis(data: bytes):
 
 def _store_c_livery_analysis(digest: str, result) -> None:
     global _AUTHORSHIP_AUDIT_CACHE_DIRTY
-    compressed_size, uncompressed_size, car_id, valid, vinyl_count, audit, warnings = result
+    compressed_size, uncompressed_size, car_id, valid, vinyl_count, audit, warnings, content = result
     entry = {
         "compressed_size": compressed_size,
         "uncompressed_size": uncompressed_size,
@@ -3174,6 +3406,7 @@ def _store_c_livery_analysis(digest: str, result) -> None:
         "vinyl_count": vinyl_count,
         "audit": audit,
         "warnings": list(warnings),
+        "content": _encode_paint_content_signature(content),
     }
     with _AUTHORSHIP_AUDIT_CACHE_LOCK:
         if _AUTHORSHIP_AUDIT_CACHE.get(digest) != entry:
@@ -3191,22 +3424,27 @@ def inspect_c_livery_with_audit(
     監査は保存データを書き換えず、C_livery内の直接shapeレコードから暫定的な
     構造シグナルを計算します。制作方法を断定するものではありません。
     """
+    return inspect_c_livery_full(path)[:7]
+
+
+def inspect_c_livery_full(path: Path):
+    """inspect_c_livery_with_audit の7要素に、中身の要約（content_signature）を足した8要素を返します。"""
     warnings: list[str] = []
     audit = empty_assessment()
     if not path.exists():
-        return None, None, None, False, None, audit, ["C_livery missing"]
+        return None, None, None, False, None, audit, ["C_livery missing"], {}
 
     try:
         data = path.read_bytes()
     except OSError as e:
-        return None, None, None, False, None, audit, [f"C_livery read failed: {e}"]
+        return None, None, None, False, None, audit, [f"C_livery read failed: {e}"], {}
 
     cache_digest, cached_result = _cached_c_livery_analysis(data)
     if cached_result is not None:
         return cached_result
 
     if len(data) < 8:
-        return None, None, None, False, None, audit, ["C_livery shorter than 8-byte size header"]
+        return None, None, None, False, None, audit, ["C_livery shorter than 8-byte size header"], {}
 
     compressed_size, uncompressed_size = struct.unpack_from("<II", data, 0)
     payload = data[8:]
@@ -3220,7 +3458,7 @@ def inspect_c_livery_with_audit(
         dec = zlib.decompress(payload)
     except zlib.error as e:
         warnings.append(f"C_livery zlib decode failed: {e}")
-        result = (compressed_size, uncompressed_size, None, False, None, audit, warnings)
+        result = (compressed_size, uncompressed_size, None, False, None, audit, warnings, {})
         _store_c_livery_analysis(cache_digest, result)
         return result
 
@@ -3244,11 +3482,15 @@ def inspect_c_livery_with_audit(
     section_counts: Optional[tuple[int, ...]] = None
     gyvl_off: Optional[int] = dec.find(b"gyvl")
     counters_off: Optional[int] = None
+    artwork_records = None
     if gyvl_off < 0:
         gyvl_off = None
         warnings.append("C_livery artwork tag gyvl not found")
     else:
         candidate = dec.find(b"yrvl", gyvl_off + 4)
+        if candidate >= 0:
+            # 監査と中身の要約は、gyvlから最初のyrvlまでの同じ読み取り結果を使います。
+            artwork_records = scan_artwork_records(dec, _artwork_start_offset(gyvl_off, candidate), candidate)
         if candidate < 0:
             warnings.append("C_livery section-counter yrvl not found after gyvl")
         elif candidate + 52 > len(dec):
@@ -3290,6 +3532,7 @@ def inspect_c_livery_with_audit(
             gyvl_offset=gyvl_off,
             counters_offset=counters_off,
             section_counts=section_counts,
+            records=artwork_records,
         )
     else:
         audit = empty_assessment()
@@ -3302,6 +3545,7 @@ def inspect_c_livery_with_audit(
         vinyl_count,
         audit,
         warnings,
+        paint_content_signature(artwork_records) if artwork_records else {},
     )
     _store_c_livery_analysis(cache_digest, result)
     return result
@@ -3393,7 +3637,9 @@ def _parse_livery_dir(root: Path, livery_dir: Path) -> Optional[LiveryRecord]:
         title, description, creator, fh6_date_raw, fh6_date_display, strings, hw,
     ) = parse_header(header)
     reference_id, rw = extract_livery_reference_id(header)
-    c_comp, c_uncomp, c_car_id, zvalid, vinyl_count, authorship_audit, cw = inspect_c_livery_with_audit(c_livery)
+    (
+        c_comp, c_uncomp, c_car_id, zvalid, vinyl_count, authorship_audit, cw, content_signature,
+    ) = inspect_c_livery_full(c_livery)
     warnings = hw + rw + cw
 
     verified = c_car_id == folder_car_id if c_car_id is not None else False
@@ -3455,6 +3701,7 @@ def _parse_livery_dir(root: Path, livery_dir: Path) -> Optional[LiveryRecord]:
         applied_reference_paths=[],
         parse_warnings=warnings,
         authorship_audit=authorship_audit,
+        content_signature=content_signature,
     )
 
 
@@ -4281,7 +4528,11 @@ def write_report(
                 "They are never written into FH6 GameSave."
             ),
         },
-        "records": [asdict(r) for r in records],
+        # 中身の要約は比べのための数の並びなので、分析データには入れません。
+        "records": [
+            {key: value for key, value in asdict(r).items() if key != "content_signature"}
+            for r in records
+        ],
     }
     if export_analysis_data:
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -4394,40 +4645,47 @@ def write_report(
             f'<div class="creator-top-list">{creator_top_html}</div>'
         )
 
-    # 類似候補のグループ化は誤判定を避けるため保守的に行い、
-    # 同一Car ID内に限定します。v0.4.23では既存の検出条件を維持しつつ、
-    # 比較UIで説明できるようグループ化理由も記録します。
+    # 類似候補のグループ化は同一Car ID内に限定し、理由は次の2つです。
+    #   image   : サムネイルのSHAが完全一致
+    #   content : ペイントの中身（C_liveryの図形の記録）の一致がしきい値以上
+    # 作成者＋タイトルの一致は、同じ題名の別デザインを組にしてしまうため理由にしません。
     similarity_groups: dict[tuple, list[LiveryRecord]] = {}
     for r in records:
         if r.image_sha256_16:
             similarity_groups.setdefault(
                 ("image", r.car_id, r.image_sha256_16), []
             ).append(r)
-        title_key = (r.title or "").strip().casefold()
-        creator_key = (r.creator or "").strip().casefold()
-        if title_key and creator_key:
-            similarity_groups.setdefault(
-                ("creator-title", r.car_id, creator_key, title_key), []
-            ).append(r)
+    content_score_by_group: dict[tuple, dict[str, float]] = {}
+    for car_id, members, scores in build_paint_content_groups(records):
+        member_keys = tuple(sorted(member.ui_key or member.fingerprint for member in members))
+        group_key = ("content", car_id, hashlib.sha1(repr(member_keys).encode("utf-8")).hexdigest())
+        similarity_groups[group_key] = members
+        content_score_by_group[group_key] = scores
+    # 要約では決めきれなかった組の正確な一致を、次の生成で使えるよう保存します。
+    _save_authorship_audit_cache()
 
     similar_count_by_key: dict[str, int] = {}
     similar_group_by_key: dict[str, str] = {}
     similar_kind_by_key: dict[str, str] = {}
     similar_reason_by_key: dict[str, str] = {}
+    similar_score_by_key: dict[str, int] = {}
+    similar_score_range_by_key: dict[str, tuple[int, int]] = {}
     similar_rank_by_key: dict[str, tuple[int, int]] = {}
     similarity_reason_labels = {
         "image": "サムネイル完全一致",
-        "creator-title": "作成者＋タイトル一致",
+        "content": "ペイントの中身が近い",
     }
     # まず候補数が多いグループを優先し、同数なら
-    # より強い理由としてメタデータ一致よりサムネイル完全一致を優先します。
-    similarity_reason_priority = {"image": 2, "creator-title": 1}
+    # より強い理由として中身の近さよりサムネイル完全一致を優先します。
+    similarity_reason_priority = {"image": 2, "content": 1}
     for group_key, members in similarity_groups.items():
         if len(members) < 2:
             continue
         kind = str(group_key[0])
         group_id = hashlib.sha1(repr(group_key).encode("utf-8")).hexdigest()[:12]
         candidate_rank = (len(members), similarity_reason_priority.get(kind, 0))
+        scores = content_score_by_group.get(group_key, {})
+        percents = [paint_content_percent(value) for value in scores.values()]
         for member in members:
             member_key = member.ui_key or member.fingerprint
             current_rank = similar_rank_by_key.get(member_key, (0, 0))
@@ -4437,6 +4695,12 @@ def write_report(
                 similar_group_by_key[member_key] = group_id
                 similar_kind_by_key[member_key] = kind
                 similar_reason_by_key[member_key] = similarity_reason_labels.get(kind, "類似条件一致")
+                if kind == "content" and member_key in scores:
+                    similar_score_by_key[member_key] = paint_content_percent(scores[member_key])
+                    similar_score_range_by_key[member_key] = (min(percents), max(percents))
+                else:
+                    similar_score_by_key.pop(member_key, None)
+                    similar_score_range_by_key.pop(member_key, None)
 
     # 現在スナップショット内で同一fingerprintが複数スロットに存在するものを、
     # 「再DL完全一致」として通常の類似候補とは別軸でも識別します。
@@ -4629,6 +4893,8 @@ def write_report(
             similar_group = similar_group_by_key.get(record_key, "")
             similar_kind = similar_kind_by_key.get(record_key, "")
             similar_reason = similar_reason_by_key.get(record_key, "")
+            similar_score = similar_score_by_key.get(record_key)
+            similar_score_low, similar_score_high = similar_score_range_by_key.get(record_key, (0, 0))
             exact_duplicate_count = exact_duplicate_count_by_key.get(record_key, 0)
             exact_duplicate_group = exact_duplicate_group_by_key.get(record_key, "")
             preview_uri = preview_launch_uris.get(record_key, "")
@@ -4645,10 +4911,13 @@ def write_report(
                     f'<a class="pill preview-3d-link" href="{html.escape(preview_uri, quote=True)}" '
                     f'title="{html.escape(preview_title, quote=True)}">{html.escape(preview_label)}</a>'
                 )
-            similar_badge_label = {
-                "image": "画像一致",
-                "creator-title": "同一作者・同名",
-            }.get(similar_kind, "類似候補")
+            if similar_kind == "content" and similar_score is not None:
+                # 例: 「中身 96% · 2件」。一致の割合は同じグループで一番近い相手との値です。
+                similar_badge_text = f"中身 {similar_score}% · {similar_count}件"
+                similar_badge_title = f"類似候補: {similar_reason}（中身 {similar_score}%）"
+            else:
+                similar_badge_text = f"{'画像一致' if similar_kind == 'image' else '類似候補'} {similar_count}件"
+                similar_badge_title = f"類似候補: {similar_reason}"
             my_design_index = my_design_index_by_key.get(record_key, 0)
             my_design_index_label = f"#{my_design_index:0{my_design_index_width}d}" if my_design_index else "#---"
             fh6_my_design_column = (my_design_index + 1) // 2 if my_design_index else 0
@@ -4716,6 +4985,9 @@ def write_report(
          data-similar-group="{html.escape(similar_group)}"
          data-similar-kind="{html.escape(similar_kind)}"
          data-similar-reason="{html.escape(similar_reason)}"
+         data-similar-score="{similar_score if similar_score is not None else ''}"
+         data-similar-score-low="{similar_score_low if similar_score is not None else ''}"
+         data-similar-score-high="{similar_score_high if similar_score is not None else ''}"
          data-exact-duplicate="{1 if exact_duplicate_count >= 2 else 0}"
          data-exact-duplicate-count="{exact_duplicate_count}"
          data-exact-duplicate-group="{html.escape(exact_duplicate_group)}"
@@ -4739,7 +5011,7 @@ def write_report(
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
         {f'<button class="pill exact-duplicate open-exact-duplicate" type="button" title="再DL重複グループを比較して残す1件を選択">再DL重複 {exact_duplicate_count}件</button>' if exact_duplicate_count >= 2 else ''}
-        {f'<button class="pill similar compare-similar" type="button" title="類似候補: {html.escape(similar_reason)}">{html.escape(similar_badge_label)} {similar_count}件</button>' if similar_count >= 2 else ''}
+        {f'<button class="pill similar compare-similar" type="button" title="{html.escape(similar_badge_title)}">{html.escape(similar_badge_text)}</button>' if similar_count >= 2 else ''}
         {dup}
       </span>
     </div>
@@ -8772,7 +9044,7 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-normal-upload-date-row {
 /* =======================================================================
    v0.4.56-r13 — 類似候補の理由別絞り込み
    ======================================================================= */
-/* 「類似候補のみ」に加え、表示中の判定理由で「画像一致」「同一作者・同名」を
+/* 「類似候補のみ」に加え、表示中の判定理由で「画像一致」「中身が近い」を
    個別に絞り込めるようにします。既存カードの類似判定ロジック自体は変更しません。 */
 
 /* =======================================================================
@@ -10793,6 +11065,8 @@ body.dark-theme .creator-color-palette {{
         <option value="vinyl-asc">バイナル数:少ない順</option>
         <option value="audit-desc">監査スコア:高い順</option>
         <option value="audit-asc">監査スコア:低い順</option>
+        <option value="similar-desc">類似候補:高い順</option>
+        <option value="similar-asc">類似候補:低い順</option>
       </optgroup>
     </select>
     <button id="filterPanelToggle" class="filter-panel-trigger" type="button"
@@ -10904,7 +11178,7 @@ body.dark-theme .creator-color-palette {{
           <button id="newOnly" type="button">新規のみ</button>
           <button id="similarOnly" type="button" title="類似候補を理由に関係なく表示">類似候補のみ</button>
           <button id="similarImageOnly" type="button" title="サムネイル完全一致の類似候補だけを表示">画像一致のみ</button>
-          <button id="similarCreatorTitleOnly" type="button" title="作成者＋タイトル一致の類似候補だけを表示">同一作者・同名のみ</button>
+          <button id="similarContentOnly" type="button" title="ペイントの中身が近い類似候補だけを表示">中身が近いのみ</button>
           <button id="exactDuplicateOnly" type="button" title="現在のFH6に同一内容で複数スロット存在する再ダウンロード重複だけを表示">再DL重複のみ</button>
           <button id="favoriteOnly" type="button">お気に入りのみ</button>
           <button id="reviewOnly" type="button">後で確認のみ</button>
@@ -11436,6 +11710,7 @@ body.dark-theme .creator-color-palette {{
             <tr><td>整理進捗順</td><td>車種単位で、未着手（0%）/ 整理中（1～99%）/ 完了（100%）の順または逆順に並べます。</td></tr>
             <tr><td>ペイント件数順</td><td>車種ごとのペイント件数で車種グループを並び替えます。</td></tr>
             <tr><td>監査スコア順</td><td>作成方法監査のスコアでカードを並び替えます。スコアを算出できないカードは、高い順と低い順のどちらでも最後に表示します。</td></tr>
+            <tr><td>類似候補順</td><td>カードに表示している中身の一致の割合でカードを並び替えます。サムネイル完全一致は 100% として扱います。同じ割合では同じグループのカードが続けて並びます。類似候補でないカードは、高い順と低い順のどちらでも最後に表示します。</td></tr>
             <tr><td>アップロード日順</td><td>作成者が FH6 へアップロードした日付でカード単位に並び替えます。日付を取得できなかったカードは、昇順 / 降順のどちらでも最後に表示します。</td></tr>
             <tr><td>バイナル数順 / 取得日時順</td><td>カード単位で昇順 / 降順に並び替えます。取得日時は、フォルダ名の UTC 時刻を JST（UTC+9）へ変換して表示します。</td></tr>
           </tbody>
@@ -11561,13 +11836,17 @@ body.dark-theme .creator-color-palette {{
       <section class="help-section">
         <h4>類似候補と再ダウンロード重複</h4>
         <p>
-          類似候補があるカードには、判定理由に応じて <b>「画像一致 ○件」</b> または <b>「同一作者・同名 ○件」</b> と表示します。
-          同じ車種内の <b>サムネイル完全一致</b> または <b>作成者＋タイトル一致</b> を手がかりに候補化します。
+          類似候補があるカードには、判定理由に応じて <b>「画像一致 ○件」</b> または <b>「中身 ○% · ○件」</b> と表示します。
+          同じ車種内の <b>サムネイル完全一致</b> または <b>ペイントの中身が近い</b> を手がかりに候補化します。
           比較画面では、一致理由、取得日時、説明、整理状態、フィンガープリントを確認し、各ペイントの <b>残す / 削除候補 / 未決定</b> をその場で変更できます。
           比較画面の変更は一覧カードと同じ保存・Undo 経路を使うため、閉じた後の一覧にも反映します。
         </p>
         <p>
-          <span class="help-path">絞り込み → 条件</span> では、<b>類似候補のみ</b>、<b>画像一致のみ</b>、<b>同一作者・同名のみ</b> を使って判定理由ごとに絞り込めます。
+          ペイントの中身は、図形の種類・位置・大きさ・色を丸めて比べ、一致が 70% 以上の物を候補にします。題名や作成者名が違っても、中身が同じなら候補になります。
+          近い組でつながったペイントを 1 つのグループにし、比較画面では各ペイントの、グループ内で一番近い相手との一致を表示します。
+        </p>
+        <p>
+          <span class="help-path">絞り込み → 条件</span> では、<b>類似候補のみ</b>、<b>画像一致のみ</b>、<b>中身が近いのみ</b> を使って判定理由ごとに絞り込めます。
           同じペイントを再ダウンロードした完全一致スロットが現在のスナップショット内に複数ある場合は、各スロットを別カードとして表示し、<b>再DL重複</b> バッジを付けます。
           <b>再DL重複のみ</b> を使うと、この完全一致再ダウンロードだけを表示できます。
         </p>
@@ -12313,8 +12592,9 @@ let exactDuplicateOnlyMode = false;
 const SIMILAR_KIND_LABELS = Object.freeze({{
   all:"すべて",
   image:"画像一致",
-  "creator-title":"同一作者・同名"
+  content:"中身が近い"
 }});
+// 以前の「同一作者・同名」（creator-title）など、今は無い理由の保存値は "all" として扱います。
 function normalizeSimilarKind(value) {{
   const kind = String(value || "all");
   return Object.prototype.hasOwnProperty.call(SIMILAR_KIND_LABELS, kind) ? kind : "all";
@@ -14837,6 +15117,7 @@ function applySort() {{
     mode === "title" || mode === "decision" ||
     mode === "vinyl-asc" || mode === "vinyl-desc" ||
     mode === "audit-asc" || mode === "audit-desc" ||
+    mode === "similar-asc" || mode === "similar-desc" ||
     mode === "upload-asc" || mode === "upload-desc" ||
     mode === "timestamp-asc" || mode === "timestamp-desc"
   ) {{
@@ -14933,6 +15214,23 @@ function applySort() {{
       }});
       if (flatTitle) flatTitle.textContent =
         direction === "desc" ? "監査スコア:高い順" : "監査スコア:低い順";
+    }} else if (mode.startsWith("similar-")) {{
+      // カードに表示している中身の一致の割合で並べます。サムネイル完全一致は100%とし、
+      // 類似候補でないカードは昇順・降順のどちらでも末尾へ置きます。
+      // 同じ割合ではグループの番号で並べて同じグループを続け、その中は既定の並び（カードの元の順）です。
+      const defaultOrder = new Map(cards.map((card, index) => [card, index]));
+      sortedCards.sort((a, b) => {{
+        const av = similarSortValue(a);
+        const bv = similarSortValue(b);
+        if (av < 0 && bv >= 0) return 1;
+        if (bv < 0 && av >= 0) return -1;
+        if (av >= 0 && bv >= 0 && av !== bv) return direction === "desc" ? bv - av : av - bv;
+        const groupResult = String(a.dataset.similarGroup || "").localeCompare(String(b.dataset.similarGroup || ""));
+        if (groupResult !== 0) return groupResult;
+        return defaultOrder.get(a) - defaultOrder.get(b);
+      }});
+      if (flatTitle) flatTitle.textContent =
+        direction === "desc" ? "類似候補:高い順" : "類似候補:低い順";
     }} else if (mode.startsWith("upload-")) {{
       sortedCards.sort((a, b) => {{
         // fh6DateはYYYY-MM-DDなので文字列順がそのまま日付順になります。
@@ -15498,7 +15796,7 @@ function updateDynamicFilterCounts() {{
   const similarCandidates = baseWithoutSimilar.filter(c => Number(c.dataset.similarCount || 0) >= 2);
   const similarCount = similarCandidates.length;
   const similarImageCount = similarCandidates.filter(c => String(c.dataset.similarKind || "") === "image").length;
-  const similarCreatorTitleCount = similarCandidates.filter(c => String(c.dataset.similarKind || "") === "creator-title").length;
+  const similarContentCount = similarCandidates.filter(c => String(c.dataset.similarKind || "") === "content").length;
   const baseWithoutExactDuplicate = matchingCards({{exactDuplicateOnly:false}});
   const exactDuplicateCards = baseWithoutExactDuplicate.filter(c => c.dataset.exactDuplicate === "1");
   const exactDuplicateCount = exactDuplicateCards.length;
@@ -15511,7 +15809,7 @@ function updateDynamicFilterCounts() {{
   document.getElementById("newOnly").textContent = `新規のみ (${{newCount}}件)`;
   document.getElementById("similarOnly").textContent = `類似候補のみ (${{similarCount}}件)`;
   document.getElementById("similarImageOnly").textContent = `画像一致のみ (${{similarImageCount}}件)`;
-  document.getElementById("similarCreatorTitleOnly").textContent = `同一作者・同名のみ (${{similarCreatorTitleCount}}件)`;
+  document.getElementById("similarContentOnly").textContent = `中身が近いのみ (${{similarContentCount}}件)`;
   document.getElementById("exactDuplicateOnly").textContent = `再DL重複のみ (${{exactDuplicateGroups}}組 / ${{exactDuplicateCount}}件)`;
   const exactStatValue = document.getElementById("statExactDuplicate");
   if (exactStatValue) exactStatValue.textContent = `${{exactDuplicateGroups}}組`;
@@ -15628,11 +15926,11 @@ function updateSimilarityFilterUi() {{
   similarKindMode = normalizeSimilarKind(similarKindMode);
   const allActive = similarOnlyMode && similarKindMode === "all";
   const imageActive = similarOnlyMode && similarKindMode === "image";
-  const creatorTitleActive = similarOnlyMode && similarKindMode === "creator-title";
+  const contentActive = similarOnlyMode && similarKindMode === "content";
   [
     ["similarOnly", allActive],
     ["similarImageOnly", imageActive],
-    ["similarCreatorTitleOnly", creatorTitleActive]
+    ["similarContentOnly", contentActive]
   ].forEach(([id, active]) => {{
     const button = document.getElementById(id);
     button?.classList.toggle("active", active);
@@ -15805,7 +16103,7 @@ function syncLiveSearchLayout() {{
     updateCreatorLiveSearchVisibility();
     return;
   }}
-  if (["title","decision","vinyl-asc","vinyl-desc","timestamp-asc","timestamp-desc"].includes(mode)) {{
+  if (["title","decision","vinyl-asc","vinyl-desc","similar-asc","similar-desc","timestamp-asc","timestamp-desc"].includes(mode)) {{
     updateFlatLiveSearchVisibility(mode);
     return;
   }}
@@ -15983,7 +16281,7 @@ function toggleReviewOnlyFilter() {{
 document.getElementById("undecidedStatAction")?.addEventListener("click", toggleUndecidedOnlyFilter);
 document.getElementById("similarOnly").addEventListener("click", toggleSimilarOnlyFilter);
 document.getElementById("similarImageOnly")?.addEventListener("click", () => toggleSimilarKindFilter("image"));
-document.getElementById("similarCreatorTitleOnly")?.addEventListener("click", () => toggleSimilarKindFilter("creator-title"));
+document.getElementById("similarContentOnly")?.addEventListener("click", () => toggleSimilarKindFilter("content"));
 document.getElementById("similarStatAction")?.addEventListener("click", toggleSimilarStatFilter);
 document.getElementById("exactDuplicateOnly")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
 document.getElementById("exactDuplicateStatAction")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
@@ -16972,8 +17270,11 @@ function collectReportDataIntegrity() {{
     if (members.length < 2 || expected !== members.length || members.some(card => Number(card.dataset.exactDuplicateCount || 0) !== members.length)) {{
       exactDuplicateIssues.push(`${{group || "?"}}: 表示 ${{members.length}} / 宣言 ${{expected || "?"}}`);
     }}
-    if (members.some(card => card.dataset.similarKind !== "image" || Number(card.dataset.similarCount || 0) < members.length)) {{
-      exactDuplicateIssues.push(`${{group || "?"}}: 画像一致類似候補との対応不整合`);
+    // 再DL重複は同じサムネイル・同じ中身なので、画像一致か、それを含む中身のグループに入ります。
+    if (members.some(card => !["image", "content"].includes(card.dataset.similarKind)
+      || Number(card.dataset.similarCount || 0) < members.length
+      || card.dataset.similarGroup !== members[0].dataset.similarGroup)) {{
+      exactDuplicateIssues.push(`${{group || "?"}}: 類似候補との対応不整合`);
     }}
   }});
 
@@ -17149,7 +17450,7 @@ async function runSelfDiagnostics() {{
       "startupReadinessPanel","startupReadinessStatus","startupStorageStatus","startupDataStatus","startupThumbnailStatus",
       "startupReadinessNote","startupDiagnosticsAction","startupHelpAction","runtimeErrorMessage","runtimeDiagnosticsAction",
       "showRemoved","newDiffCount","removedCount","removedModal","removedBody",
-      "similarOnly","similarImageOnly","similarCreatorTitleOnly","exactDuplicateOnly",
+      "similarOnly","similarImageOnly","similarContentOnly","exactDuplicateOnly",
       "fh6MyDesignSection","fh6MyDesignViewport","fh6MyDesignTrack","fh6MyDesignPrev","fh6MyDesignNext","fh6MyDesignPosition"
     ];
     const checks = [
@@ -17224,10 +17525,13 @@ async function runSelfDiagnostics() {{
       ["上部状態クイック絞り込み", ["undecidedStatAction","favoriteStatAction","reviewStatAction","newStatAction","similarStatAction","exactDuplicateStatAction"]
         .every(id => Boolean(document.getElementById(id))),
         "未決定 + お気に入り + 後で確認 + 新規 + 類似候補 + 再DL重複"],
-      ["類似理由別絞り込み", ["similarOnly","similarImageOnly","similarCreatorTitleOnly"]
+      ["類似理由別絞り込み", ["similarOnly","similarImageOnly","similarContentOnly"]
         .every(id => Boolean(document.getElementById(id)))
         && typeof normalizeSimilarKind === "function",
-        "すべて / 画像一致 / 同一作者・同名"],
+        "すべて / 画像一致 / 中身が近い"],
+      ["類似候補順", ["similar-desc","similar-asc"].every(value => [...sortOrder.options].some(option => option.value === value))
+        && typeof similarSortValue === "function",
+        "高い順 / 低い順（類似候補でないカードは最後）"],
       ["再DL重複絞り込み", ["exactDuplicateOnly","exactDuplicateStatAction"]
         .every(id => Boolean(document.getElementById(id))),
         "現在スナップショット内の完全一致再ダウンロードを直接絞り込み"],
@@ -17432,7 +17736,7 @@ function renderCompareMembers(members, options = {{}}) {{
     const fingerprint = String(member.dataset.key || "");
     const description = String(member.dataset.description || "").trim() || "—";
     const vinyl = Number(member.dataset.vinylCount);
-    const badgeLabel = String(options.badgeLabel || "").trim();
+    const badgeLabel = String((typeof options.memberBadgeLabel === "function" ? options.memberBadgeLabel(member) : "") || options.badgeLabel || "").trim();
     const reasonBadge = badgeLabel ? `<span class="compare-badge reason">${{escapeCompareHtml(badgeLabel)}}</span>` : "";
     const relativeBadges = `${{newest?`<span class="compare-badge newest">${{REPORT_LABEL_NEWEST}}</span>`:""}}${{oldest?`<span class="compare-badge">${{REPORT_LABEL_OLDEST}}</span>`:""}}`;
     const badges = `${{reasonBadge}}${{relativeBadges}}`;
@@ -17507,9 +17811,30 @@ function renderCompareMembers(members, options = {{}}) {{
   updateCompareSelectionUi();
   updateFh6NavigatorUi();
 }}
+// 並べ替え「類似候補順」の値。中身が近いはカードの割合、サムネイル完全一致は100、類似候補でなければ-1です。
+function similarSortValue(card) {{
+  if (Number(card?.dataset.similarCount || 0) < 2) return -1;
+  if (card.dataset.similarKind === "image") return 100;
+  const score = Number(card.dataset.similarScore);
+  return card.dataset.similarScore !== "" && Number.isFinite(score) ? score : -1;
+}}
+// 中身が近いグループでは、各ペイントに「中身 96%」（グループ内で一番近い相手との一致）を出し、
+// 概要にはグループ内の一致の幅を出します。
+function similarContentScoreLabel(card) {{
+  const score = String(card?.dataset.similarScore || "");
+  return card?.dataset.similarKind === "content" && score !== "" ? `中身 ${{score}}%` : "";
+}}
+function similarReasonSummaryLabel(card) {{
+  const reason = card?.dataset.similarReason || "類似条件一致";
+  if (card?.dataset.similarKind !== "content") return reason;
+  const low = String(card.dataset.similarScoreLow || "");
+  const high = String(card.dataset.similarScoreHigh || "");
+  if (!low || !high) return reason;
+  return low === high ? `${{reason}}（中身 ${{high}}%）` : `${{reason}}（中身 ${{low}}〜${{high}}%）`;
+}}
 function renderCompareModal(sourceCard) {{
   const group = sourceCard?.dataset.similarGroup || "";
-  const reason = sourceCard?.dataset.similarReason || "類似条件一致";
+  const reason = similarReasonSummaryLabel(sourceCard);
   const members = cards
     .filter(card => card.dataset.similarGroup === group)
     .sort((a,b) => String(b.dataset.timestamp || "").localeCompare(String(a.dataset.timestamp || "")) || String(a.dataset.key).localeCompare(String(b.dataset.key)));
@@ -17518,6 +17843,7 @@ function renderCompareModal(sourceCard) {{
     title:"類似ペイント比較",
     summary:`${{reason}} / ${{members.length}}件。新しい取得日時から順に表示しています。`,
     badgeLabel:reason,
+    memberBadgeLabel:sourceCard?.dataset.similarKind === "content" ? similarContentScoreLabel : null,
     showAgeBadges:true,
   }});
 }}

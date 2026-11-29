@@ -70,6 +70,14 @@ def _scan_records(decompressed: bytes, artwork_start: int, artwork_end: int):
     return records
 
 
+def scan_artwork_records(decompressed: bytes, artwork_start: int, artwork_end: int):
+    """アートワーク範囲の直接shapeレコードを (shape_id, 6値, RGBA) の並びで返します。
+
+    類似候補（ペイントの中身の近さ）も同じ読み取り結果を使うため、公開の入口にしています。
+    """
+    return _scan_records(decompressed, artwork_start, artwork_end)
+
+
 def _entropy(values: Sequence[object]) -> float:
     if not values:
         return 0.0
@@ -181,14 +189,19 @@ def assess_decompressed_c_livery(
     gyvl_offset: int | None,
     counters_offset: int | None,
     section_counts: Sequence[int] | None,
+    records=None,
 ) -> dict[str, object]:
-    """Assess already-decompressed C_livery bytes without additional file I/O."""
+    """Assess already-decompressed C_livery bytes without additional file I/O.
+
+    ``records`` に同じ範囲を読んだ結果を渡すと、読み取りを繰り返しません。
+    """
     if gyvl_offset is None or counters_offset is None or section_counts is None:
         return empty_assessment("C_liveryのアートワーク範囲またはセクション数を検証できませんでした")
-    artwork_start = gyvl_offset + 0x15
-    if artwork_start > counters_offset:
-        artwork_start = gyvl_offset + 4
-    records = _scan_records(decompressed, artwork_start, counters_offset)
+    if records is None:
+        artwork_start = gyvl_offset + 0x15
+        if artwork_start > counters_offset:
+            artwork_start = gyvl_offset + 4
+        records = _scan_records(decompressed, artwork_start, counters_offset)
     features = _extract_features(records)
     declared = int(sum(section_counts))
     quality, ratio = _scan_quality(declared, len(records))
