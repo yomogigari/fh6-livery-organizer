@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import json
+import os
 import sqlite3
 import struct
 from pathlib import Path
@@ -21,7 +22,8 @@ from .vehicle_analysis_cache import mark_used
 
 PART_OPTION_FAMILIES = ("FrontBumper", "RearBumper", "Hood", "SideSkirts", "RearWing")
 # 重ね合わせのGLBの版。作り方を変えたら上げる（車体のGLBの版 LOCAL_CHASSIS_FORMAT_REVISION も名前に入る）。
-PART_OPTION_OVERLAY_REVISION = 1
+# 2：車全体の LOD を 1 つの段階にそろえる（2026-11-22）。
+PART_OPTION_OVERLAY_REVISION = 2
 PART_OPTION_CACHE_DIR = "part-options"
 # 種類ごとの GameDB の選択肢の表（Id は原本Carbinの選択肢の番号と同じ）
 PART_OPTION_GAMEDB_TABLES = {
@@ -39,14 +41,27 @@ class PartOptionOverlayError(ValueError):
     pass
 
 
-def glb_document(path: Path | str) -> dict:
+def glb_document(path: Path | str, spec: dict | None = None) -> dict:
+    """GLB の文書。spec（native_glb.project_json の型）を渡すと、自前の部品でその所だけを取り出す（2026-11-23。
+    使えないときは全部を読む。取り出した値を読む処理は、全部を読んだときと同じ結果になる）。"""
     raw = Path(path).read_bytes()
     if len(raw) < 20 or raw[:4] != b"glTF":
         raise PartOptionOverlayError("GLBではありません")
     length, tag = struct.unpack_from("<I4s", raw, 12)
     if tag != b"JSON":
         raise PartOptionOverlayError("GLBのJSONがありません")
-    return json.loads(raw[20:20 + length])
+    chunk = raw[20:20 + length]
+    if spec is not None:
+        from .native_glb import project_json
+        projected = project_json(chunk, spec)
+        if projected is not None:
+            return projected
+    return json.loads(chunk)
+
+
+# 目録と重ね合わせが GLB の文書から読む所（最初の場面の extras の 1 つの鍵だけ）
+CATALOG_SPEC = {"scenes": [{"extras": {"lo4fh6_original_carbin_part_options": True}}]}
+OVERLAY_SPEC = {"scenes": [{"extras": {"lo4fh6_part_option_overlay": True}}]}
 
 
 def part_option_catalog(document: dict, *, car_body_id: int | None = None) -> list[dict]:
@@ -81,10 +96,11 @@ def part_option_catalog_for_file(path: Path | str, *, car_body_id: int | None = 
     同じプロセスで同じ GLB のファイル（場所・大きさ・更新日時が同じ）と同じ車体の一覧は覚えて写しを返す
     （同じ車のペイントを続けて開くたびに、約 35 MB の GLB を読んで目次を解析していた。約 0.04 秒。2026-11-20）。
     """
-    from .process_file_memo import remembered
+    from .process_file_memo import RECENT_VEHICLES, remembered
     target = Path(path)
     return remembered("part-option-catalog", [target], car_body_id,
-                      lambda: part_option_catalog(glb_document(target), car_body_id=car_body_id), limit=4)
+                      lambda: part_option_catalog(glb_document(target, CATALOG_SPEC), car_body_id=car_body_id),
+                      limit=RECENT_VEHICLES)
 
 
 def with_manufacturer_names(catalog: list[dict], *, database: Path | str,
@@ -92,7 +108,21 @@ def with_manufacturer_names(catalog: list[dict], *, database: Path | str,
     """純正以外の選択肢に製造元の名前 {"ja": ..., "en": ...} を加えた一覧を返す（元の一覧は変えない）。
 
     GameDB・文字列の表が読めない、または名前が無い選択肢には付けない（表示は段階と番号のまま）。
+    同じプロセスで、同じ GameDB・文字列の表のファイル（場所・大きさ・更新日時）と同じ一覧の結果は覚えて写しを返す
+    （入れ替えのたびに GameDB を開いていた。1 台 約 7 ms。2026-11-28）。
     """
+    from .game_string_table import LANGUAGE_ARCHIVES, STRING_TABLE_DIR
+    from .process_file_memo import RECENT_VEHICLES, remembered
+    files = [Path(database)] + [Path(content_root) / STRING_TABLE_DIR / f"{name}.zip"
+                                for name in LANGUAGE_ARCHIVES.values()]
+    key = (os.path.normcase(os.path.abspath(content_root)), json.dumps(catalog, sort_keys=True, default=str))
+    return remembered("part-option-maker-names", files, key,
+                      lambda: _with_manufacturer_names(catalog, database=database, content_root=content_root),
+                      limit=RECENT_VEHICLES)
+
+
+def _with_manufacturer_names(catalog: list[dict], *, database: Path | str,
+                             content_root: Path | str) -> list[dict]:
     from .game_string_table import LANGUAGE_ARCHIVES, load_string_table, resolve_string_key
 
     result = [{**entry, "options": [dict(option) for option in entry["options"]]} for entry in catalog]
@@ -151,7 +181,8 @@ def prepared_part_option_overlay(asset, cache_root: Path | str, *, archive_sha25
     from .portable_mesh_converter import convert_vehicle_model_to_glb
     target.parent.mkdir(parents=True, exist_ok=True)
     convert_vehicle_model_to_glb(asset, target, part_selection={family: option_id}, part_overlay_only=True)
-    overlay = (glb_document(target)["scenes"][0].get("extras") or {}).get("lo4fh6_part_option_overlay") or {}
+    overlay = (glb_document(target, OVERLAY_SPEC)["scenes"][0].get("extras") or {}).get(
+        "lo4fh6_part_option_overlay") or {}
     if overlay.get("family") != family or overlay.get("option_id") != option_id:
         target.unlink(missing_ok=True)
         raise PartOptionOverlayError("重ね合わせのGLBの選択肢が一致しません")

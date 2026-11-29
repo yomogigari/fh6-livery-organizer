@@ -159,7 +159,8 @@ def inspect_wheelstyle_bindings(content_root: Path, asset: Any, glb: Path) -> di
                 sources.append({"source_entry": source, "status": "FAIL", "error": "source modelbin was not found in vehicle archive"})
                 continue
             modelbin = archive.read(actual)
-            source_modelbin_sha256 = hashlib.sha256(modelbin).hexdigest()
+            from .bytes_memo import sha256_hex as _memo_sha256_hex
+            source_modelbin_sha256 = _memo_sha256_hex(modelbin)
             bindings = wheelstyle_material_bindings(modelbin)
             payloads = wheelstyle_material_payloads(modelbin)
             material_rows: list[dict[str, Any]] = []

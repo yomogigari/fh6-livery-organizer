@@ -18,10 +18,19 @@ from typing import Any
 
 import numpy as np
 
-from .portable_mesh_converter import _accessor_array, _glb_payloads, validate_local_chassis_glb, seal_firstparty_chassis_metadata
+from .portable_mesh_converter import (MAX_LOCAL_CHASSIS_BYTES, _accessor_array, _glb_payloads, validate_local_chassis_glb,
+                                      seal_firstparty_chassis_metadata)
 from .glb_compact import drop_hidden_meshes
 from .vehicle_assets import VehicleAsset
 from .independent_chassis.source_static_preview_selection import clean_original_static_triangle_indices
+
+
+def _write_chassis_glb(path: Path, data: bytes | bytearray) -> None:
+    """位置合わせの済んだ車体の GLB を、キャッシュに gzip で圧縮して書く（cache_gzip。2026-11-29）。
+    読む所（bytes_memo.read_file・validate_local_chassis_glb など）は展開した中身を使う。"""
+    from . import cache_gzip
+    cache_gzip.write(path, data)
+
 
 # 参照製品 cleaned-index + 原本Mesh offset/Bone識別の製品仕様を旧v5キャッシュから分離。
 # 旧キャッシュ/履歴は削除せず、標準入口で新規v6を署名付き生成。
@@ -77,6 +86,7 @@ _WHEEL_PLACEMENT_PART_TYPES = {"wheelstyle", "brakes"}
 # 足回りのコントロールアーム（骨 controlArm_LF 等。部品の種類は CarBody）も、ゲームではホイールの位置から
 # 置かれる（source_skeleton_pose.presentation_control_arm_matrices）ため、同じ車輪の移動に合わせて動かす。
 CONTROL_ARM_PART_LABEL = "ControlArm"
+WHEEL_GAMEDB_PLACEMENT_SOURCE_LABEL = "local-fh6-gamedb"
 
 
 def _follows_wheel_placement(part_type: str, parsed: dict[str, Any]) -> str | None:
@@ -200,6 +210,14 @@ def _read_metadata(data: memoryview, count: int, offset: int) -> dict[int, bytes
 
 def _parse_blobs(payload: bytes) -> list[_Blob]:
     data = memoryview(payload)
+    # 自前の部品があれば、項目の表と付属情報の位置を部品で読む（同じ検査。2026-11-22）。形式の誤りは下の処理がエラーを出す。
+    from . import native_material
+    rows = native_material.grub_rows(payload, metadata=True, max_count=20000)
+    if rows is not None:
+        return [_Blob(index=index, tag=tag, major=major, minor=minor,
+                      metadata={meta_tag: bytes(data[start:start + length]) for meta_tag, start, length in meta},
+                      data=data[offset:offset + size], offset=int(offset))
+                for index, tag, major, minor, offset, size, meta in rows]
     if len(data) < 16 or struct.unpack_from("<I", data, 0)[0] != _TAG_GRUB:
         raise WheelMorphInternalError("WheelStyle source is not a supported modelbin bundle")
     major, minor = int(data[4]), int(data[5])
@@ -604,6 +622,12 @@ def _selector_delta_records(
 
 
 def _extract_morph_geometries(payload: bytes) -> list[_MorphGeometry]:
+    # 自前の部品があれば、同じ読み取り・同じ計算の順で部品が求める（native_wheel、2026-11-23）。扱わない形・誤りの
+    # ある形は、下の今までの処理が読む（例外とその文言も今までどおり）。
+    from . import native_wheel
+    rows = native_wheel.morph_geometries(payload)
+    if rows is not None:
+        return [_MorphGeometry(**row) for row in rows]
     blobs = _parse_blobs(payload)
     mesh_blobs = [b for b in blobs if b.tag == _TAG_MESH]
     index_blobs = [b for b in blobs if b.tag == _TAG_INDB]
@@ -1033,6 +1057,37 @@ def _parse_carbin_instance_identity(identity: str) -> dict[str, Any] | None:
 
 
 
+def _parse_carbin_instance_identities(identities: list[str]) -> list[dict[str, Any] | None]:
+    """_parse_carbin_instance_identity を並びでまとめて行う（結果は同じ）。
+
+    行列の欄の検索と 16 進の float32 の読み取りは、自前の部品があれば部品がまとめて行う（native_wheel、2026-11-23）。
+    """
+    from . import native_wheel
+    raws = [str(identity or "").strip() for identity in identities]
+    matrices = native_wheel.identity_matrices(raws)
+    if matrices is None:
+        return [_parse_carbin_instance_identity(identity) for identity in identities]
+    parsed: list[dict[str, Any] | None] = []
+    for raw, matrix in zip(raws, matrices):
+        if not raw or matrix is None:
+            parsed.append(None)
+            continue
+        fields = raw.split("|")
+        if len(fields) < 4:
+            parsed.append(None)
+            continue
+        bone = fields[1].strip()
+        suffix = _WHEEL_SUFFIX_RE.search(bone)
+        parsed.append({
+            "identity": raw,
+            "attachment_bone": bone,
+            "wheel": _WHEEL_NAME_BY_SUFFIX.get(suffix.group(1).casefold()) if suffix else None,
+            "matrix_row_major": matrix,
+            "translation_fh6": np.asarray([matrix[12], matrix[13], matrix[14]], dtype=np.float64),
+        })
+    return parsed
+
+
 def optimal_wheel_assignment(instances: dict[str, dict[str, Any]], assembly: dict[str, Any]) -> dict[str, str]:
     """原本WheelStyle識別ラベルを物理的なGameDBの4輪位置へ対応付ける。
 Attachment Boneの輪位置ラベルだけが入れ替わる原本があるため、4!通りの一対一割当を比較し二乗距離最小を求める。
@@ -1093,11 +1148,16 @@ def _apply_gamedb_wheel_placement(
     binary: bytearray,
     *,
     assembly: dict[str, Any],
+    shift_mesh=None,
 ) -> dict[str, Any]:
     """WheelStyleとBrakesをGameDBの検証済みWheel中心へ剛体配置する。
 r239では稀なAttachment Boneラベル入替えを確認したため、r240は4輪の最小費用割当を先に行う。
 1輪でも必要移動量が0.15mを超える場合、元のCarbin配置を維持する。
 各輪の移動量を装着先Brakesと、同じ車輪のコントロールアーム（版 5 から。ゲームはホイールの位置から置く）と共有する。
+
+shift_mesh があれば、メッシュ 1 つの POSITION を動かして extras に記録する所だけをそれに任せる（自前の部品が文書を
+持つ道。2026-11-28）。shift_mesh(mesh_index, delta, source_wheel, target_wheel) は動かした頂点の数（動かす物が
+無ければ None）を返す。そのとき document は、決め方が読む所（部品の種類・配置の識別）だけの文書でよい。
     """
 
     centers = assembly.get("wheel_centers") if isinstance(assembly.get("wheel_centers"), dict) else {}
@@ -1134,11 +1194,16 @@ r239では稀なAttachment Boneラベル入替えを確認したため、r240は
     wheelstyle_identities: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in required}
     parsed_by_mesh: dict[int, dict[str, Any]] = {}
     excluded_part_types: dict[str, int] = {}
+    # 全部のメッシュの識別を先に集め、行列の読み取りをまとめて行う（結果は 1 つずつ読んだときと同じ。2026-11-23）
+    identity_rows: list[tuple[int, dict, dict]] = []
     for mesh_index, mesh in enumerate(meshes):
         if not isinstance(mesh, dict):
             continue
         extras = mesh.get("extras") if isinstance(mesh.get("extras"), dict) else {}
-        parsed = _parse_carbin_instance_identity(str(extras.get("lo4_instance_identity") or ""))
+        identity_rows.append((mesh_index, mesh, extras))
+    identity_parsed = _parse_carbin_instance_identities(
+        [str(extras.get("lo4_instance_identity") or "") for _index, _mesh, extras in identity_rows])
+    for (mesh_index, mesh, extras), parsed in zip(identity_rows, identity_parsed):
         if parsed is None or (parsed.get("wheel") not in wheelstyle_identities
                               and parsed.get("wheel") not in MIDDLE_WHEEL_FOLLOWS):
             continue
@@ -1258,6 +1323,13 @@ r239では稀なAttachment Boneラベル入替えを確認したため、r240は
         primitives = mesh.get("primitives") if isinstance(mesh.get("primitives"), list) else []
         mesh_vertices = 0
         changed = False
+        if shift_mesh is not None:
+            primitives = []
+            native_vertices = shift_mesh(mesh_index, delta, source_wheel, target_wheel)
+            if native_vertices is not None:
+                mesh_vertices = int(native_vertices)
+                shifted_vertices += mesh_vertices
+                changed = True
         for primitive in primitives:
             attrs = primitive.get("attributes") if isinstance(primitive, dict) and isinstance(primitive.get("attributes"), dict) else {}
             if "POSITION" not in attrs:
@@ -1286,9 +1358,11 @@ r239では稀なAttachment Boneラベル入替えを確認したため、r240は
         label = follow_label or "<unknown>"
         part_type_meshes[label] = part_type_meshes.get(label, 0) + 1
         part_type_vertices[label] = part_type_vertices.get(label, 0) + mesh_vertices
+        if shift_mesh is not None:
+            continue  # extras の記録は shift_mesh が済ませた
         mesh_extras = mesh.setdefault("extras", {})
         mesh_extras["lo4_wheel_gamedb_placement_revision"] = WHEEL_GAMEDB_PLACEMENT_REVISION
-        mesh_extras["lo4_wheel_gamedb_placement_source"] = "local-fh6-gamedb"
+        mesh_extras["lo4_wheel_gamedb_placement_source"] = WHEEL_GAMEDB_PLACEMENT_SOURCE_LABEL
         mesh_extras["lo4_wheel_gamedb_placement_source_wheel"] = source_wheel
         mesh_extras["lo4_wheel_gamedb_placement_wheel"] = target_wheel
         mesh_extras["lo4_wheel_gamedb_placement_translation_glb"] = [float(value) for value in delta]
@@ -1379,6 +1453,10 @@ def _affine_fit(source: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, flo
     count = source.shape[0]
     if count != target.shape[0] or count < 4:
         raise WheelMorphInternalError("WheelStyle affine fit has incompatible vertex counts")
+    from . import native_wheel
+    fitted = native_wheel.affine_fit(source, target)
+    if fitted is not None:
+        return fitted
     sample_count = min(count, 512)
     sample = np.linspace(0, count - 1, sample_count, dtype=np.int64)
     design = np.concatenate((source[sample], np.ones((sample_count, 1), dtype=np.float64)), axis=1)
@@ -1389,6 +1467,10 @@ def _affine_fit(source: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, flo
 
 
 def _affine_errors(matrix: np.ndarray, source: np.ndarray, target: np.ndarray) -> tuple[float, float]:
+    from . import native_wheel
+    errors = native_wheel.affine_errors(matrix, source, target)
+    if errors is not None:
+        return errors
     predicted = np.concatenate((source, np.ones((len(source), 1), dtype=np.float64)), axis=1) @ matrix
     errors = np.linalg.norm(predicted - target, axis=1)
     return float(np.sqrt(np.mean(errors * errors))), float(errors.max(initial=0.0))
@@ -1398,9 +1480,69 @@ def _affine_source_degenerate(source: np.ndarray) -> bool:
     """原本の基準の位置が平面・直線・1 点か（アフィン変換のある方向の係数が決まらない）。"""
     if len(source) < 4:
         return True
+    from . import native_wheel
+    degenerate = native_wheel.source_degenerate(source)
+    if degenerate is not None:
+        return degenerate
     centred = source - source.mean(axis=0)
     singular = np.linalg.svd(centred, compute_uv=False)
     return bool(singular[-1] <= max(1e-9, singular[0] * 1e-6))
+
+
+def _morph_positions(candidate: _MorphGeometry, weights: dict[str, Any], affine: np.ndarray,
+                     baseline: np.ndarray) -> tuple[np.ndarray, int]:
+    """変形した POSITION（原本の基準＋直径・幅の差分×重みを、当てはめたアフィン変換で GLB の位置にした物）と、
+    元の GLB の位置から動いた頂点の数。自前の部品があれば部品が同じ式で求める（native_wheel、2026-11-23）。"""
+    from . import native_wheel
+    diameter_weight = float(weights["diameter_weight"])
+    width_weight = float(weights["width_weight"])
+    native = native_wheel.morph_positions(candidate.base_positions, candidate.diameter_position_delta,
+                                          candidate.width_position_delta, diameter_weight, width_weight, affine,
+                                          baseline)
+    if native is not None:
+        return native
+    morphed_local = (
+        candidate.base_positions
+        + candidate.diameter_position_delta * diameter_weight
+        + candidate.width_position_delta * width_weight
+    )
+    design = np.concatenate((morphed_local, np.ones((len(morphed_local), 1), dtype=np.float64)), axis=1)
+    morphed_glb = design @ affine
+    changed = np.linalg.norm(morphed_glb - baseline, axis=1) > 1e-8
+    return morphed_glb, int(np.count_nonzero(changed))
+
+
+def _morph_normals(candidate: _MorphGeometry, weights: dict[str, Any], baseline_normals: np.ndarray) -> np.ndarray | None:
+    """変形した NORMAL（GLB の向き）。原本の基準の法線→GLB の法線の 3×3 の対応が当てはまらない（向きの内積の
+    平均が 0.95 未満）ときは None（書き換えない）。自前の部品があれば部品が同じ式で求める（native_wheel、2026-11-23）。"""
+    from . import native_wheel
+    diameter_weight = float(weights["diameter_weight"])
+    width_weight = float(weights["width_weight"])
+    native = native_wheel.morph_normals(candidate.base_normals, candidate.diameter_normal_delta,
+                                        candidate.width_normal_delta, diameter_weight, width_weight, baseline_normals)
+    if native is not None:
+        return None if native is False else native
+    normal_map, *_ = np.linalg.lstsq(candidate.base_normals, baseline_normals, rcond=None)
+    predicted = candidate.base_normals @ normal_map
+    lengths = np.linalg.norm(predicted, axis=1)
+    good = lengths > 1e-12
+    predicted[good] /= lengths[good, None]
+    mean_dot = float(np.mean(np.sum(predicted * baseline_normals, axis=1)))
+    if not mean_dot >= 0.95:
+        return None
+    morphed_normals = (
+        candidate.base_normals
+        + candidate.diameter_normal_delta * diameter_weight
+        + candidate.width_normal_delta * width_weight
+    )
+    source_lengths = np.linalg.norm(morphed_normals, axis=1)
+    valid = source_lengths > 1e-12
+    morphed_normals[valid] /= source_lengths[valid, None]
+    mapped = morphed_normals @ normal_map
+    mapped_lengths = np.linalg.norm(mapped, axis=1)
+    valid = mapped_lengths > 1e-12
+    mapped[valid] /= mapped_lengths[valid, None]
+    return mapped
 
 
 def _write_vec3(document: dict, binary: bytearray, accessor_index: int, values: np.ndarray) -> None:
@@ -1432,7 +1574,7 @@ def _write_glb(path: Path, document: dict, binary: bytearray) -> None:
     output += struct.pack("<II", len(raw_json), 0x4E4F534A) + raw_json
     output += struct.pack("<II", len(raw_bin), 0x004E4942) + raw_bin
     temporary = path.with_suffix(path.suffix + ".wheel-morph.tmp")
-    temporary.write_bytes(output)
+    _write_chassis_glb(temporary, output)
     temporary.replace(path)
 
 
@@ -1560,6 +1702,227 @@ def _morph_geometry_candidates(
     return named or selected
 
 
+def _morph_wheel_assignment(target_extras: list[dict], assembly: dict[str, Any]) -> tuple[dict[str, int], dict[str, str], bool]:
+    """変形の対象（WheelStyle の primitive ごとの extras）から、車輪ごとの識別の数・車輪の割り当て・入れ替えの有無。"""
+    morph_identity_buckets: dict[str, dict[str, dict[str, Any]]] = {
+        wheel: {} for wheel in ("front_left", "front_right", "rear_left", "rear_right")
+    }
+    for extras in target_extras:
+        parsed = _parse_carbin_instance_identity(str(extras.get("lo4_instance_identity") or ""))
+        if parsed is None or parsed.get("wheel") not in morph_identity_buckets:
+            continue
+        morph_identity_buckets[str(parsed["wheel"])][str(parsed["identity"])] = parsed
+    morph_identity_counts = {wheel: len(items) for wheel, items in morph_identity_buckets.items()}
+    morph_assignment = {wheel: wheel for wheel in morph_identity_buckets}
+    centers = assembly.get("wheel_centers") if isinstance(assembly.get("wheel_centers"), dict) else {}
+    if all(count == 1 for count in morph_identity_counts.values()) and all(wheel in centers for wheel in morph_identity_buckets):
+        morph_instances = {wheel: next(iter(items.values())) for wheel, items in morph_identity_buckets.items()}
+        morph_assignment = optimal_wheel_assignment(morph_instances, assembly)
+    morph_assignment_changed = any(source != target for source, target in morph_assignment.items())
+    return morph_identity_counts, morph_assignment, morph_assignment_changed
+
+
+def _native_stage_morph(
+    asset: VehicleAsset,
+    path: Path,
+    *,
+    assembly: dict[str, Any],
+    car_body_id: int,
+    wheel_placement: str,
+    _final_validation_out: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """自前の部品（native_wheel.WheelStage、wheel_stage.rs）が車体の GLB の文書を持ったまま、ホイールの位置合わせを行う。
+
+    Python が行うのは決め方（対象の選び・車輪の割り当て・GameDB の配置の判定と報告）と、原本の ZIP の読み・
+    ファイルの書き出し・検査だけ。候補の選び・当てはめ・変形・書き戻し・隠す面の記録・表示しないメッシュを除く処理・
+    GLB の組み立ては部品が行う（_apply_wheelstyle_morph_to_glb の今までの処理と同じ結果）。
+    部品が無い・扱わない形・今までの処理なら例外になる形のときは None（ファイルは書き換えていない）。
+    """
+    from . import native_wheel
+    from .native_glb import _trace_write
+    placement_mode = str(wheel_placement or "gamedb").casefold()
+    if placement_mode not in {"gamedb", "carbin"}:
+        return None
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_LOCAL_CHASSIS_BYTES:
+            return None
+        # 変換が書いたばかりの中身（同じ場所・大きさ・更新日時のときだけ。違えばファイルから読む）を使う
+        from .bytes_memo import read_file
+        data = read_file(path)
+    except OSError:
+        return None
+    stage = native_wheel.WheelStage.open(data)
+    if stage is None:
+        return None
+    try:
+        try:
+            output, compact, parts = _native_stage_build(stage, asset, assembly, placement_mode)
+        except Exception as exc:  # noqa: BLE001  今までの処理でやり直し、例外はそちらが出す
+            _trace_write(f"[native_wheel] 文書を持つ道をやめる（{type(exc).__name__}: {exc}）")
+            return None
+    finally:
+        stage.close()
+    for match in parts["matches"]:
+        match["mesh_index"] = compact["mesh_map"].get(match["mesh_index"])
+    temporary = path.with_suffix(path.suffix + ".wheel-morph.tmp")
+    _write_chassis_glb(temporary, output)
+    temporary.replace(path)
+    # 書いたばかりの中身を覚える（場所・大きさ・更新日時が同じ間だけ使われる）。すぐ後の検査と、変換の係が
+    # 結果を渡すときの読みが、20〜40 MB をディスクから読み直さない
+    from . import bytes_memo
+    bytes_memo.remember_file(path, output)
+    final_validation = validate_local_chassis_glb(path)
+    if _final_validation_out is not None:
+        _final_validation_out.update(final_validation)
+    _trace_write("[native_wheel] 文書を持つ道")
+    return _morph_report(car_body_id=car_body_id, placement_mode=placement_mode, compact=compact, **parts)
+
+
+def _native_stage_build(stage, asset: VehicleAsset, assembly: dict[str, Any],
+                        placement_mode: str) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
+    """_native_stage_morph の本体（GLB のバイト列・除いたメッシュの記録・報告の材料）。扱わない形は例外。"""
+    inputs = morph_inputs_from_assembly(assembly)
+    # 決め方が読む所（名前・部品の種類・配置の識別・原本の場所・POSITION の有無）だけの文書
+    document = stage.plan()
+    meshes = document.get("meshes") if isinstance(document.get("meshes"), list) else []
+    targets: list[tuple[int, int, dict, dict]] = []
+    for mesh_index, mesh in enumerate(meshes):
+        if not isinstance(mesh, dict):
+            continue
+        extras = mesh.get("extras") if isinstance(mesh.get("extras"), dict) else {}
+        if str(extras.get("lo4_part_type") or "").casefold() != "wheelstyle":
+            continue
+        primitives = mesh.get("primitives") if isinstance(mesh.get("primitives"), list) else []
+        for primitive_index, primitive in enumerate(primitives):
+            attrs = primitive.get("attributes") if isinstance(primitive, dict) and isinstance(primitive.get("attributes"), dict) else {}
+            if "POSITION" in attrs:
+                targets.append((mesh_index, primitive_index, mesh, extras))
+    if not targets:
+        raise WheelMorphInternalError("converted chassis exposes no WheelStyle geometry")
+    morph_identity_counts, morph_assignment, morph_assignment_changed = _morph_wheel_assignment(
+        [extras for _mesh_index, _primitive_index, _mesh, extras in targets], assembly)
+
+    rows: list[dict[str, Any]] = []
+    described: list[tuple[int, str, str, str, str, str]] = []
+    payloads: list[bytes] = []
+    payload_index: dict[str, int] = {}
+    groups: dict[str, int] = {}
+    with zipfile.ZipFile(asset.archive_path) as archive:
+        names = {name.replace("\\", "/").casefold(): name.replace("\\", "/") for name in archive.namelist()}
+        for mesh_index, primitive_index, mesh, extras in targets:
+            source_entry = _archive_entry(str(extras.get("lo4_source_entry") or ""), asset.model_code, names)
+            identity = str(extras.get("lo4_instance_identity") or "")
+            identity_wheel = _wheel_from_identity(identity)
+            wheel = morph_assignment.get(identity_wheel, identity_wheel) if identity_wheel else None
+            axle = ("front" if str(wheel).startswith("front_") else "rear") if wheel else None
+            mesh_name = str(mesh.get("name") or "")
+            if not source_entry or not axle or not wheel or not identity_wheel:
+                raise WheelMorphInternalError(f"WheelStyle mesh {mesh_name!r} lost source/axle identity")
+            if source_entry not in payload_index:
+                payload_index[source_entry] = len(payloads)
+                payloads.append(archive.read(source_entry))
+            original_mesh_offset = extras.get("lo4fh6_original_source_mesh_offset")
+            if original_mesh_offset is not None and (type(original_mesh_offset) is not int or original_mesh_offset < 0):
+                raise WheelMorphInternalError(f"WheelStyle mesh {mesh_name!r} has invalid original ModelBin mesh offset")
+            original_mesh_name = str(extras.get("lo4fh6_source_mesh_name") or "")
+            weights = inputs[axle]
+            rows.append({
+                "mesh": mesh_index,
+                "primitive": primitive_index,
+                "payload": payload_index[source_entry],
+                "group": groups.setdefault(identity, len(groups)),
+                "offset": original_mesh_offset,
+                "source_name": original_mesh_name,
+                "fallback_name": original_mesh_name or mesh_name.rsplit(" :: ", 1)[-1],
+                "diameter_weight": float(weights["diameter_weight"]),
+                "width_weight": float(weights["width_weight"]),
+                "identity_wheel": identity_wheel,
+                "wheel": wheel,
+                "axle": axle,
+            })
+            described.append((mesh_index, mesh_name, source_entry, identity_wheel, wheel, axle))
+    results = stage.morph(
+        {"source": f"internal-modelbin-v{INTERNAL_WHEEL_MORPH_REVISION}", "targets": rows}, payloads)
+    if len(results) != len(described):
+        raise WheelMorphInternalError("native wheel stage returned an unexpected number of results")
+
+    applied_meshes = 0
+    applied_vertices = 0
+    normal_meshes = 0
+    filtered_transparent_meshes = 0
+    filtered_transparent_vertices = 0
+    filtered_original_shadow_meshes = 0
+    filtered_original_shadow_vertices = 0
+    max_fit_error = 0.0
+    degenerate_reference_meshes = 0
+    matches: list[dict[str, Any]] = []
+    for (mesh_index, mesh_name, source_entry, identity_wheel, wheel, axle), result in zip(described, results):
+        kind = result["kind"]
+        vertex_count = int(result["vertices"])
+        changed_vertices = int(result["changed"])
+        maximum = float(result["max"])
+        if result["reference"]:
+            degenerate_reference_meshes += 1
+        if kind == 1:
+            filtered_original_shadow_meshes += 1
+            filtered_original_shadow_vertices += vertex_count
+            render_pass_filtered = "original-shadow-only"
+        elif kind == 2:
+            filtered_transparent_meshes += 1
+            filtered_transparent_vertices += vertex_count
+            render_pass_filtered = "transparent-static-view"
+        else:
+            if result["normal"]:
+                normal_meshes += 1
+            applied_meshes += 1
+            applied_vertices += changed_vertices
+            render_pass_filtered = ""
+        max_fit_error = max(max_fit_error, maximum)
+        matches.append({
+            "mesh_index": mesh_index,
+            "name": mesh_name,
+            "source_entry": source_entry,
+            "identity_wheel": identity_wheel,
+            "wheel": wheel,
+            "axle": axle,
+            "affine_translation_glb": [float(value) for value in result["translation"]],
+            "vertex_count": vertex_count,
+            "changed_vertices": changed_vertices if kind == 0 else 0,
+            "fit_rms": float(result["rms"]),
+            "fit_max": maximum,
+            "bucket_flags": int(result["flags"]),
+            "render_pass_filtered": render_pass_filtered,
+            "normal_updated": bool(result["normal"]) if kind == 0 else False,
+        })
+
+    if placement_mode == "gamedb":
+        def shift_mesh(mesh_index: int, delta, source_wheel: str, target_wheel: str) -> int | None:
+            return stage.shift(mesh_index, [float(value) for value in delta], WHEEL_GAMEDB_PLACEMENT_REVISION,
+                               WHEEL_GAMEDB_PLACEMENT_SOURCE_LABEL, source_wheel, target_wheel)
+
+        placement_report = _apply_gamedb_wheel_placement(document, None, assembly=assembly, shift_mesh=shift_mesh)
+    else:
+        placement_report = _placement_disabled_report()
+    output, compact = stage.finish()
+    return output, compact, {
+        "inputs": inputs,
+        "morph_identity_counts": morph_identity_counts,
+        "morph_assignment": morph_assignment,
+        "morph_assignment_changed": morph_assignment_changed,
+        "applied_meshes": applied_meshes,
+        "applied_vertices": applied_vertices,
+        "normal_meshes": normal_meshes,
+        "filtered_transparent_meshes": filtered_transparent_meshes,
+        "filtered_transparent_vertices": filtered_transparent_vertices,
+        "filtered_original_shadow_meshes": filtered_original_shadow_meshes,
+        "filtered_original_shadow_vertices": filtered_original_shadow_vertices,
+        "max_fit_error": max_fit_error,
+        "degenerate_reference_meshes": degenerate_reference_meshes,
+        "placement_report": placement_report,
+        "matches": matches,
+    }
+
+
 def apply_wheelstyle_morph_to_glb(
     asset: VehicleAsset,
     glb_path: Path | str,
@@ -1575,8 +1938,30 @@ def apply_wheelstyle_morph_to_glb(
 各Primitiveに原本ModelBin、非Damage Morph Mesh、車軸、原本→GLBのアフィン対応が必要。
 GameDBの4輪中心とCarbinの4つの一意な識別が揃えば、WheelStyleとBrakesを輪別に剛体移動する。
 不完全な識別証拠では配置を変更しない。
-    """
 
+自前の部品（native_glb、部品の版 6、2026-11-22）が使えれば、車体の GLB の文書を部品に持たせ、ホイール・ブレーキ・
+車輪に付く部品だけを Python で扱う。表示しないメッシュを除く処理と書き出しも部品が同じ規則で行う（出来上がりの
+バイト列は同じ）。部品が扱わない形・部品が持つ部分に触れたときは、今までの処理でやり直す。
+    """
+    from .native_glb import run_native_first
+    return run_native_first(
+        _apply_wheelstyle_morph_to_glb, asset, glb_path, assembly=assembly, car_body_id=car_body_id,
+        wheel_placement=wheel_placement, _converter_validation=_converter_validation,
+        _final_validation_out=_final_validation_out, _validation_reuse_status_out=_validation_reuse_status_out)
+
+
+def _apply_wheelstyle_morph_to_glb(
+    asset: VehicleAsset,
+    glb_path: Path | str,
+    *,
+    assembly: dict[str, Any],
+    car_body_id: int,
+    wheel_placement: str = "gamedb",
+    _converter_validation: dict[str, Any] | None = None,
+    _final_validation_out: dict[str, Any] | None = None,
+    _validation_reuse_status_out: dict[str, bool] | None = None,
+    session=None,
+) -> dict[str, Any]:
     path = Path(glb_path).resolve()
     # 直前のConverter呼出しで同一GLBが厳密検証済みの場合がある。
     # その検証結果と実ファイル同一性が一致するときだけ再検証を省略する。
@@ -1611,8 +1996,31 @@ GameDBの4輪中心とCarbinの4つの一意な識別が揃えば、WheelStyle�
         validate_local_chassis_glb(path)
     if _validation_reuse_status_out is not None:
         _validation_reuse_status_out["input_validation_reused"] = prevalidated
-    document, binary_bytes = _glb_payloads(path)
-    binary = bytearray(binary_bytes)
+    if session is not None:
+        # 部品が文書を持つ道（2026-11-28）：文書を Python の辞書にせず、決め方だけを Python で行う。扱わない形・
+        # 例外になる形は None が返り、下の今までの処理が行う（例外とその文言も今までどおり）
+        staged = _native_stage_morph(asset, path, assembly=assembly, car_body_id=car_body_id,
+                                     wheel_placement=wheel_placement, _final_validation_out=_final_validation_out)
+        if staged is not None:
+            return staged
+    # 部品の道：ホイール・ブレーキ・車輪に付く部品以外は身代わりにした文書を受け取る（読み方は _glb_payloads と同じ。
+    # 大きさの検査も同じ。読めなければ今までの処理で読む）
+    opened = None
+    if session is not None:
+        try:
+            if path.is_file() and path.stat().st_size <= MAX_LOCAL_CHASSIS_BYTES:
+                # 変換が書いたばかりの中身（同じ場所・大きさ・更新日時のときだけ。違えばファイルから読む）を使い、
+                # 30〜45 MB をディスクから読み直さない（2026-11-28）
+                from .bytes_memo import read_file
+                opened = session.open_view(read_file(path), reader="payloads", kind="morph")
+        except OSError:
+            opened = None
+    if opened is not None:
+        native_doc, document, binary = opened
+    else:
+        native_doc = None
+        document, binary_bytes = _glb_payloads(path)
+        binary = bytearray(binary_bytes)
     inputs = morph_inputs_from_assembly(assembly)
     meshes = document.get("meshes") if isinstance(document.get("meshes"), list) else []
     targets: list[tuple[int, dict, dict, dict]] = []
@@ -1633,21 +2041,8 @@ GameDBの4輪中心とCarbinの4つの一意な識別が揃えば、WheelStyle�
     # 前後Morph係数を選ぶ前に、稀なAttachment Bone輪ラベルの入替えを解決する。
     # r239では正確な4輪行列とLF／RF／LR／RRラベルが異なるStock原本を3台確認した。
     # 一意な4識別とGameDBの4中心が揃えば配置段階と同じ最小費用割当を使い、そうでなければ従来のラベル規則を維持する。
-    morph_identity_buckets: dict[str, dict[str, dict[str, Any]]] = {
-        wheel: {} for wheel in ("front_left", "front_right", "rear_left", "rear_right")
-    }
-    for _mesh_index, _mesh, extras, _primitive in targets:
-        parsed = _parse_carbin_instance_identity(str(extras.get("lo4_instance_identity") or ""))
-        if parsed is None or parsed.get("wheel") not in morph_identity_buckets:
-            continue
-        morph_identity_buckets[str(parsed["wheel"])][str(parsed["identity"])] = parsed
-    morph_identity_counts = {wheel: len(items) for wheel, items in morph_identity_buckets.items()}
-    morph_assignment = {wheel: wheel for wheel in morph_identity_buckets}
-    centers = assembly.get("wheel_centers") if isinstance(assembly.get("wheel_centers"), dict) else {}
-    if all(count == 1 for count in morph_identity_counts.values()) and all(wheel in centers for wheel in morph_identity_buckets):
-        morph_instances = {wheel: next(iter(items.values())) for wheel, items in morph_identity_buckets.items()}
-        morph_assignment = optimal_wheel_assignment(morph_instances, assembly)
-    morph_assignment_changed = any(source != target for source, target in morph_assignment.items())
+    morph_identity_counts, morph_assignment, morph_assignment_changed = _morph_wheel_assignment(
+        [extras for _mesh_index, _mesh, extras, _primitive in targets], assembly)
 
     model_cache: dict[str, list[_MorphGeometry]] = {}
     applied_meshes = 0
@@ -1817,15 +2212,7 @@ GameDBの4輪中心とCarbinの4つの一意な識別が揃えば、WheelStyle�
                 )
                 continue
             weights = inputs[axle]
-            morphed_local = (
-                candidate.base_positions
-                + candidate.diameter_position_delta * float(weights["diameter_weight"])
-                + candidate.width_position_delta * float(weights["width_weight"])
-            )
-            design = np.concatenate((morphed_local, np.ones((len(morphed_local), 1), dtype=np.float64)), axis=1)
-            morphed_glb = design @ affine
-            changed = np.linalg.norm(morphed_glb - baseline, axis=1) > 1e-8
-            changed_vertices = int(np.count_nonzero(changed))
+            morphed_glb, changed_vertices = _morph_positions(candidate, weights, affine, baseline)
             if changed_vertices <= 0:
                 raise WheelMorphInternalError(f"WheelStyle morph produced no POSITION change for {mesh_name!r}")
             _write_vec3(document, binary, int(attrs["POSITION"]), morphed_glb)
@@ -1838,25 +2225,8 @@ GameDBの4輪中心とCarbinの4つの一意な識別が揃えば、WheelStyle�
                 and candidate.width_normal_delta is not None
             ):
                 baseline_normals = _accessor_array(document, binary, attrs["NORMAL"], component_type=5126, value_type="VEC3").astype(np.float64, copy=True)
-                normal_map, *_ = np.linalg.lstsq(candidate.base_normals, baseline_normals, rcond=None)
-                predicted = candidate.base_normals @ normal_map
-                lengths = np.linalg.norm(predicted, axis=1)
-                good = lengths > 1e-12
-                predicted[good] /= lengths[good, None]
-                mean_dot = float(np.mean(np.sum(predicted * baseline_normals, axis=1)))
-                if mean_dot >= 0.95:
-                    morphed_normals = (
-                        candidate.base_normals
-                        + candidate.diameter_normal_delta * float(weights["diameter_weight"])
-                        + candidate.width_normal_delta * float(weights["width_weight"])
-                    )
-                    source_lengths = np.linalg.norm(morphed_normals, axis=1)
-                    valid = source_lengths > 1e-12
-                    morphed_normals[valid] /= source_lengths[valid, None]
-                    mapped = morphed_normals @ normal_map
-                    mapped_lengths = np.linalg.norm(mapped, axis=1)
-                    valid = mapped_lengths > 1e-12
-                    mapped[valid] /= mapped_lengths[valid, None]
+                mapped = _morph_normals(candidate, weights, baseline_normals)
+                if mapped is not None:
                     _write_vec3(document, binary, int(attrs["NORMAL"]), mapped)
                     normal_updated = True
                     normal_meshes += 1
@@ -1903,28 +2273,82 @@ GameDBの4輪中心とCarbinの4つの一意な識別が揃えば、WheelStyle�
     if placement_mode == "gamedb":
         placement_report = _apply_gamedb_wheel_placement(document, binary, assembly=assembly)
     else:
-        placement_report = {
-            "wheel_gamedb_placement_revision": WHEEL_GAMEDB_PLACEMENT_REVISION,
-            "wheel_gamedb_placement_applied": False,
-            "wheel_gamedb_placement_reason": "disabled-by-request",
-            "wheel_gamedb_placement_wheels": 0,
-            "wheel_gamedb_placement_meshes": 0,
-            "wheel_gamedb_placement_vertices": 0,
-            "wheel_gamedb_placement_part_types": {},
-            "wheel_gamedb_placement_max_distance_m": 0.0,
-            "wheel_gamedb_placement": {},
-        }
+        placement_report = _placement_disabled_report()
     # 表示しないメッシュ（隠した透明の面・影だけの面・変換で隠した面）は、描かないので最後の書き出しの前に除く
     # （glb_compact。2026-11-20）。報告のメッシュの番号は、除いた後の番号に付け替える（除いたものは None）。
-    binary, compact = drop_hidden_meshes(document, binary)
+    if native_doc is not None:
+        # 表示しないメッシュを除く処理（glb_compact.drop_hidden_meshes）と、独立した名前への戻し（seal）を部品が全体に
+        # 同じ規則で行い、GLB に組み立てる
+        output = native_doc.commit(document, binary, seal=True, drop_hidden=True)
+        if output is None or native_doc.info is None:
+            from .native_glb import NativeRetry
+            raise NativeRetry("WheelStyle Morph GLBを部品で組み立てられません")
+        compact = native_doc.info
+    else:
+        binary, compact = drop_hidden_meshes(document, binary)
     for match in matches:
         match["mesh_index"] = compact["mesh_map"].get(match["mesh_index"])
-    _write_glb(path, document, binary)
+    if native_doc is not None:
+        temporary = path.with_suffix(path.suffix + ".wheel-morph.tmp")
+        _write_chassis_glb(temporary, output)
+        temporary.replace(path)
+    else:
+        _write_glb(path, document, binary)
     # 変更後GLBは採用前に必ず1回厳密検証する。
     # 呼出元はこの検証結果を再利用できるが、未検証データは外部へ出さない。
     final_validation = validate_local_chassis_glb(path)
     if _final_validation_out is not None:
         _final_validation_out.update(final_validation)
+    return _morph_report(
+        car_body_id=car_body_id, placement_mode=placement_mode, inputs=inputs,
+        morph_identity_counts=morph_identity_counts, morph_assignment=morph_assignment,
+        morph_assignment_changed=morph_assignment_changed, applied_meshes=applied_meshes,
+        applied_vertices=applied_vertices, normal_meshes=normal_meshes,
+        filtered_transparent_meshes=filtered_transparent_meshes,
+        filtered_transparent_vertices=filtered_transparent_vertices,
+        filtered_original_shadow_meshes=filtered_original_shadow_meshes,
+        filtered_original_shadow_vertices=filtered_original_shadow_vertices, max_fit_error=max_fit_error,
+        degenerate_reference_meshes=degenerate_reference_meshes, placement_report=placement_report, compact=compact,
+        matches=matches)
+
+
+def _placement_disabled_report() -> dict[str, Any]:
+    """GameDB の配置を使わない指定（wheel_placement="carbin"）のときの報告。"""
+    return {
+        "wheel_gamedb_placement_revision": WHEEL_GAMEDB_PLACEMENT_REVISION,
+        "wheel_gamedb_placement_applied": False,
+        "wheel_gamedb_placement_reason": "disabled-by-request",
+        "wheel_gamedb_placement_wheels": 0,
+        "wheel_gamedb_placement_meshes": 0,
+        "wheel_gamedb_placement_vertices": 0,
+        "wheel_gamedb_placement_part_types": {},
+        "wheel_gamedb_placement_max_distance_m": 0.0,
+        "wheel_gamedb_placement": {},
+    }
+
+
+def _morph_report(
+    *,
+    car_body_id: int,
+    placement_mode: str,
+    inputs: dict[str, Any],
+    morph_identity_counts: dict[str, int],
+    morph_assignment: dict[str, str],
+    morph_assignment_changed: bool,
+    applied_meshes: int,
+    applied_vertices: int,
+    normal_meshes: int,
+    filtered_transparent_meshes: int,
+    filtered_transparent_vertices: int,
+    filtered_original_shadow_meshes: int,
+    filtered_original_shadow_vertices: int,
+    max_fit_error: float,
+    degenerate_reference_meshes: int,
+    placement_report: dict[str, Any],
+    compact: dict[str, Any],
+    matches: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """ホイールの位置合わせの報告（今までの処理と、自前の部品が文書を持つ道で同じ形）。"""
     return {
         "format": "lo4fh6_internal_wheel_morph_v1",
         "implementation_revision": INTERNAL_WHEEL_MORPH_REVISION,

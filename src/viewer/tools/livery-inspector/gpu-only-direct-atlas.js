@@ -75,6 +75,26 @@ void main() {
     outPaint = sum / float(uResolveX * uResolveY);
   }
 }`;
+// 描画の側の文脈で作ったときの仕上げ（finishToTexture）の 1 回の描画：画面いっぱいの三角形 1 つ。
+const RESOLVE_VERT = `#version 300 es
+void main() {
+  vec2 pos = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+  gl_Position = vec4(pos, 0.0, 1.0);
+}`;
+const RESOLVE_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D uSource;
+uniform int uHeight;
+out vec4 outPaint;
+vec3 lo4SrgbToLinear(vec3 value) {
+  return mix(value / 12.92, pow((value + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), value));
+}
+void main() {
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  vec4 premultiplied = texelFetch(uSource, ivec2(pixel.x, uHeight - 1 - pixel.y), 0);
+  vec3 straight = premultiplied.a > 0.0 ? clamp(premultiplied.rgb / premultiplied.a, 0.0, 1.0) : vec3(0.0);
+  outPaint = vec4(lo4SrgbToLinear(straight), premultiplied.a);
+}`;
 function compile(gl, kind, source) {
   const shader = gl.createShader(kind);
   if (!shader) throw new Error('Cannot allocate GPU-only shader');
@@ -101,6 +121,35 @@ function affine(values) {
   if (Math.abs(m[0] * m[4] - m[1] * m[3]) < 1e-12) throw new Error('GPU-only atlas affine is singular');
   return [m[0], m[3], 0, m[1], m[4], 0, m[2], m[5], 1];
 }
+// 仕上げ（finishToTexture）のプログラムと異方性の上限は、文脈ごとに最初の 1 回だけ作る・問い合わせる（2026-11-28 の
+// 3 回目）。どちらも GPU の側の返事を待つので、ペイントの画像を描き終えた直後に呼ぶと、描く命令が片付くまでページの糸が
+// 止まっていた（入れ替えで約 30 ms）。中身は毎回同じ。文脈を失った後は作り直さない（ページはエラーにする）。
+const resolveResources = new WeakMap();
+
+function resolveResourcesFor(gl) {
+  let resources = resolveResources.get(gl);
+  if (resources) return resources;
+  const shaders = [compile(gl, gl.VERTEX_SHADER, RESOLVE_VERT), compile(gl, gl.FRAGMENT_SHADER, RESOLVE_FRAG)];
+  const program = gl.createProgram();
+  gl.attachShader(program, shaders[0]);
+  gl.attachShader(program, shaders[1]);
+  gl.linkProgram(program);
+  for (const shader of shaders) gl.deleteShader(shader);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const message = gl.getProgramInfoLog(program) || 'GPU-only atlas resolve link failed';
+    gl.deleteProgram(program);
+    throw new Error(message);
+  }
+  const anisotropic = gl.getExtension('EXT_texture_filter_anisotropic');
+  resources = {
+    program, source: gl.getUniformLocation(program, 'uSource'), height: gl.getUniformLocation(program, 'uHeight'),
+    anisotropic, maxAnisotropy: anisotropic ? gl.getParameter(anisotropic.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1,
+    outputComplete: false,
+  };
+  resolveResources.set(gl, resources);
+  return resources;
+}
+
 export class GpuOnlyDirectAtlas {
   constructor(gl, canvas, width, height, options = {}) {
     checkedSize([width, height], 'atlas');
@@ -138,6 +187,10 @@ export class GpuOnlyDirectAtlas {
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     this.vao = gl.createVertexArray();
     this.tileCount = 0;
+  }
+  // 仕上げのプログラム（文脈ごとに 1 回）を、区画を描く前に用意する（描いた後に GPU の返事を待たないように）
+  prepareFinishToTexture() {
+    resolveResourcesFor(this.gl);
   }
   compose(target, meta, box, padding) {
     const gl = this.gl, u = this.locations;
@@ -228,6 +281,70 @@ export class GpuOnlyDirectAtlas {
     if (error !== gl.NO_ERROR) throw new Error(`GPU-only atlas compositor or blit to WebGL canvas failed: GL error ${error}`);
     gl.flush();
     return this.canvas;
+  }
+  // 描画の側の文脈（three.js と同じ WebGL）で作ったときの仕上げ（2026-11-28）。別の文脈のキャンバスへ写してから
+  // three.js が写し取る（CanvasTexture）のと同じ中身の画像を、同じ文脈の中で作って返す：
+  // - 上下：キャンバスの一番上の行が画像の 1 行目（キャンバスからの写しで UNPACK_FLIP_Y を使わないときと同じ）。
+  // - α：キャンバスは α を掛けた値を持つ。写し取りと同じく α で割った値にする（α が 0 なら 0）。
+  // - 色：sRGB の 8 ビットの画像（SRGB8_ALPHA8）に、元の 8 ビットの値のまま入れる（書くときに sRGB にするので、
+  //   線形の値にして書く）。ミップは GPU で作る。呼んだ側が gl.deleteTexture で捨てる。
+  // options.deferErrorCheck：GL のエラーをここでは確かめない（呼んだ側が、GPU が片付いた後に確かめる。2026-11-28 の
+  // 3 回目。ここで確かめると、描いた命令が片付くまでページの糸が 30〜50 ms 止まっていた）。
+  finishToTexture(expectedCount, anisotropy = 1, options = {}) {
+    const gl = this.gl;
+    if (!Number.isSafeInteger(expectedCount) || expectedCount < 1 || this.tileCount !== expectedCount) {
+      throw new Error(`GPU-only atlas incomplete: ${this.tileCount}/${expectedCount}`);
+    }
+    const width = this.width, height = this.height;
+    const levels = Math.floor(Math.log2(Math.max(width, height))) + 1;
+    const output = gl.createTexture();
+    let framebuffer = null;
+    const resolve = resolveResourcesFor(gl);
+    try {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, output);
+      gl.texStorage2D(gl.TEXTURE_2D, levels, gl.SRGB8_ALPHA8, width, height);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      if (resolve.anisotropic && anisotropy > 1) {
+        gl.texParameterf(gl.TEXTURE_2D, resolve.anisotropic.TEXTURE_MAX_ANISOTROPY_EXT,
+          Math.min(anisotropy, resolve.maxAnisotropy));
+      }
+      framebuffer = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, output, 0);
+      // 描き先の形式と付け方は毎回同じなので、確かめは文脈ごとに最初の 1 回だけ（GPU の返事を待つため）
+      if (!resolve.outputComplete) {
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('GPU-only atlas output FBO is incomplete');
+        resolve.outputComplete = true;
+      }
+      gl.viewport(0, 0, width, height);
+      gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+      gl.bindVertexArray(this.vao);
+      gl.useProgram(resolve.program);
+      gl.bindTexture(gl.TEXTURE_2D, this.texture);
+      gl.uniform1i(resolve.source, 0);
+      gl.uniform1i(resolve.height, height);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindTexture(gl.TEXTURE_2D, output);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      if (options?.deferErrorCheck !== true) {
+        const error = gl.getError();
+        if (error !== gl.NO_ERROR) throw new Error(`GPU-only atlas resolve failed: GL error ${error}`);
+      }
+      return output;
+    } catch (error) {
+      gl.deleteTexture(output);
+      throw error;
+    } finally {
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindVertexArray(null);
+      gl.useProgram(null);
+      if (framebuffer) gl.deleteFramebuffer(framebuffer);
+    }
   }
   dispose(){const gl=this.gl; if(this.vao)gl.deleteVertexArray(this.vao);if(this.framebuffer)gl.deleteFramebuffer(this.framebuffer);if(this.texture)gl.deleteTexture(this.texture);if(this.program)gl.deleteProgram(this.program);for(const x of this.shaders||[])gl.deleteShader(x);}
 }

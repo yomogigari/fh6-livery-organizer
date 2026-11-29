@@ -10,6 +10,43 @@
   <style>
     .lo4fh6-build-label { display:block; max-width:620px; font-size:14px; line-height:1.35; font-weight:600; color:#e8eaf3; text-shadow:0 1px 2px #111; white-space:normal; }
   </style>
+  <script>
+    // 目録と車体の GLB を、viewer.js と Three.js の読み込みと並べて先に頼む（2026-11-28）。viewer.js の最初の読み込みが
+    // 1 回だけ使う（GLB は目録の識別と同じときだけ）。頼めなければ viewer.js が今までどおり頼む。
+    // GLB（約 20 MB）は別の糸（Worker）で受け取る。ページの糸で受け取ると、ページの糸が部品の読み込み・ペイントの作成で
+    // 忙しい間は受け取りが進まず、20 MB に 0.3〜0.6 秒かかっていた。受け取ったデータは写さずにページへ渡す。
+    window.__lo4fh6FetchBufferInWorker = url => new Promise(resolve => {
+      let worker = null;
+      try {
+        const code = "onmessage = async event => { try { const response = await fetch(event.data);"
+          + " const id = response.headers.get('X-LO4FH6-Mesh-Id') || '';"
+          + " if (!response.ok) { postMessage({ok: false, status: response.status, id}); return; }"
+          + " const buffer = await response.arrayBuffer(); postMessage({ok: true, status: response.status, id, buffer}, [buffer]);"
+          + " } catch (_) { postMessage(null); } };";
+        // 台本の場所（blob:）は、Worker が読み終える前に手放すと読めないことがあるので、返事の後に手放す
+        const source = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+        const finish = value => { worker.terminate(); URL.revokeObjectURL(source); resolve(value); };
+        worker = new Worker(source);
+        worker.onmessage = event => finish(event.data || null);
+        // 失敗はページの起動の失敗として知らせない（viewer.js が今までどおりページの糸で受け取る）
+        worker.onerror = event => { event.preventDefault(); finish(null); };
+        worker.postMessage(new URL(url, window.location.href).href);
+      } catch (_) {
+        if (worker) worker.terminate();
+        resolve(null);
+      }
+    });
+    window.__lo4fh6EarlyFetch = (() => {
+      try {
+        return {
+          manifest: fetch('./api/manifest', {cache: 'no-store'}).catch(() => null),
+          mesh: window.__lo4fh6FetchBufferInWorker('./api/local-mesh'),
+        };
+      } catch (_) {
+        return null;
+      }
+    })();
+  </script>
   <script type="importmap">
     {
       "imports": {
@@ -25,9 +62,9 @@
     <div class="top-hud">
       <div class="hud hud-left">
         <strong id="title" data-i18n="status.loading_livery">リバリーを読み込み中</strong>
-        <span id="lo4fh6-build-label" class="lo4fh6-build-label" aria-label="実行中のViewerビルド">版: 確認中</span>
+        <span id="lo4fh6-build-label" class="lo4fh6-build-label" aria-label="実行中のViewerビルド" data-i18n-aria-label="build.aria">版: 確認中</span>
         <!-- 車体/ビルドは常時表示。描画の細目と「診断テキストをコピー」は、既存IDを保持して折りたたむ（2026-11-21 整理）。 -->
-        <details id="lo4fh6-status-panel" class="lo4fh6-status-panel">
+        <details id="lo4fh6-status-panel" class="lo4fh6-status-panel lo4fh6-research-only hidden">
           <summary data-i18n="status.expand_details">描画情報・診断を表示</summary>
           <div class="lo4fh6-status-actions">
             <button id="lo4fh6-status-copy" type="button" data-i18n="status.copy_details">診断テキストをコピー</button>
@@ -50,8 +87,9 @@
         <!-- よく使う物（表示をリセット・自動回転・画像の保存）は常に表示し、ほかは折りたたむ（最初は閉じる。開くのは 1 つだけ）。
              車体の形を変える物（ボディキット・部品・ホイール）は単独の折りたたみにする（2026-11-21 整理）。既存の要素の名前は変えない。 -->
         <div class="hud hud-right" role="toolbar" aria-label="Inspection controls">
-          <button id="reset" type="button" title="Reset the camera" data-i18n="toolbar.reset">表示をリセット</button>
           <button id="rotate" type="button" title="Toggle slow automatic rotation" aria-pressed="false" data-i18n="toolbar.rotate">自動回転</button>
+          <!-- ライトの入・切（2026-11-23）。点いている灯（前照灯・尾灯）の発光だけを変える。初めは入 -->
+          <button id="lights" type="button" title="点いている灯（前照灯・尾灯）の光を入・切します" aria-pressed="true" data-i18n="toolbar.lights" data-i18n-title="toolbar.lights_title">ライト</button>
           <span class="viewer-save-group" role="group" aria-label="画像の保存" data-i18n-aria-label="toolbar.save_images">
             <button id="rm-capture-jpeg" type="button" title="現在視点をJPEG品質95で保存" data-i18n="toolbar.capture_jpeg" data-i18n-title="toolbar.capture_jpeg_title">現在視点JPEG</button>
             <button id="rm-capture-png" type="button" title="現在視点を無劣化PNGで保存" data-i18n="toolbar.capture_png" data-i18n-title="toolbar.capture_png_title">現在視点PNG</button>
@@ -70,40 +108,20 @@
                 <select id="body-kit" aria-label="Body kit"></select>
               </label>
               <span id="part-option-controls" class="part-option-controls hidden" aria-label="Car part options"></span>
-              <div id="parts" class="part-controls hidden" aria-label="Displayed car parts"></div>
-              <label class="wheel-toggle" title="Show wheels. The Viewer remembers this choice for every car."><input id="wheels" type="checkbox" checked> <span data-i18n="toolbar.wheels">ホイール</span></label>
             </div>
           </details>
           <details id="viewer-display-settings" class="viewer-menu">
             <summary data-i18n="toolbar.display_settings">表示の調整</summary>
             <div class="viewer-menu-body viewer-menu-fields">
-              <label class="setting-control" title="Choose a release-oriented display preset. Individual research controls remain available and switch this selector to Custom / Experimental.">
-                <span data-i18n="toolbar.preset">表示プリセット</span>
-                <select id="display-preset" aria-label="Display preset">
-                  <option value="custom" data-i18n="preset.custom">カスタム／実験</option>
-                  <option value="fast" data-i18n="preset.fast">高速</option>
-                  <option value="standard" data-i18n="preset.standard">標準</option>
-                  <option value="high" data-i18n="preset.high">高画質</option>
-                  <option value="ultra" data-i18n="preset.ultra">ウルトラ</option>
-                </select>
-              </label>
-              <label class="setting-control" title="Reference allows up to 4x device pixel ratio and a larger framebuffer budget for native-4K-class comparison. High remains the normal research setting.">
-                <span data-i18n="toolbar.render">描画品質</span>
-                <select id="render-quality" aria-label="Render quality">
-                  <option value="reference" data-i18n="render.reference">ウルトラ</option>
-                  <option value="high" data-i18n="render.high">高品質</option>
-                  <option value="standard" data-i18n="render.standard">標準</option>
-                  <option value="minimum" data-i18n="render.minimum">最低（Full HD向け）</option>
-                </select>
-              </label>
-              <label class="setting-control" title="Adjust the final post-AA resolve strength without changing livery placement or material routing.">
-                <span data-i18n="toolbar.aa_mode">輪郭補正</span>
-                <select id="aa-mode" aria-label="Post-AA strength">
-                  <option value="off" data-i18n="aa_mode.off">オフ</option>
-                  <option value="soft" data-i18n="aa_mode.soft">弱め</option>
-                  <option value="standard" data-i18n="aa_mode.standard">標準</option>
-                  <option value="strong" data-i18n="aa_mode.strong">強め</option>
-                  <option value="very_strong" data-i18n="aa_mode.very_strong">かなり強め</option>
+              <!-- 画質（2026-11-28）：以前の「表示プリセット」「描画品質」「輪郭補正」を 1 つにまとめた。段ごとに準備の品質（q1〜q4）・
+                   描画面の倍率の上限・輪郭補正の組が決まる（viewer.js の IMAGE_QUALITY_TIERS）。輪郭補正の細かい段は研究・診断用の欄 -->
+              <label class="setting-control" data-i18n-title="toolbar.image_quality_title" title="画質">
+                <span data-i18n="toolbar.image_quality">画質</span>
+                <select id="image-quality" aria-label="Image quality" data-i18n-aria-label="toolbar.image_quality">
+                  <option value="minimum" data-i18n="image_quality.minimum">軽量</option>
+                  <option value="standard" data-i18n="image_quality.standard">標準</option>
+                  <option value="high" data-i18n="image_quality.high">高画質</option>
+                  <option value="ultra" data-i18n="image_quality.ultra">ウルトラ</option>
                 </select>
               </label>
               <label class="setting-control" title="Auto-rotate speed">
@@ -123,6 +141,42 @@
                   <option value="en" data-i18n="language.en">English</option>
                 </select>
               </label>
+              <!-- 研究・診断用の欄の表示の入・切（設定 viewer_show_research_menu に覚える。既定は切） -->
+              <label class="wheel-toggle" data-i18n-title="toolbar.show_research_title" title="研究・診断用の欄">
+                <input id="show-research-menu" type="checkbox"> <span data-i18n="toolbar.show_research">研究・診断用の欄を表示</span>
+              </label>
+            </div>
+          </details>
+          <!-- 照明（2026-11-28）。ふだん出すのは ゲーム風・Xbox風・スタジオ風 の 3 つ。反射帯・反射スイープ・反射リファレンスと反射角度・反射強度は、研究・診断用の欄を表示したときだけ出す（lo4fh6-research-only） -->
+          <details id="viewer-lighting-settings" class="viewer-menu">
+            <summary data-i18n="toolbar.lighting">照明</summary>
+            <div class="viewer-menu-body viewer-menu-fields">
+              <label class="setting-control" title="Game style: the default garage look. Xbox style: lighting tuned to the Xbox garage photos. Studio style: neutral soft lighting.">
+                <span data-i18n="toolbar.lighting">照明</span>
+                <select id="environment-mode" aria-label="Lighting environment">
+                  <option value="home_soft" data-i18n="lighting.home_soft">ゲーム風</option>
+                  <!-- Xbox（2026-11-28）：Horizon Home ソフトの場面で、照明だけを Xbox のガレージの写真に近づける -->
+                  <option value="xbox" data-i18n="lighting.xbox">Xbox風</option>
+                  <option value="studio" data-i18n="lighting.studio">スタジオ風</option>
+                  <option value="bands" class="lo4fh6-research-only hidden" data-i18n="lighting.bands">反射帯</option>
+                  <option value="sweep" class="lo4fh6-research-only hidden" data-i18n="lighting.sweep">反射スイープ</option>
+                  <option value="reference" class="lo4fh6-research-only hidden" data-i18n="lighting.reference">反射リファレンス</option>
+                </select>
+              </label>
+              <!-- HDR の見え方に寄せる（2026-11-29）。照明の組とは別の入・切で、どの照明でも使える。設定 viewer_hdr_look に覚える。既定は切 -->
+              <label class="wheel-toggle" data-i18n-title="lighting.hdr_look_title" title="HDR の画面で Xbox と見比べるとき用。SDR の画面では色が濃く見えます">
+                <input id="hdr-look" type="checkbox"> <span data-i18n="lighting.hdr_look">HDR の見え方に寄せる</span>
+              </label>
+              <div class="lo4fh6-research-only hidden viewer-menu-fields"><label id="reflection-angle-control" class="setting-control hidden" title="Rotate the reflection diagnostic rig around the car. This changes only the procedural reflection environment.">
+                <span data-i18n="toolbar.sweep">反射角度</span>
+                <input id="reflection-angle" type="range" min="-90" max="90" step="5" value="0" aria-label="Reflection sweep angle">
+                <output id="reflection-angle-output" for="reflection-angle">0°</output>
+              </label>
+              <label id="reflection-strength-control" class="setting-control hidden" title="Scale environment-map reflection intensity without changing livery placement or base-paint routing.">
+                <span data-i18n="toolbar.reflection_strength">反射強度</span>
+                <input id="reflection-strength" type="range" min="0.5" max="2.5" step="0.05" value="1" aria-label="Reflection intensity multiplier">
+                <output id="reflection-strength-output" for="reflection-strength">1.00×</output>
+              </label></div>
             </div>
           </details>
           <details class="demo-privacy-controls viewer-menu" id="demo-privacy-panel">
@@ -140,10 +194,21 @@
               </label>
             </div>
           </details>
-          <!-- 旧r485の研究設定と診断は保持し、通常は折りたたんで誤操作を防ぐ。 -->
-          <details id="lo4fh6-research-controls" class="lo4fh6-research-controls viewer-menu">
-            <summary data-i18n="toolbar.advanced">詳しい設定・診断</summary>
+          <!-- 研究・診断用（2026-11-28）。今後の開発で使う材質・比較・ガラス・タイヤとホイール・診断・輪郭補正の細かい段をまとめる。
+               表示の調整の「研究・診断用の欄を表示」が切（既定）のときは出さない。中の値は既定のまま動く -->
+          <details id="lo4fh6-research-controls" class="lo4fh6-research-controls viewer-menu lo4fh6-research-only hidden">
+            <summary data-i18n="toolbar.advanced">研究・診断用</summary>
             <div class="lo4fh6-research-fields viewer-menu-body">
+              <label class="setting-control" title="Adjust the final post-AA resolve strength without changing livery placement or material routing.">
+                <span data-i18n="toolbar.aa_mode">輪郭補正</span>
+                <select id="aa-mode" aria-label="Post-AA strength">
+                  <option value="off" data-i18n="aa_mode.off">オフ</option>
+                  <option value="soft" data-i18n="aa_mode.soft">弱め</option>
+                  <option value="standard" data-i18n="aa_mode.standard">標準</option>
+                  <option value="strong" data-i18n="aa_mode.strong">強め</option>
+                  <option value="very_strong" data-i18n="aa_mode.very_strong">かなり強め</option>
+                </select>
+              </label>
               <label class="setting-control" title="Compare the authored livery with three shading levels: pure diagnostic placement, a softer lit material, and the clearcoat material research shader.">
                 <span data-i18n="toolbar.material">材質</span>
                 <select id="material-mode" aria-label="Material mode">
@@ -199,26 +264,7 @@
                   <option value="off" data-i18n="glass.off">リバリーなし</option>
                 </select>
               </label>
-              <label class="setting-control" title="Use Horizon Home Soft for the Xbox photo-reference baseline, the soft studio for neutral viewing, reflection bands/sweep for A/B checks, or the dense reference environment for subtle material inspection.">
-                <span data-i18n="toolbar.lighting">照明</span>
-                <select id="environment-mode" aria-label="Lighting environment">
-                  <option value="home_soft" data-i18n="lighting.home_soft">Horizon Home ソフト</option>
-                  <option value="studio" data-i18n="lighting.studio">ソフトスタジオ</option>
-                  <option value="bands" data-i18n="lighting.bands">反射帯</option>
-                  <option value="sweep" data-i18n="lighting.sweep">反射スイープ</option>
-                  <option value="reference" data-i18n="lighting.reference">反射リファレンス</option>
-                </select>
-              </label>
-              <label id="reflection-angle-control" class="setting-control hidden" title="Rotate the reflection diagnostic rig around the car. This changes only the procedural reflection environment.">
-                <span data-i18n="toolbar.sweep">反射角度</span>
-                <input id="reflection-angle" type="range" min="-90" max="90" step="5" value="0" aria-label="Reflection sweep angle">
-                <output id="reflection-angle-output" for="reflection-angle">0°</output>
-              </label>
-              <label id="reflection-strength-control" class="setting-control hidden" title="Scale environment-map reflection intensity without changing livery placement or base-paint routing.">
-                <span data-i18n="toolbar.reflection_strength">反射強度</span>
-                <input id="reflection-strength" type="range" min="0.5" max="2.5" step="0.05" value="1" aria-label="Reflection intensity multiplier">
-                <output id="reflection-strength-output" for="reflection-strength">1.00×</output>
-              </label>
+              <label class="wheel-toggle" title="Show wheels, tires and brakes."><input id="wheels" type="checkbox" checked> <span data-i18n="toolbar.wheels">タイヤ・ホイール</span></label>
               <div class="diagnostic-controls" role="group" aria-label="Diagnostics" data-i18n-aria-label="toolbar.diagnostics">
                 <span class="viewer-menu-heading" data-i18n="toolbar.diagnostics">診断</span>
                 <label class="wheel-toggle" data-i18n-title="toolbar.recover_shader_error_help">
@@ -290,7 +336,22 @@
     // Git通常起動でPRIVATE配布JSONが404の時だけ、localhostトークン付きの
     // 実Git HEAD/branchへ後退する。これをPRIVATE/製品受入済みと偽装しない。
     const buildLabelEl = document.getElementById('lo4fh6-build-label');
-    function publishBuildLabel(label) {
+    // 起動の前に出す文の言語（i18n.js と同じ決め方：URL の lang、無ければ navigator.language）。読めなければ日本語。
+    function lo4fh6BootEnglish() {
+      try {
+        const requested = new URLSearchParams(window.location.search).get('lang');
+        if (requested === 'ja' || requested === 'en') return requested === 'en';
+        return !String(navigator.language || '').toLowerCase().startsWith('ja');
+      } catch (_error) {
+        return false;
+      }
+    }
+    // 版の記録は viewer.js が言語に合わせて文に組み立てる（window.__lo4fh6FormatBuildLabel。2026-11-29）。
+    // viewer.js がまだのときは、記録の文（日本語）か、起動の言語の文を出し、viewer.js が読み込まれたときに書き直す。
+    function publishBuildLabel(fallbackLabel, identity = null) {
+      window.__lo4fh6BuildIdentity = {identity, fallbackLabel};
+      const format = window.__lo4fh6FormatBuildLabel;
+      const label = typeof format === 'function' ? format(identity, fallbackLabel) : fallbackLabel;
       buildLabelEl.textContent = label;
       // viewer.jsの後読み込み/先読み込みのどちらでも画面と診断を同期する。
       if (window.__lo4fh6BuildId) window.__lo4fh6BuildId.buildLabel = label;
@@ -317,10 +378,13 @@
       if (typeof identity.display_label !== 'string'
           || identity.display_label.length === 0 || identity.display_label.length > 240)
         throw new Error('Viewer build label invalid');
-      publishBuildLabel(identity.display_label);
+      publishBuildLabel(lo4fh6BootEnglish() ? 'Version: ' + String(identity.source_commit || '').slice(0, 12)
+        : identity.display_label, identity);
     }
     loadViewerSourceIdentity().catch(() => {
-      publishBuildLabel('版: 配布／Git実行ソースを識別できません（受入状況未判定）');
+      publishBuildLabel(lo4fh6BootEnglish()
+        ? 'Version: cannot identify the release or Git source (acceptance not determined)'
+        : '版: 配布／Git実行ソースを識別できません（受入状況未判定）', null);
     });
     // 初期化遅延とファイル読込エラーを同じ「ファイル欠落」として表示しない。
     let bootFailureReported = false;
@@ -341,22 +405,32 @@
       // 起動後はviewer.jsが必須素材のfetch/GLTF parse失敗を明示停止する。
       if (window.__lo4fh6ViewerBooted) return;
       const target = event.target;
+      // この頁の先頭の <style> は、サーバーの CSP（style-src 'self'）で止められ、その要素に error が出る（台本の失敗では
+      // ない。止められたので見た目も変わらない）。いつもはこの見張りを付ける前に出るが、付けた後に出ることがあり、
+      // 「JavaScript初期化に失敗」と誤って止めていた（2026-11-28。窓を出さない Edge の測りで 4 回に 3 回）。
+      if (target && target !== window && target.tagName === 'STYLE') return;
       const resource = target && target !== window
         ? (target.getAttribute?.('src') || target.getAttribute?.('href') || '')
         : '';
+      const english = lo4fh6BootEnglish();
       const message = resource
-        ? 'Viewer読み込みエラー: ' + resource + '。配布物の実行時ファイルを確認してください。'
-        : String(event.message || 'ViewerのJavaScript初期化に失敗しました。');
+        ? (english ? 'Viewer loading error: ' + resource + '. Check the runtime files of the installed Viewer.'
+          : 'Viewer読み込みエラー: ' + resource + '。配布物の実行時ファイルを確認してください。')
+        : String(event.message || (english ? 'The Viewer JavaScript failed to initialize.'
+          : 'ViewerのJavaScript初期化に失敗しました。'));
       reportViewerBootFailure(message);
       // まだ3D rendererが成立していない。ここでWebGLを破棄しない。
     }, true);
     window.addEventListener('unhandledrejection', event => {
-      const reason = event.reason?.message || String(event.reason || '原因不明');
-      reportViewerBootFailure('Viewer初期化エラー: ' + reason);
+      const english = lo4fh6BootEnglish();
+      const reason = event.reason?.message || String(event.reason || (english ? 'unknown cause' : '原因不明'));
+      reportViewerBootFailure((english ? 'Viewer initialization error: ' : 'Viewer初期化エラー: ') + reason);
     });
     window.__lo4fh6ViewerBootTimer = window.setTimeout(() => {
       if (window.__lo4fh6ViewerBooted) return;
-      reportViewerBootFailure('Viewerの初期化が15秒以内に完了しませんでした。ファイル欠落とは限りません。preview-bridge.logおよびWebView2のJavaScriptエラーを確認してください。');
+      reportViewerBootFailure(lo4fh6BootEnglish()
+        ? 'The Viewer did not finish initializing within 15 seconds. This does not necessarily mean files are missing. Check preview-bridge.log and the WebView2 JavaScript errors.'
+        : 'Viewerの初期化が15秒以内に完了しませんでした。ファイル欠落とは限りません。preview-bridge.logおよびWebView2のJavaScriptエラーを確認してください。');
     }, 15000);
   </script>
   <script>

@@ -32,6 +32,9 @@ def main(argv: list[str] | None = None) -> int:
     elif role == 'demo-bridge':
         import original_demo_preview_bridge
         original_demo_preview_bridge.run_as_program()
+    elif role == 'chassis-worker':
+        import chassis_worker
+        return chassis_worker.main()
     return 0
 
 

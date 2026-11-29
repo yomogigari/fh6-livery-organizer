@@ -54,12 +54,14 @@ export function createDemoVehicleMosaic(THREE, renderer, scene, camera, options)
         resolution: {value: new THREE.Vector2(1, 1)},
         maskTexel: {value: new THREE.Vector2(1, 1)},
         blockSize: {value: 24}, alreadySrgb: {value: 0}, exposure: {value: 1.1},
+        // 「HDR の見え方に寄せる」の表示の色域の強さ（露出が負のときに使う。viewer.js から渡す）
+        displayGamutStrength: {value: Number.isFinite(options.displayGamutStrength) ? options.displayGamutStrength : 1},
       },
       vertexShader: `varying vec2 vUv; void main() {vUv=uv; gl_Position=vec4(position.xy,0.0,1.0);}`,
       fragmentShader: `
         uniform sampler2D image; uniform sampler2D silhouette;
         uniform vec2 resolution; uniform vec2 maskTexel;
-        uniform float blockSize; uniform float alreadySrgb; uniform float exposure;
+        uniform float blockSize; uniform float alreadySrgb; uniform float exposure; uniform float displayGamutStrength;
         varying vec2 vUv;
         vec3 encodeSrgb(vec3 v) {
           vec3 lo = v * 12.92;
@@ -75,7 +77,13 @@ export function createDemoVehicleMosaic(THREE, renderer, scene, camera, options)
           if(alreadySrgb>0.5) return c;
           const mat3 mIn=mat3(vec3(0.59719,0.07600,0.02840),vec3(0.35458,0.90834,0.13383),vec3(0.04823,0.01566,0.83777));
           const mat3 mOut=mat3(vec3(1.60475,-0.10208,-0.00327),vec3(-0.53108,1.10813,-0.07276),vec3(-0.07367,-0.00605,1.07602));
-          return encodeSrgb(clamp(mOut*rrtOdt(mIn*(c*exposure/0.6)),0.0,1.0));
+          vec3 mapped=clamp(mOut*rrtOdt(mIn*(c*abs(exposure)/0.6)),0.0,1.0);
+          // 露出が負なら、「HDR の見え方に寄せる」の表示の色域（BT.2020→BT.709 の行列。viewer.js の lo4XboxDisplayGamut と同じ式）
+          if(exposure<0.0) {
+            const mat3 m2020=mat3(vec3(1.6605,-0.1246,-0.0182),vec3(-0.5876,1.1329,-0.1006),vec3(-0.0728,-0.0083,1.1187));
+            mapped=clamp(mix(mapped,m2020*mapped,displayGamutStrength),0.0,1.0);
+          }
+          return encodeSrgb(mapped);
         }
         void main() {
           // Include neighboring mask texels so a moving silhouette never leaves

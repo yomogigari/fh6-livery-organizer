@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import copy
 import hashlib
 import gzip
 import io
@@ -20,6 +22,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 import time
 import tempfile
+import uuid
 import threading
 import webbrowser
 from pathlib import Path
@@ -49,6 +52,7 @@ from tools.livery.named_paint_groups import (
     named_paint_group_cluster,
     paint_group_binding_hex,
     paint_group_identifier_hex,
+    paint_group_record_states,
 )
 from tools.livery.package import (
     FullLiveryPackageError,
@@ -416,6 +420,11 @@ def _wheel_paint_contract_with_materials(
                             "finish_origin": "installed_fh6_materialbin_shaderbin",
                             "material_defined_rgba_hex": defined_hex,
                             "material_defined_color_method": defined_method,
+                            # カーボンの織り目の 2 色（線形）。記録の色と合わせて表示の色を決める。
+                            "weave_tints_linear": [
+                                ((runtime.get("effective_focus") or {}).get(key) or {}).get("value")
+                                for key in ("WeaveColorTintAColorParam", "WeaveColorTintBColorParam")
+                            ],
                         }
                     else:
                         finish_cache[cache_key] = {}
@@ -424,6 +433,9 @@ def _wheel_paint_contract_with_materials(
                     finish_material.update(finish_cache[cache_key])
                     installed_audit_count += 1
             row["finish_material"] = finish_material
+            carbon_hex = _carbon_user_display_hex(row, finish_material)
+            if carbon_hex:
+                row["carbon_display_rgba_hex"] = carbon_hex
             if finish_material.get("catalog_match") is True:
                 resolved_count += 1
                 name = str(finish_material.get("material_name") or "")
@@ -438,6 +450,26 @@ def _wheel_paint_contract_with_materials(
         "the Viewer does not reinterpret raw finish codes directly. PBR values are bounded approximations, not exact FH6 DXIL BRDF."
     )
     return contract
+
+
+def _carbon_user_display_hex(row: dict, finish_material: dict) -> str | None:
+    """カーボン仕上げのホイールの記録の表示の色（織り目の 2 色の平均。ユーザーの色を使う材質はその 0.1 倍）。
+
+    記録の色をそのまま使うと、ユーザーの色が灰色のとき銀色に見えていた（ゲームではほぼ黒）。
+    """
+    family = str(finish_material.get("shader_family") or "").casefold()
+    if not family.startswith("car_carbonfiber"):
+        return None
+    tints = finish_material.get("weave_tints_linear") or [None, None]
+    user_switch = (finish_material.get("game_material_parameters") or {}).get("user_color_enabled") is True
+    user_hex = (row.get("primary_color_rgba_hex")
+                if row.get("primary_color_enabled") is True
+                and _valid_explicit_paint_color(row.get("primary_color_rgba_hex")) else None)
+    # 記録の色が無効なら使わない（仕上げの材質の色＝material_defined_rgba_hex の経路で描く）。
+    if not user_hex:
+        return None
+    from tools.livery.finish_display_color import carbon_display_hex
+    return carbon_display_hex(user_hex, user_switch, tints[0], tints[1] if len(tints) > 1 else None)
 
 
 def _valid_explicit_paint_color(value: object) -> bool:
@@ -554,6 +586,45 @@ def _manufacturer_material_contract(
         "catalog_match": False,
         "viewer_candidate": _unknown_finish_viewer_candidate(),
     }
+
+
+def _standard_finish_detail_normal(material: dict, game_folder: Path) -> tuple[dict, list[float], int] | None:
+    """車体の地の塗装が筋目・縞板の金属（car_standard 系で法線の画像を持つ）なら (法線の画像の行, 繰り返し, UV の番号)。
+
+    画像・繰り返し・UV は材質の Normal_Tiling_Texture・U/V_Tiling・UVChoice（finish_materials と同じ読み方）。
+    """
+    family = str(material.get("shader_family") or "").casefold()
+    runtime = dict(material.get("runtime_material") or {})
+    if family not in {"car_standard", "car_standard_user"} or not runtime.get("available"):
+        return None
+    from tools.livery import finish_materials as fm
+    from tools.livery.part_material_fields import UV_CHOICE_PARAMETER, is_flat_texture
+    values, textures = fm._values(runtime, _runtime_content_root(game_folder), family)
+    ref = next((textures.get(name) for name in fm.NORMAL_PARAMETERS if textures.get(name)), None)
+    if not ref or is_flat_texture(ref):
+        return None
+    key = str(ref).replace("\\", "/").casefold()
+    asset = next((dict(row) for row in runtime.get("material_texture_assets") or []
+                  if isinstance(row, dict) and row.get("available")
+                  and str(row.get("reference") or "").replace("\\", "/").casefold() == key), None)
+    if asset is None:
+        return None
+    return asset, fm._repeat(values), 0 if values.get(UV_CHOICE_PARAMETER) is True else 1
+
+
+def _contract_car_lights(contract: dict, asset: "VehicleAsset | None") -> None:
+    """灯火の光（Lights.bin・LightPresets.bin）と接地の陰（Textures/AO/ground_AO）の記録（2026-11-29）。
+
+    作れなければ理由だけ残し、ページは今までどおり（材質の発光と影の地図・接地の影）で描く。"""
+    contract.pop("car_lights", None)
+    if asset is None:
+        return
+    from tools.livery.car_lights import SCHEMA, car_lights_contract
+    try:
+        contract["car_lights"] = car_lights_contract(Path(asset.archive_path))
+    except Exception as exc:  # noqa: BLE001  車の ZIP が読めなくても、灯火の光・接地の陰が出ないだけ
+        contract["car_lights"] = {"schema": SCHEMA, "lights": [], "ground_ao": None,
+                                  "error": f"{type(exc).__name__}: {exc}"}
 
 
 def _runtime_content_root(game_folder: Path) -> Path:
@@ -760,16 +831,18 @@ def _named_paint_groups_contract(
         family = str(material.get("shader_family") or "").casefold()
         display, method = None, "unavailable"
         if family.startswith("car_carbonfiber"):
+            from tools.livery.finish_display_color import carbon_display_hex
             effective = dict((material.get("runtime_material") or {}).get("effective_focus") or {})
-            tints = []
-            for key in ("WeaveColorTintAColorParam", "WeaveColorTintBColorParam"):
-                value = (effective.get(key) or {}).get("value")
-                if isinstance(value, list) and len(value) >= 3 and all(
-                        type(v) in (int, float) and math.isfinite(v) for v in value[:3]):
-                    tints.append([max(0.0, float(v)) for v in value[:3]])
-            if tints:
-                display = _linear_unit_to_srgb_hex([sum(t[c] for t in tints) / len(tints) for c in range(3)])
-                method = "carbon-weave-tint-mean"
+            tint_a = (effective.get("WeaveColorTintAColorParam") or {}).get("value")
+            tint_b = (effective.get("WeaveColorTintBColorParam") or {}).get("value")
+            # ユーザーの色を使うカーボン（UserColorSwitchBool）は、1 色目を記録の色の 0.1 倍にする。
+            user_switch = (material.get("game_material_parameters") or {}).get("user_color_enabled") is True
+            user_hex = (selection.get("primary_color_rgba_hex")
+                        if selection.get("color_available")
+                        and _valid_explicit_paint_color(selection.get("primary_color_rgba_hex")) else None)
+            display = carbon_display_hex(user_hex, user_switch and bool(user_hex), tint_a, tint_b)
+            if display:
+                method = "carbon-user-weave-mean" if (user_switch and user_hex) else "carbon-weave-tint-mean"
         elif selection.get("color_available") and _valid_explicit_paint_color(selection.get("primary_color_rgba_hex")):
             display = str(selection["primary_color_rgba_hex"]).lower()
             method = "record-color"
@@ -786,10 +859,27 @@ def _named_paint_groups_contract(
             "shader_family": material.get("shader_family"),
             "viewer_candidate": dict(material.get("viewer_candidate") or {}),
         }
+    # 塗る場所に結び付いた、原本の材質が塗装でない部品の描き方に使う、結び付けの値ごとの記録の状態（2026-11-27）。
+    catalog = _load_embedded_livery_material_catalog()
+    display_cache: dict = {}
+
+    def _finish_inputs(code: int):
+        entry = catalog.get(code)
+        required = entry.get("num_input_colors") if entry else None
+        return (entry.get("material_name"), required) if type(required) is int else None
+
+    def _finish_display(code: int):
+        if game_folder is None:
+            return None
+        return _source_paint_binding_display_color(
+            catalog, code, game_folder=game_folder, asset=asset, cache=display_cache)
+
     return {
         "schema": "lo4fh6.named-paint-groups.v1",
         "identifier": "fnv1a64-of-paint-group-name (C_livery little-endian bytes / GLB binding numeric hex)",
         "groups": groups,
+        "records_by_binding": paint_group_record_states(
+            diagnostics, num_input_colors=_finish_inputs, display_color=_finish_display),
         "game_shader_gpu_verified": False,
     }
 
@@ -3657,6 +3747,263 @@ def _paint_layer_diagnostics(design: dict) -> dict:
     }
 
 
+# 段階に分けた表示（2026-11-22）：準備の途中の段を知らせる相手。段は 2 つ：
+# - paint：車体の形を作る前。ペイントの合成に要る物（区画の領域・覆い）がそろった。
+# - first：車体の形と塗装（ペイントの合成）に要る物がそろった（ホイールの塗装の振り分けと部品の色の解析の前）。
+# 窓で初めて開く車では、ブリッジがこの知らせでページを先に開き、残り（ホイールの塗装の振り分け・部品の色の解析・
+# タイヤの段）は、ページを開き直さずに後から足す。相手は呼び出した糸だけのもの（準備は同じ糸で動く）。
+# 知らせを受けない呼び方（撮影の道具・別のプロセスの準備）は、今までと同じく全部をそろえてから返り、目録も同じ順に作る。
+FIRST_STAGE_FORMAT = "lo4fh6_progressive_first_stage_v1"
+_FIRST_STAGE_LISTENER = threading.local()
+
+
+class first_stage_listener:
+    """with の間、この糸の準備が段の知らせ（payload の stage が paint・first）を callback(payload) へ送る。"""
+
+    def __init__(self, callback) -> None:
+        self._callback = callback
+        self._previous = None
+
+    def __enter__(self):
+        self._previous = getattr(_FIRST_STAGE_LISTENER, "callback", None)
+        _FIRST_STAGE_LISTENER.callback = self._callback
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        _FIRST_STAGE_LISTENER.callback = self._previous
+
+
+def _first_stage_listener_active() -> bool:
+    return getattr(_FIRST_STAGE_LISTENER, "callback", None) is not None
+
+
+def _notify_first_stage(payload: dict) -> None:
+    """段の知らせを送る。受け手の失敗で準備を止めない（受け手は自分で後の段に切り替える）。"""
+    callback = getattr(_FIRST_STAGE_LISTENER, "callback", None)
+    if callback is None:
+        return
+    started = time.perf_counter()
+    try:
+        callback(payload)
+    except Exception as exc:  # noqa: BLE001  知らせは表示を早めるための物。準備の結果は変えない。
+        print(f"WARNING: first-stage display could not be started: {type(exc).__name__}: {exc}")
+    print(f"progressive stage {payload.get('stage')}: notified ({time.perf_counter() - started:.2f}s)")
+
+
+
+FIRST_STAGE_BASE_SCOPE = "ORIGINAL_STOCK_STATIC__VIEWER_FUNCTIONAL_CANDIDATE"
+# 形の段に使う、ホイールの位置合わせの前の車体の GLB（変換の出来上がりへの固いリンク）の名前の終わり。車体の GLB の
+# 見回し（chassis_store の *.local-chassis-v*.glb）に当たらない形。ブリッジが全部の段を渡した後に消す（残りは
+# chassis_store が古い物を消す）。
+FIRST_STAGE_BASE_SUFFIX = ".first-stage.glb"
+
+
+def _offer_first_stage_base(mesh_path: Path, target: Path, on_base) -> None:
+    """変換が済んだ（ホイールの位置合わせの前の）車体の GLB を target へ固いリンクで残し、on_base へ知らせる（2026-11-28）。
+
+    段階に分けた表示の形の段（first）は、ホイール・タイヤ・ブレーキを外して描くので、位置合わせを待たずにこの GLB で
+    先に出せる。位置合わせは GLB を一時ファイルから置き換えるので、残したリンクの中身は変わらない。残せない・知らせ
+    られないときは何もしない（形の段は今までどおり位置合わせの後に出る）。
+    """
+    try:
+        validation = validate_local_chassis_glb(mesh_path, require_product_accepted=True,
+                                                required_firstparty_scope=FIRST_STAGE_BASE_SCOPE)
+        os.link(mesh_path, target)
+    except Exception:  # noqa: BLE001  形の段を早めるための物。変換の結果は変えない
+        with contextlib.suppress(OSError):
+            if target.exists() and not mesh_path.exists():
+                target.unlink()
+        return
+    try:
+        on_base({"path": str(target), "validation": validation})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _morph_internal_before_placement(wheel_morph_internal: dict | None) -> dict | None:
+    """形の段（位置合わせの前の GLB）の目録に入れる、ホイールの位置合わせの記録の写し（位置合わせの記録 morph_report を
+    除く。位置合わせは別の糸・別のプロセスで続き、済むと元の辞書に記録が足される。形の段の目録はその辞書を共有しない）。"""
+    if wheel_morph_internal is None:
+        return None
+    return {key: value for key, value in list(wheel_morph_internal.items()) if key != "morph_report"}
+
+
+def convert_chassis_files(spec: dict, on_base=None) -> dict:
+    """車体の形を変換して spec["mesh_path"] に GLB を書く（ホイールの位置合わせをするときは、位置合わせと記録の
+    書き出しまで）。変換の係（chassis_worker.py）とこのプロセスの両方で使う（2026-11-23。今までの
+    _main の _convert_chassis の前半と同じ処理・同じ順・同じ例外）。
+
+    spec["first_stage_base"]（場所）と on_base があれば、位置合わせの前に、変換の出来上がりをその場所へ残して
+    on_base({"path", "validation"}) へ知らせる（_offer_first_stage_base。2026-11-28）。
+
+    戻り値：profile（準備の記録に足す時間など）・converter_diagnostics・morph_final_validation・morph_report・
+    lines（係で動かしたとき、書いた表示の行。このプロセスで動かしたときは、その場で print する）。
+    """
+    asset = spec["asset"]
+    mesh_path = Path(spec["mesh_path"])
+    morph = spec.get("morph")
+    profile: dict = {}
+    converter_diagnostics: dict = {}
+    morph_final_validation: dict = {}
+    report = None
+    if morph is not None:
+        print("mesh: converting exact local FH6 chassis for independent WheelStyle morph...")
+        conversion_started = time.perf_counter()
+        convert_vehicle_model_to_glb(asset, mesh_path, diagnostics=converter_diagnostics)
+        profile["conversion_call_seconds"] = round(time.perf_counter() - conversion_started, 6)
+        if spec.get("first_stage_base") and on_base is not None:
+            _offer_first_stage_base(mesh_path, Path(spec["first_stage_base"]), on_base)
+        morph_started = time.perf_counter()
+        morph_validation_status: dict = {}
+        try:
+            report = apply_wheelstyle_morph_to_glb(
+                asset,
+                mesh_path,
+                assembly=morph["assembly"],
+                car_body_id=int(morph["car_body_id"]),
+                wheel_placement=str(morph.get("wheel_placement") or "gamedb"),
+                _converter_validation=converter_diagnostics,
+                _final_validation_out=morph_final_validation,
+                _validation_reuse_status_out=morph_validation_status,
+            )
+        except WheelMorphInternalError as exc:
+            mesh_path.unlink(missing_ok=True)
+            raise FullLiveryPackageError(f"Independent WheelStyle morph failed closed: {exc}") from exc
+        profile["wheel_morph_seconds"] = round(time.perf_counter() - morph_started, 6)
+        profile["morph_input_validation_reused"] = bool(morph_validation_status.get("input_validation_reused"))
+        sidecar = spec.get("sidecar")
+        if sidecar:
+            Path(sidecar).write_text(
+                json.dumps(
+                    {
+                        "format": "lo4fh6_internal_wheel_morph_cache_v1",
+                        "cache_identity": spec.get("sidecar_key") or "",
+                        "morph_report": report,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ) + "\n",
+                encoding="utf-8",
+            )
+        placement_text = ""
+        if report.get("wheel_gamedb_placement_applied"):
+            placement_text = (
+                f" / GameDB placement {report.get('wheel_gamedb_placement_wheels', 0)} wheels"
+                f" / {report.get('wheel_gamedb_placement_meshes', 0)} meshes"
+                f" / max shift {float(report.get('wheel_gamedb_placement_max_distance_m') or 0.0):.3f} m"
+            )
+        elif report.get("wheel_gamedb_placement_guard_fallback"):
+            placement_text = (
+                " / GameDB placement guarded -> carbin"
+                f" / max shift {float(report.get('wheel_gamedb_placement_max_distance_m') or 0.0):.3f} m"
+                f" > {float(report.get('wheel_gamedb_placement_guard_threshold_m') or 0.0):.3f} m"
+            )
+        elif str(report.get("wheel_placement") or "").casefold() == "carbin":
+            placement_text = " / carbin placement preserved"
+        print(
+            "mesh: independent WheelStyle morph applied / "
+            f"{report['wheel_morph_applied_meshes']} meshes / "
+            f"{report['wheel_morph_applied_vertices']} vertices / "
+            f"transparent static-pass hidden {report.get('wheel_render_pass_filtered_meshes', 0)} meshes"
+            f" / dense face hidden {report.get('wheel_face_occluder_filtered_meshes', 0)} meshes"
+            f"{' / morph wheel identity reassigned' if report.get('wheel_morph_identity_assignment_changed') else ''}"
+            f"{placement_text}"
+        )
+    else:
+        print("mesh: converting exact local FH6 baseline chassis (first run may take time)...")
+        conversion_started = time.perf_counter()
+        convert_vehicle_model_to_glb(asset, mesh_path, diagnostics=converter_diagnostics)
+        profile["conversion_call_seconds"] = round(time.perf_counter() - conversion_started, 6)
+        # 表示しないメッシュは描かないので除く（ホイールの位置合わせをするときは、その書き出しの前に除く）。
+        from tools.livery.glb_compact import drop_hidden_meshes_in_file
+        hidden_compact = drop_hidden_meshes_in_file(mesh_path)
+        profile["hidden_meshes_removed"] = int(hidden_compact["removed_meshes"])
+    return {"profile": profile, "converter_diagnostics": converter_diagnostics,
+            "morph_final_validation": morph_final_validation if morph is not None else None,
+            "morph_report": report, "lines": []}
+
+
+class _BackgroundConversion:
+    """車体の形の変換を別の糸で行う 1 件（段階に分けた表示で、第 0 段と並べる。2026-11-23）。
+
+    糸は自分の shared_archive_reads の範囲で動き（ZipFile を 2 つの糸で共有しない）、変換が展開した ModelBin の
+    中身（shared_member_bytes の覚え）を、result で準備の本体の範囲へ移す（部品の色の解析が使い回す）。
+    """
+
+    def __init__(self, function, *, chassis_notice: dict | None = None, first_stage_base: bool = False) -> None:
+        self._function = function
+        # first_stage_base なら、function(on_base=...) で呼び、ホイールの位置合わせの前の GLB の知らせを受ける
+        # （first_stage_base で待つ。2026-11-28）
+        self._wants_base = bool(first_stage_base)
+        self._base: dict | None = None
+        self._base_or_done = threading.Event()
+        self._done = False
+        # 変換が済んだら、作った車体の GLB を、始めた糸の受け手へ知らせる（stage は chassis。2026-11-23。受け手は
+        # ホイールの画像の下ごしらえを、車体の形の段を待たずに始める。知らせの失敗で準備は止めない）
+        self._notice = dict(chassis_notice) if chassis_notice else None
+        self._listener = getattr(_FIRST_STAGE_LISTENER, "callback", None) if chassis_notice else None
+        self._result = None
+        self._error: BaseException | None = None
+        self._carried: list = []
+        self.seconds = 0.0
+        self._thread = threading.Thread(target=self._run, name="lo4fh6-chassis-convert", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        from tools.livery.material_runtime import scoped_memo_items, shared_archive_reads
+        started = time.perf_counter()
+        try:
+            with shared_archive_reads():
+                self._result = self._function(on_base=self._offer_base) if self._wants_base else self._function()
+                self._carried = scoped_memo_items("zip-member-bytes")
+        except BaseException as exc:  # noqa: BLE001  result で同じ例外を出す
+            self._error = exc
+        else:
+            if self._listener is not None:
+                try:
+                    self._listener(self._notice)
+                except Exception:  # noqa: BLE001  知らせは下ごしらえを早めるための物。準備の結果は変えない
+                    pass
+        finally:
+            self.seconds = time.perf_counter() - started
+            self._done = True
+            self._base_or_done.set()
+
+    def _offer_base(self, info: dict) -> None:
+        if isinstance(info, dict) and info.get("path") and isinstance(info.get("validation"), dict):
+            self._base = dict(info)
+        self._base_or_done.set()
+
+    def first_stage_base(self) -> dict | None:
+        """ホイールの位置合わせの前の車体の GLB（{"path", "validation"}）を待って返す。変換が先に済んだ・残せなかった
+        ときは None（残した GLB は消す。形の段は今までどおり位置合わせの後の GLB で出す）。"""
+        if not self._wants_base:
+            return None
+        self._base_or_done.wait()
+        base = self._base
+        if base is None:
+            return None
+        if self._done:
+            with contextlib.suppress(OSError):
+                Path(base["path"]).unlink()
+            return None
+        return base
+
+    def settle(self) -> None:
+        """結果を使わないときに、糸が終わるまで待つ（例外は出さない）。"""
+        self._thread.join()
+        self._carried = []
+
+    def result(self):
+        self._thread.join()
+        from tools.livery.material_runtime import adopt_scoped_memo_items
+        adopt_scoped_memo_items("zip-member-bytes", self._carried)
+        self._carried = []
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
 def _redirect_worker_stdio(path: Path | None) -> None:
     """
     pythonw Workerの標準出力を明示的なUTF-8ログへ転送する。
@@ -3976,10 +4323,12 @@ def _main() -> int:
     yrvl_diagnostics = _load_yrvl_diagnostics_for_preview(
         source, viewer_fast_path=bool(args.viewer_fast_path and not args.diagnostics_only)
     )
+    # 表示に要らない診断の JSON は、裏の糸が順に書く（tools/livery/deferred_writes。準備だけのときとプロセスの終わりに
+    # 書き終わりを待つ。2026-11-23）。同じ場所へ 2 回預けても預けた順に書く
+    from tools.livery import deferred_writes
     yrvl_diagnostics_path = output / "yrvl-material-diagnostics.json"
-    yrvl_diagnostics_path.write_text(
-        json.dumps(yrvl_diagnostics, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    deferred_writes.queue_text(yrvl_diagnostics_path,
+                               lambda: json.dumps(yrvl_diagnostics, ensure_ascii=False) + "\n")
     yrvl_candidate = yrvl_diagnostics.get("candidate_material_yrvl") or {}
     if yrvl_diagnostics.get("status") == "unsupported_variant_fallback":
         print(
@@ -4001,9 +4350,8 @@ def _main() -> int:
                 "raw_tail_sha256": variant_probe["variant_tail"]["sha256"],
                 "raw_tail_length": variant_probe["variant_tail"]["length"],
             }
-            yrvl_diagnostics_path.write_text(
-                json.dumps(yrvl_diagnostics, ensure_ascii=False) + "\n", encoding="utf-8"
-            )
+            deferred_writes.queue_text(yrvl_diagnostics_path,
+                                       lambda: json.dumps(yrvl_diagnostics, ensure_ascii=False) + "\n")
             print(f"yrvl variant probe: {variant_probe_path}")
             print(f"yrvl variant tail:  {variant_tail_path}")
         except Exception as probe_exc:
@@ -4018,11 +4366,11 @@ def _main() -> int:
 
     paint_finish_diagnostics = _paint_finish_candidate_diagnostics(yrvl_candidate)
     paint_finish_diagnostics_path = output / "paint-finish-candidate-diagnostics.json"
-    paint_finish_diagnostics_path.write_text(
-        json.dumps(paint_finish_diagnostics, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    deferred_writes.queue_text(paint_finish_diagnostics_path,
+                               lambda: json.dumps(paint_finish_diagnostics, ensure_ascii=False) + "\n")
     paint_finish_summary_path = output / "paint-finish-candidate-audit.txt"
-    paint_finish_summary_path.write_text(_paint_finish_candidate_summary(paint_finish_diagnostics), encoding="utf-8")
+    deferred_writes.queue_text(paint_finish_summary_path,
+                               lambda: _paint_finish_candidate_summary(paint_finish_diagnostics))
     dominant_finish = paint_finish_diagnostics.get("dominant_repeated_non_panel_special_finish_cluster") or {}
     base_paint_cluster, base_paint_cluster_source = _base_paint_cluster_from_diagnostics(paint_finish_diagnostics)
     print(
@@ -4163,9 +4511,8 @@ def _main() -> int:
         )
     paint_layer_diagnostics = _paint_layer_diagnostics(canonical_design)
     paint_layer_diagnostics_path = output / "paint-layer-diagnostics.json"
-    paint_layer_diagnostics_path.write_text(
-        json.dumps(paint_layer_diagnostics, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    deferred_writes.queue_text(paint_layer_diagnostics_path,
+                               lambda: json.dumps(paint_layer_diagnostics, ensure_ascii=False) + "\n")
     timings["viewer_core_decode_seconds"] = time.perf_counter() - phase
     # CPUによるMask／由来比較画像生成は削除済み。
     # 図形数とMaterialメタデータはラスタライズなしで保持する。
@@ -4194,6 +4541,7 @@ def _main() -> int:
         (output / "diagnostics-only-summary.json").write_text(
             json.dumps(summary, ensure_ascii=False) + "\n", encoding="utf-8"
         )
+        deferred_writes.flush(30.0)
         return 0
 
     vehicle_asset_started = time.perf_counter()
@@ -4376,6 +4724,359 @@ def _main() -> int:
         "morph_final_validation_reused": False,
     }
     timings["vehicle_setup_seconds"] = time.perf_counter() - vehicle_setup_started
+
+    # 品質と描画の目録の場所は、車体の形を作る前に決める（段階に分けた表示の第 0 段で使う。2026-11-22）。
+    available_ram = psutil.virtual_memory().available
+    if args.quality == "auto":
+        quality_scale = 2 if available_ram >= 2 * 1024**3 else 1
+    else:
+        quality_scale = int(args.quality)
+    if quality_scale == 4 and available_ram < 10 * 1024**3:
+        print("quality: falling back to 3x because less than 10 GiB RAM is available for Xbox-reference atlas rendering")
+        quality_scale = 3
+    if quality_scale == 3 and available_ram < 6 * 1024**3:
+        print("quality: falling back to 2x because less than 6 GiB RAM is available for reference atlas rendering")
+        quality_scale = 2
+    if quality_scale == 2 and available_ram < 2 * 1024**3:
+        print("quality: falling back to 1x because less than 2 GiB RAM is available")
+        quality_scale = 1
+    print(f"quality: {quality_scale}x")
+
+    # 画質2／3／4はFlat Previewと同じ正規Decoder・合成意味論を維持する。
+    # 旧Type Code別描画器では複雑なLiveryのTransform／Layer合成が変わっていた。
+
+    render_key = f"car{car_id}-{preview_path.stat().st_size}-{asset.archive_mtime_ns}-r{RENDER_CONTRACT_REVISION}-q{quality_scale}"
+    render_root = cache / "renders" / render_key
+
+    # 変換の係に続けて頼んだ部品の色の解析（body_trim。chassis_worker_client.BodyTrimJob。2026-11-28）
+    worker_followups: dict = {}
+
+    def _convert_chassis(on_base=None):
+        """車体の形の変換（キャッシュに無いとき）。ホイールの位置合わせまで済ませ、車体の GLB の検査の結果を返す。
+
+        on_base があれば、ホイールの位置合わせの前の GLB を残して知らせる（convert_chassis_files。2026-11-28）。
+
+        段階に分けた表示では、第 0 段の準備（塗装の段の目録・ページを開く）と並べて別の糸で始める（2026-11-23）。
+        変換の係のプロセス（chassis_worker_client。ブリッジの窓が立てておく）が使えれば、そちらで変換し、使えなければ
+        今までどおりこのプロセスで変換する（どちらも convert_chassis_files。2026-11-23）。
+        """
+        spec = {
+            "asset": asset,
+            "mesh_path": str(mesh_path),
+            "morph": ({
+                "car_body_id": int(wheel_morph_internal["car_body_id"]),
+                "wheel_placement": str(wheel_morph_internal.get("wheel_placement") or "gamedb"),
+                "assembly": exact_assembly_variants[str(wheel_morph_internal["car_body_id"])],
+            } if wheel_morph_internal is not None else None),
+            "sidecar": str(wheel_morph_sidecar) if wheel_morph_sidecar else None,
+            "sidecar_key": wheel_morph_internal_cache_key,
+            # 係は変換の範囲の覚え（展開した ModelBin 等）を、続けて頼む部品の色の解析まで残す
+            "keep_memos": True,
+        }
+        if on_base is not None and wheel_morph_internal is not None:
+            spec["first_stage_base"] = str(mesh_dir / f".{uuid.uuid4().hex}{FIRST_STAGE_BASE_SUFFIX}")
+        import chassis_worker_client
+        outcome = chassis_worker_client.convert(spec, on_partial=on_base)
+        if outcome is None:
+            outcome = convert_chassis_files(spec, on_base=on_base)
+            mesh_preparation_profile["conversion_worker"] = False
+        else:
+            for line in outcome["lines"]:
+                print(line)
+            mesh_preparation_profile["conversion_worker"] = True
+            mesh_preparation_profile["conversion_worker_seconds"] = outcome.get("worker_seconds")
+        mesh_preparation_profile.update(outcome["profile"])
+        converter_diagnostics = outcome["converter_diagnostics"]
+        morph_final_validation = outcome["morph_final_validation"]
+        if wheel_morph_internal is not None:
+            wheel_morph_internal["morph_report"] = outcome["morph_report"]
+        for profile_key, source_key in (
+            ("converter_input_selection_seconds", "input_selection_seconds"),
+            ("converter_process_seconds", "converter_process_seconds"),
+            ("converter_validation_seconds", "glb_validation_seconds"),
+        ):
+            mesh_preparation_profile[profile_key] = float(converter_diagnostics.get(source_key) or 0.0)
+        final_validation_started = time.perf_counter()
+        if wheel_morph_internal is not None and morph_final_validation:
+            # Morph段階では変更後GLBを既に厳密検証している。
+            # この同期呼出しと一致するメモリ上の検証結果だけを再利用する。
+            mesh_validation, validation_reused = reuse_converter_validation(
+                mesh_path, {"validated_glb": morph_final_validation},
+            )
+            mesh_preparation_profile["morph_final_validation_reused"] = validation_reused
+        else:
+            mesh_validation, validation_reused = reuse_converter_validation(
+                mesh_path, converter_diagnostics,
+                modified_after_conversion=(wheel_morph_internal is not None
+                                           or bool(mesh_preparation_profile.get("hidden_meshes_removed"))),
+            )
+        mesh_preparation_profile["validated_glb_reused"] = validation_reused and wheel_morph_internal is None
+        if not validation_reused:
+            mesh_preparation_profile["final_validation_seconds"] = round(time.perf_counter() - final_validation_started, 6)
+        # 使っていない間に消した車体の GLB を作り直したときは、大きさと SHA-256 が消す前と同じなら更新日時を戻す。
+        # 場所・大きさ・更新日時で決まる他のキャッシュ（部品の色付けの解析・タイヤの GLB など）がそのまま使える
+        # （tools/livery/chassis_store.py。2026-11-21、FH6 に近づける案 ④）。
+        # 書いたばかりの車体の GLB の中身と SHA-256（係からは共有メモリーで、同じプロセスなら書いた所の覚え）を、
+        # 更新日時を戻した後の識別で覚え直す。部品の色の解析・段の検査・材質の証拠・タイヤの段・表示のサーバーが、
+        # 読み直さず・求め直さずに使う（2026-11-23）
+        from tools.livery import bytes_memo
+        glb_data = outcome.get("glb")
+        if type(glb_data) is not bytes:
+            glb_data = bytes_memo.peek_file(mesh_path)
+        elif outcome.get("glb_identity") is not None:
+            try:  # 係が読んだときのファイルと今のファイルが同じ（大きさ・更新日時）ときだけ使う
+                stat = mesh_path.stat()
+                if tuple(outcome["glb_identity"]) != (stat.st_size, stat.st_mtime_ns):
+                    glb_data = None
+            except OSError:
+                glb_data = None
+        glb_sha = outcome.get("glb_sha256")
+        if not isinstance(glb_sha, str) and glb_data is not None:
+            try:
+                glb_sha = bytes_memo.file_sha256_hex(mesh_path, glb_data)
+            except OSError:
+                glb_sha = None
+        mesh_preparation_profile["evicted_identity_restored"] = chassis_store.adopt_evicted_identity(mesh_path)
+        if glb_data is not None:
+            bytes_memo.remember_file(mesh_path, glb_data, sha256_hex=glb_sha)
+        if mesh_preparation_profile.get("conversion_worker"):
+            # 部品の色の解析（車体の GLB の部品の材質だけに依り、ペイントに依らない）を、続けて係に頼む（2026-11-28）。
+            # このプロセスは、その間に区画の目録・ホイールの塗装の振り分けを進め、タイヤの段の糸と GIL を取り合わない。
+            # 頼めなければ、今までどおり後でこのプロセスで求める
+            worker_followups["body_trim"] = chassis_worker_client.start_body_trim({
+                "mesh_path": mesh_path, "content_root": normalize_fh6_game_folder(game_folder),
+                "vehicle_archive": asset.archive_path, "cache_root": vehicle_cache_root / "vehicle-analysis",
+                "texture_dir": vehicle_cache_root / "body-trim-textures"})
+        return mesh_validation
+
+    # 段階に分けた表示（受け手がいるとき）で、車体の GLB がまだ無ければ、変換を別の糸で先に始め、その間に第 0 段を
+    # 準備して知らせる（2026-11-23。変換は GIL を外す Rust の部品・zlib・SHA が多く、第 0 段と並ぶ）。
+    early_conversion = None
+    if _first_stage_listener_active() and not mesh_cache_hit:
+        early_conversion = _BackgroundConversion(_convert_chassis, chassis_notice={
+            "stage": "chassis", "mesh": str(mesh_path), "vehicle_archive": str(asset.archive_path)},
+            first_stage_base=wheel_morph_internal is not None)
+    # 段階に分けた表示の第 0 段（2026-11-22）：受け手（ブリッジ）がいれば、車体の形を作る前に、ペイントの合成に要る物
+    # （区画の領域・覆い。車体の形に合わせる投影の範囲はまだ無い）を知らせる。ページはペイントの画像を GPU で先に作り、
+    # 車体の形ができるのを待つ。目録はこのあと車体の形に合わせて作り直す（覆いの読み込みは同じプロセスで覚えて使う）。
+    try:
+        if _first_stage_listener_active():
+            paint_stage_started = time.perf_counter()
+            paint_stage_contract = build_local_livery_atlases(
+                preview_path, asset, render_root,
+                mesh_path=None, mesh_validation=None,
+                quality_scale=quality_scale,
+                shared_mask_cache_root=vehicle_cache_root / "projection-masks",
+                cpu_shadow_policy="gpu-only",
+            )
+            timings["paint_stage_contract_seconds"] = time.perf_counter() - paint_stage_started
+            _notify_first_stage({
+                "format": FIRST_STAGE_FORMAT,
+                "stage": "paint",
+                # タイヤの段の下ごしらえ（車体の形を待たずに、原本のタイヤの読み・形の合わせ・画像を先に済ませる）に使う、
+                # GameDB の車輪の組み立て（車体の形を作った後の値と、タイヤの型と寸法は同じ。2026-11-23）
+                "tire_prefetch": {
+                    "assembly": (copy.deepcopy(exact_assembly_variants.get(str(selected_gamedb_car_body_id)))
+                                 if exact_assembly_variants and selected_gamedb_car_body_id is not None else None),
+                },
+                "summary": {
+                    "source_c_livery_sha256": source_c_livery_sha256,
+                    "car_id": car_id,
+                    "model_code": asset.model_code,
+                    "game_folder": str(game_folder),
+                    "vehicle_archive": str(asset.archive_path),
+                    "vehicle_cache_root": str(vehicle_cache_root),
+                    "private_preview": str(preview_path),
+                    "mesh": str(mesh_path),
+                    "mesh_cache_hit": bool(mesh_cache_hit),
+                    "render_root": str(render_root),
+                    "part_selection": part_selection or {},
+                },
+                "contract": dict(paint_stage_contract),
+                "canonical_design": canonical_design,
+            })
+    except BaseException:
+        # 先に始めた変換の糸が車体の GLB を書き終えるのを待ってから、例外を出す（次の準備と同じ GLB を同時に書かない）
+        if early_conversion is not None:
+            early_conversion.settle()
+        raise
+    def _paint_stage_items():
+        """目録の塗装の項目のうち、車体の GLB に依らない物（ペイントの記録・ホイールの塗装の色・層の診断・下地の色と
+        材質・純正の模様の板・部品の色の記録・ミラーの色・下地の細部の画像）を求め、(項目, 下地の選択) を返す（2026-11-28）。
+        段階に分けた表示では、車体の変換を待つ間に先に求め、形の段を早める。"""
+        contract: dict = {}
+        # 図柄後のDescriptor Tableから取得する診断専用Paint／Panel Binding。
+        # Finishの数値コードと名前の対応が独立検証されるまで原本値を保つ。
+        contract["paint_bindings"] = yrvl_candidate.get("references", [])
+        contract["wheel_paint_colors"] = _wheel_paint_contract_with_materials(
+            yrvl_candidate, game_folder=game_folder, asset=asset,
+        )
+        contract["paint_layer_diagnostics"] = paint_layer_diagnostics.get("surfaces", {})
+        base_paint_started = time.perf_counter()
+        base_paint_descriptor, base_paint_descriptor_source = _renderer_base_paint_descriptor_from_diagnostics(
+            paint_finish_diagnostics
+        )
+        base_paint_selection, base_paint_material = _resolve_renderer_base_paint(
+            base_paint_descriptor,
+            descriptor_source=base_paint_descriptor_source,
+            asset=asset,
+            game_folder=game_folder,
+        )
+        contract["base_paint_selection"] = base_paint_selection
+        contract["base_paint_color_rgba_hex"] = (
+            base_paint_selection.get("primary_color_rgba_hex")
+            if base_paint_selection.get("color_available")
+            else None
+        )
+        contract["base_paint_material"] = base_paint_material
+        # 純正の模様の板を見せるか（層の無いデザインで、記録がメーカー指定のときだけ。2026-11-22）。
+        contract["factory_livery_stickers"] = _factory_livery_sticker_contract(yrvl_diagnostics)
+        # ミラーのカバー・キャリパーは、ペイントの Mirror・Brakes の記録の色で描く（記録が無い車は従来どおり）。
+        if asset is not None:
+            contract["named_paint_groups"] = _named_paint_groups_contract(
+                paint_finish_diagnostics, asset=asset, game_folder=game_folder,
+            )
+        # 原本ManufacturerColors Mirror slot0の署名済み色契約を通常入口へ渡す。
+        # ミラーへの適用はWebGL側で元ModelBin/MatI/UV3を照合した場合のみ。
+        # OEM factory候補とC_livery最終選択・Xbox Shader同値を区別する。
+        # 適合原本がない車種ではこの時点で他部品のPrepareを止めず、
+        # 実際に署名ミラーカバーの色が必要ならViewerで明示エラーとする。
+        if asset is not None:
+            from tools.livery.source_accessory_oem_preview import (
+                OriginalAccessoryPaletteError,
+                source_original_mirror_preview,
+            )
+            try:
+                contract["original_accessory_research"] = source_original_mirror_preview(asset)
+            except OriginalAccessoryPaletteError as exc:
+                contract["original_accessory_research"] = {
+                    "schema": "lo4fh6.source-original-accessory-mirror-oem-preview.v1",
+                    "source_color_available": False,
+                    "unavailable_reason": str(exc),
+                    "selected_game_color_approved": False,
+                    "game_shader_rgb_equivalent": False,
+                    "xbox_approved": False,
+                }
+        base_material = contract.get("base_paint_material", {})
+        base_material_name = str(base_material.get("material_name") or "").casefold()
+        standard_normal = _standard_finish_detail_normal(base_material, game_folder) if game_folder is not None else None
+        if standard_normal is not None:
+            # 筋目・縞板の金属（car_standard_user の Normal_Tiling_Texture。アルミ・真鍮・銅・鋼の筋目、縞板）の凹凸。
+            # 以前はアルミの筋目だけ dtl_brushed_001_nrml を決め打ちしていた。材質の法線の画像と繰り返しから引く（2026-11-29）。
+            normal_asset, repeat, channel = standard_normal
+            detail_result = extract_material_texture_preview(normal_asset, render_root / "base-detail-normal.png")
+            base_material["detail_normal"] = {
+                **{k: v for k, v in detail_result.items() if k != "output"},
+                "u_tiling": repeat[0], "v_tiling": repeat[1], "three_uv_channel": channel,
+                "local_render_endpoint": "api/local-render/base-detail-normal" if detail_result.get("available") else None,
+            }
+        elif str(base_material.get("shader_family") or "").casefold() in {"car_carbonfiber", "car_carbonfiber_user"}:
+            candidate = dict(base_material.get("viewer_candidate") or {})
+            runtime = dict(base_material.get("runtime_material") or {})
+            normal_assets = [
+                dict(row) for row in (runtime.get("material_texture_assets") or [])
+                if isinstance(row, dict) and row.get("available") and row.get("role_candidate") == "normal_candidate"
+            ]
+            # r184：ファイル名で明示されたNormal SwatchとShaderのU／V Tilingから診断Normalを準備できる。
+            # 製品で有効化するにはUVChoiceの独立証拠が必須で、それまではUV0／UV1をProbeとして扱う。
+            if (
+                len(normal_assets) == 1
+                and "detail_normal_u_tiling" in candidate
+                and "detail_normal_v_tiling" in candidate
+            ):
+                detail_result = extract_material_texture_preview(
+                    normal_assets[0], render_root / "base-detail-normal.png"
+                )
+                normal_binding = texture_binding_evidence(
+                    runtime, str(normal_assets[0].get("reference") or "")
+                )
+                detail_common = {
+                    **{k: v for k, v in detail_result.items() if k != "output"},
+                    "u_tiling": candidate.get("detail_normal_u_tiling"),
+                    "v_tiling": candidate.get("detail_normal_v_tiling"),
+                    "scope": "exposed_base_paint_only",
+                    "local_render_endpoint": "api/local-render/base-detail-normal" if detail_result.get("available") else None,
+                    "shader_texture_binding": normal_binding,
+                }
+                if "detail_normal_three_uv_channel" in candidate:
+                    base_material["detail_normal"] = {
+                        **detail_common,
+                        "production_enabled": True,
+                        "three_uv_channel": candidate.get("detail_normal_three_uv_channel"),
+                        "uv_choice_on_ch1_off_ch2": candidate.get("detail_normal_uv_choice_on_ch1_off_ch2"),
+                        "uv_resolution": candidate.get("detail_normal_uv_resolution", "shader_parameter"),
+                        "uv_evidence": candidate.get("detail_normal_uv_evidence"),
+                    }
+                    if candidate.get("detail_normal_uv_candidates"):
+                        base_material["detail_normal_probe"] = {
+                            **detail_common,
+                            "production_enabled": False,
+                            "production_uv_channel": candidate.get("detail_normal_three_uv_channel"),
+                            "uv_resolution": candidate.get("detail_normal_uv_resolution", "audited_fixed_shader_path_uv0"),
+                            "uv_candidates": list(candidate.get("detail_normal_uv_candidates") or [0, 1]),
+                            "reason": "production UV channel is audited; alternate channel retained for diagnostics",
+                        }
+                else:
+                    # 固定Shader経路が未解明な間は証拠を保全し、候補となる両Channelを診断モードだけで表示する。
+                    base_material["detail_normal_probe"] = {
+                        **detail_common,
+                        "production_enabled": False,
+                        "uv_resolution": candidate.get("detail_normal_uv_resolution", "fixed_shader_path_unresolved"),
+                        "uv_candidates": list(candidate.get("detail_normal_uv_candidates") or [0, 1]),
+                        "reason": "installed carbon shader exposes tiling but no audited production UV channel",
+                    }
+            mask_assets = [
+                dict(row) for row in (runtime.get("material_texture_assets") or [])
+                if isinstance(row, dict) and row.get("available") and row.get("role_candidate") == "mask_candidate"
+            ]
+            # r187：原本のTwin Twill材質は名前が明示されたMask Swatchも参照する。
+            # Shader上の正確な意味が未証明なので、派生したUV0／UV1の読取専用プレビューだけを診断に提供し、製品Materialには適用しない。
+            if (
+                len(mask_assets) == 1
+                and "detail_normal_u_tiling" in candidate
+                and "detail_normal_v_tiling" in candidate
+            ):
+                mask_result = extract_material_texture_preview(
+                    mask_assets[0], render_root / "base-detail-mask.png"
+                )
+                mask_binding = texture_binding_evidence(
+                    runtime, str(mask_assets[0].get("reference") or "")
+                )
+                weave_evidence = weave_semantic_evidence(runtime)
+                bound_names = {str(name).casefold() for name in mask_binding.get("parameter_names") or []}
+                mask_is_weave = "weavemask_texture" in bound_names
+                base_material["detail_mask_probe"] = {
+                    **{k: v for k, v in mask_result.items() if k != "output"},
+                    "u_tiling": candidate.get("detail_normal_u_tiling"),
+                    "v_tiling": candidate.get("detail_normal_v_tiling"),
+                    "scope": "diagnostic_only",
+                    "local_render_endpoint": "api/local-render/base-detail-mask" if mask_result.get("available") else None,
+                    "production_enabled": False,
+                    "shader_texture_binding": mask_binding,
+                    "weave_semantic_evidence": weave_evidence,
+                    "semantic_resolution": "audited_weave_mask_binding" if mask_is_weave else "unresolved_texture_binding",
+                    "uv_resolution": "unresolved_weave_mask_semantics",
+                    "uv_candidates": [0, 1],
+                    "reason": (
+                        "installed material Texture2D record binds this swatch to WeaveMask_Texture; exact downstream shader equation and UV semantics remain diagnostic"
+                        if mask_is_weave else
+                        "filename-explicit carbon weave mask; exact shader binding was not resolved"
+                    ),
+                }
+        contract["section_composite_supersample"] = int(
+            fast_renderer_info.get("section_composite_supersample", 1)
+        )
+        timings["base_paint_material_seconds"] = time.perf_counter() - base_paint_started
+        return contract, base_paint_selection
+
+    # 段階に分けた表示で、車体の変換を別の糸（係）で待つ間に、GLB に依らない塗装の項目を先に求める（2026-11-28）
+    early_paint_items = None
+    if early_conversion is not None:
+        try:
+            early_paint_items = _paint_stage_items()
+        except BaseException:
+            early_conversion.settle()
+            raise
     phase = time.perf_counter()
     try:
         cache_validation_started = time.perf_counter()
@@ -4410,108 +5111,24 @@ def _main() -> int:
                 wheel_morph_sidecar.unlink(missing_ok=True)
             mesh_validation = None
 
+    # 形の段（first）に使う、ホイールの位置合わせの前の車体の GLB（2026-11-28）。形の段はホイール・タイヤ・ブレーキを
+    # 外して描くので、位置合わせ（1 台 0.3〜0.4 秒）を待たずに、変換が済んだ GLB で先に出す。位置合わせの後の GLB は、
+    # 目録の GLB に依る所（区画の目録・車輪の組み立て・塗装の部品の対応の監査）を求め直して、タイヤの段と全部の段に使う。
+    # None なら今までどおり（形の段も位置合わせの後の GLB）。
+    first_stage_base: dict | None = None
     if not mesh_cache_hit:
-        converter_diagnostics: dict = {}
-        if wheel_morph_internal is not None:
-            print("mesh: converting exact local FH6 chassis for independent WheelStyle morph...")
-            conversion_started = time.perf_counter()
-            convert_vehicle_model_to_glb(asset, mesh_path, diagnostics=converter_diagnostics)
-            mesh_preparation_profile["conversion_call_seconds"] = round(time.perf_counter() - conversion_started, 6)
-            morph_started = time.perf_counter()
-            morph_final_validation: dict = {}
-            morph_validation_status: dict = {}
-            try:
-                report = apply_wheelstyle_morph_to_glb(
-                    asset,
-                    mesh_path,
-                    assembly=exact_assembly_variants[str(wheel_morph_internal["car_body_id"])],
-                    car_body_id=int(wheel_morph_internal["car_body_id"]),
-                    wheel_placement=str(wheel_morph_internal.get("wheel_placement") or "gamedb"),
-                    _converter_validation=converter_diagnostics,
-                    _final_validation_out=morph_final_validation,
-                    _validation_reuse_status_out=morph_validation_status,
-                )
-            except WheelMorphInternalError as exc:
-                mesh_path.unlink(missing_ok=True)
-                raise FullLiveryPackageError(f"Independent WheelStyle morph failed closed: {exc}") from exc
-            mesh_preparation_profile["wheel_morph_seconds"] = round(time.perf_counter() - morph_started, 6)
-            mesh_preparation_profile["morph_input_validation_reused"] = bool(
-                morph_validation_status.get("input_validation_reused")
-            )
-            wheel_morph_internal["morph_report"] = report
-            if wheel_morph_sidecar:
-                wheel_morph_sidecar.write_text(
-                    json.dumps(
-                        {
-                            "format": "lo4fh6_internal_wheel_morph_cache_v1",
-                            "cache_identity": wheel_morph_internal_cache_key,
-                            "morph_report": report,
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                    ) + "\n",
-                    encoding="utf-8",
-                )
-            placement_text = ""
-            if report.get("wheel_gamedb_placement_applied"):
-                placement_text = (
-                    f" / GameDB placement {report.get('wheel_gamedb_placement_wheels', 0)} wheels"
-                    f" / {report.get('wheel_gamedb_placement_meshes', 0)} meshes"
-                    f" / max shift {float(report.get('wheel_gamedb_placement_max_distance_m') or 0.0):.3f} m"
-                )
-            elif report.get("wheel_gamedb_placement_guard_fallback"):
-                placement_text = (
-                    " / GameDB placement guarded -> carbin"
-                    f" / max shift {float(report.get('wheel_gamedb_placement_max_distance_m') or 0.0):.3f} m"
-                    f" > {float(report.get('wheel_gamedb_placement_guard_threshold_m') or 0.0):.3f} m"
-                )
-            elif str(report.get("wheel_placement") or "").casefold() == "carbin":
-                placement_text = " / carbin placement preserved"
-            print(
-                "mesh: independent WheelStyle morph applied / "
-                f"{report['wheel_morph_applied_meshes']} meshes / "
-                f"{report['wheel_morph_applied_vertices']} vertices / "
-                f"transparent static-pass hidden {report.get('wheel_render_pass_filtered_meshes', 0)} meshes"
-                f" / dense face hidden {report.get('wheel_face_occluder_filtered_meshes', 0)} meshes"
-                f"{' / morph wheel identity reassigned' if report.get('wheel_morph_identity_assignment_changed') else ''}"
-                f"{placement_text}"
-            )
+        # 第 0 段と並べて始めた変換があれば、その結果を待つ（失敗はここで同じ例外を出す）
+        if early_conversion is not None:
+            first_stage_base = early_conversion.first_stage_base()
+        if first_stage_base is not None:
+            mesh_preparation_profile["conversion_started_with_paint_stage"] = True
+            mesh_preparation_profile["first_stage_before_wheel_morph"] = True
+        elif early_conversion is not None:
+            mesh_validation = early_conversion.result()
+            mesh_preparation_profile["conversion_started_with_paint_stage"] = True
+            mesh_preparation_profile["conversion_background_seconds"] = round(early_conversion.seconds, 6)
         else:
-            print("mesh: converting exact local FH6 baseline chassis (first run may take time)...")
-            conversion_started = time.perf_counter()
-            convert_vehicle_model_to_glb(asset, mesh_path, diagnostics=converter_diagnostics)
-            mesh_preparation_profile["conversion_call_seconds"] = round(time.perf_counter() - conversion_started, 6)
-            # 表示しないメッシュは描かないので除く（ホイールの位置合わせをするときは、その書き出しの前に除く）。
-            from tools.livery.glb_compact import drop_hidden_meshes_in_file
-            hidden_compact = drop_hidden_meshes_in_file(mesh_path)
-            mesh_preparation_profile["hidden_meshes_removed"] = int(hidden_compact["removed_meshes"])
-        for profile_key, source_key in (
-            ("converter_input_selection_seconds", "input_selection_seconds"),
-            ("converter_process_seconds", "converter_process_seconds"),
-            ("converter_validation_seconds", "glb_validation_seconds"),
-        ):
-            mesh_preparation_profile[profile_key] = float(converter_diagnostics.get(source_key) or 0.0)
-        final_validation_started = time.perf_counter()
-        if wheel_morph_internal is not None and morph_final_validation:
-            # Morph段階では変更後GLBを既に厳密検証している。
-            # この同期呼出しと一致するメモリ上の検証結果だけを再利用する。
-            mesh_validation, validation_reused = reuse_converter_validation(
-                mesh_path, {"validated_glb": morph_final_validation},
-            )
-            mesh_preparation_profile["morph_final_validation_reused"] = validation_reused
-        else:
-            mesh_validation, validation_reused = reuse_converter_validation(
-                mesh_path, converter_diagnostics,
-                modified_after_conversion=(wheel_morph_internal is not None
-                                           or bool(mesh_preparation_profile.get("hidden_meshes_removed"))),
-            )
-        mesh_preparation_profile["validated_glb_reused"] = validation_reused and wheel_morph_internal is None
-        if not validation_reused:
-            mesh_preparation_profile["final_validation_seconds"] = round(time.perf_counter() - final_validation_started, 6)
-        # 使っていない間に消した車体の GLB を作り直したときは、大きさと SHA-256 が消す前と同じなら更新日時を戻す。
-        # 場所・大きさ・更新日時で決まる他のキャッシュ（部品の色付けの解析・タイヤの GLB など）がそのまま使える
-        # （tools/livery/chassis_store.py。2026-11-21、FH6 に近づける案 ④）。
-        mesh_preparation_profile["evicted_identity_restored"] = chassis_store.adopt_evicted_identity(mesh_path)
+            mesh_validation = _convert_chassis()
     else:
         if wheel_morph_internal is not None:
             print("mesh: independent WheelStyle morph cache hit")
@@ -4582,41 +5199,26 @@ def _main() -> int:
     body_kit_overlay_validation = active_variant.get("overlay_validation") if active_variant else None
     body_kit_overlay_cache_hit = bool(active_variant.get("overlay_cache_hit")) if active_variant else False
     timings["mesh_seconds"] = time.perf_counter() - phase
-    # 今の車と最近の数台のほか、しばらく使っていない車の車体の GLB を、裏の糸で消して消した印だけにする。
-    chassis_store.schedule_maintenance(mesh_dir, keep=mesh_path)
+    if first_stage_base is None:
+        # 今の車と最近の数台のほか、しばらく使っていない車の車体の GLB を、裏の糸で消して消した印だけにする。
+        # （形の段を位置合わせの前の GLB で出すときは、位置合わせが済んでから行う）
+        chassis_store.schedule_maintenance(mesh_dir, keep=mesh_path)
+    shape_mesh_path = Path(first_stage_base["path"]) if first_stage_base is not None else mesh_path
+    shape_mesh_validation = first_stage_base["validation"] if first_stage_base is not None else mesh_validation
 
-    available_ram = psutil.virtual_memory().available
-    if args.quality == "auto":
-        quality_scale = 2 if available_ram >= 2 * 1024**3 else 1
-    else:
-        quality_scale = int(args.quality)
-    if quality_scale == 4 and available_ram < 10 * 1024**3:
-        print("quality: falling back to 3x because less than 10 GiB RAM is available for Xbox-reference atlas rendering")
-        quality_scale = 3
-    if quality_scale == 3 and available_ram < 6 * 1024**3:
-        print("quality: falling back to 2x because less than 6 GiB RAM is available for reference atlas rendering")
-        quality_scale = 2
-    if quality_scale == 2 and available_ram < 2 * 1024**3:
-        print("quality: falling back to 1x because less than 2 GiB RAM is available")
-        quality_scale = 1
-    print(f"quality: {quality_scale}x")
-
-    # 画質2／3／4はFlat Previewと同じ正規Decoder・合成意味論を維持する。
-    # 旧Type Code別描画器では複雑なLiveryのTransform／Layer合成が変わっていた。
-
-    render_key = f"car{car_id}-{preview_path.stat().st_size}-{asset.archive_mtime_ns}-r{RENDER_CONTRACT_REVISION}-q{quality_scale}"
-    render_root = cache / "renders" / render_key
     phase = time.perf_counter()
     atlas_contract_started = time.perf_counter()
     # 11面のMask／projection数値のみCPUでデコードする。
     # ペイントの画素生成・CPUアトラス・CPU再生成処理は存在しない。
     contract = build_local_livery_atlases(
         preview_path, asset, render_root,
-        mesh_path=mesh_path, mesh_validation=mesh_validation,
+        mesh_path=shape_mesh_path, mesh_validation=shape_mesh_validation,
         quality_scale=quality_scale,
         shared_mask_cache_root=vehicle_cache_root / "projection-masks",
         cpu_shadow_policy="gpu-only",
     )
+    # 区画の目録が作った項目（位置合わせの後の GLB で求め直すとき、この後で書き換えていない項目だけを差し替える）
+    shape_atlas_items = dict(contract)
     timings["atlas_contract_seconds"] = time.perf_counter() - atlas_contract_started
     timings["gpu_only_paint_contract"] = True
     if vinyl_resource_source == "selected_installed_vinyls_zip_transient" and not selected_vinyl_runtime_prepared:
@@ -4630,269 +5232,222 @@ def _main() -> int:
                 else "cpu-section-render-not-required"
             ),
         }
-    if exact_assembly_variants:
-        contract["assembly_variants"] = exact_assembly_variants
-        selected_assembly = exact_assembly_variants[str(selected_gamedb_car_body_id)]
-        # GameDBの車輪中心へのホイールの移動が安全上限（wheel_morph_internal）で取りやめになり、
-        # ホイールがcarbinの位置に残った場合は、Tire・Viewerも実際のホイールと同じ車軸を使う。
-        # GameDBの値は gamedb_wheel_centers に残す（例：BMW_Isetta_62はGameDBの車高0.26mでは
-        # carbinより車輪中心が約0.16m下になり、ホイールがアーチの下に出るため上限で止まる）。
-        placement_report = (wheel_morph_internal or {}).get("morph_report") or {}
-        carbin_centers = placement_report.get("wheel_gamedb_placement_guard_carbin_centers")
-        wheel_roles = ("front_left", "front_right", "rear_left", "rear_right")
+    def _contract_assembly(contract, wheel_morph_internal):
+        """目録に車輪の組み立て（assembly・assembly_truth）を入れる。ホイールの位置合わせの記録（morph_report）で
+        車輪の中心が変わるので、形の段を位置合わせの前の GLB で出したときは、位置合わせの後にもう一度呼ぶ（2026-11-28）。
+        """
+        if exact_assembly_variants:
+            contract["assembly_variants"] = exact_assembly_variants
+            selected_assembly = exact_assembly_variants[str(selected_gamedb_car_body_id)]
+            # GameDBの車輪中心へのホイールの移動が安全上限（wheel_morph_internal）で取りやめになり、
+            # ホイールがcarbinの位置に残った場合は、Tire・Viewerも実際のホイールと同じ車軸を使う。
+            # GameDBの値は gamedb_wheel_centers に残す（例：BMW_Isetta_62はGameDBの車高0.26mでは
+            # carbinより車輪中心が約0.16m下になり、ホイールがアーチの下に出るため上限で止まる）。
+            placement_report = (wheel_morph_internal or {}).get("morph_report") or {}
+            carbin_centers = placement_report.get("wheel_gamedb_placement_guard_carbin_centers")
+            wheel_roles = ("front_left", "front_right", "rear_left", "rear_right")
 
-        def _valid_center(value) -> bool:
-            return (isinstance(value, list) and len(value) == 3
-                    and all(isinstance(v, (int, float)) and math.isfinite(v) for v in value))
+            def _valid_center(value) -> bool:
+                return (isinstance(value, list) and len(value) == 3
+                        and all(isinstance(v, (int, float)) and math.isfinite(v) for v in value))
 
-        same_body = bool(wheel_morph_internal
-                         and int(wheel_morph_internal.get("car_body_id") or -1) == int(selected_gamedb_car_body_id))
-        # 3 輪の車（角が 3 つ）は、ある角だけを書き換える（無い角は GameDB の値のまま、タイヤの段階は使わない）。
-        present_roles = tuple(role for role in wheel_roles
-                              if isinstance(carbin_centers, dict) and role in carbin_centers)
-        if (placement_report.get("wheel_gamedb_placement_guard_fallback") is True
-                and same_body and len(present_roles) >= 3
-                and all(_valid_center(carbin_centers.get(role)) for role in present_roles)):
-            selected_assembly = {
-                **selected_assembly,
-                "gamedb_wheel_centers": selected_assembly.get("wheel_centers"),
-                "wheel_centers": {**(selected_assembly.get("wheel_centers") or {}),
-                                  **{role: [float(v) for v in carbin_centers[role]] for role in present_roles}},
-                "wheel_centers_source": "carbin-wheelstyle-after-gamedb-placement-guard",
-            }
-        # 3 輪・6 輪の車で GameDB の配置の前後（Z）を Carbin のまま保ったときは、配置した中心を使う。
-        applied_centers = placement_report.get("wheel_gamedb_placement_centers_fh6")
-        if (placement_report.get("wheel_gamedb_placement_applied") is True
-                and placement_report.get("wheel_gamedb_placement_carbin_z_kept") is True
-                and same_body and isinstance(applied_centers, dict)
-                and all(_valid_center(value) for value in applied_centers.values())):
-            selected_assembly = {
-                **selected_assembly,
-                "gamedb_wheel_centers": selected_assembly.get("wheel_centers"),
-                "wheel_centers": {**(selected_assembly.get("wheel_centers") or {}),
-                                  **{role: [float(v) for v in value] for role, value in applied_centers.items()}},
-                "wheel_centers_source": "gamedb-xy-carbin-z-non-four-wheel",
-            }
-        contract["assembly"] = selected_assembly
-        contract["assembly_truth"] = {
-            "source": "local-fh6-gamedb",
-            "database": str(gamedb_path),
-            "database_size": gamedb_stat.st_size if gamedb_stat else None,
-            "database_mtime_ns": gamedb_stat.st_mtime_ns if gamedb_stat else None,
-            "save_state_resolved": False,
-            "wheelstyle_morph_applied": bool(wheel_morph_internal),
-            "wheelstyle_morph_source": "independent-local-modelbin" if wheel_morph_internal else "",
-            "wheelstyle_morph_car_body_id": (
-                int(wheel_morph_internal["car_body_id"]) if wheel_morph_internal else None
-            ),
-            "wheelstyle_morph_reference": None,
-            "wheelstyle_morph_internal": wheel_morph_internal,
-        }
-    # 図柄後のDescriptor Tableから取得する診断専用Paint／Panel Binding。
-    # Finishの数値コードと名前の対応が独立検証されるまで原本値を保つ。
-    contract["paint_bindings"] = yrvl_candidate.get("references", [])
-    contract["wheel_paint_colors"] = _wheel_paint_contract_with_materials(
-        yrvl_candidate, game_folder=game_folder, asset=asset,
-    )
-    contract["paint_layer_diagnostics"] = paint_layer_diagnostics.get("surfaces", {})
-    # 元Carbin素材hash→C_livery Yrvlの車種共通関係は標準準備で常時監査。
-    # 現行lo4fh6_*と歴史参照製品由来lo4_*の原本値を確認し、未割当と不一致を分離。
-    # Shader計算式未確定のため、監査結果を描画入力へ自動転用せず診断だけ出力。
-    # 研究モード/URL/環境変数を追加せず、描画は単一の既受入入口を保持。
-    if (yrvl_diagnostics.get("format") == "lo4fh6_yrvl_research_v1"
-            and int(yrvl_candidate.get("record_count") or 0) > 0):
-        from tools.livery.independent_chassis.source_paint_mesh_descriptor_stage import (
-            OriginalPaintMeshBindingError,
-            apply_finish_display_colors,
-            audit_source_mesh_finish_bindings_for_file,
-            resolve_manufacturer_carpaint_groups,
-        )
-        try:
-            finish_catalog = _load_embedded_livery_material_catalog()
-            # 同じ GLB のファイルの事実（目次・SHA）は同じプロセスで覚えて使い回す（2026-11-20）
-            finish_source_proof = audit_source_mesh_finish_bindings_for_file(
-                mesh_path, yrvl_diagnostics, finish_catalog,
-            )
-            # メーカー指定色の記録に結び付いた塗装部品は車種の工場出荷色で補い、カーボン・色の入力の
-            # 無い仕上げの部品には描画用の色を付ける（_source_paint_binding_palette_color・_display_color）。
-            if asset is not None:
-                finish_source_proof = resolve_manufacturer_carpaint_groups(
-                    finish_source_proof, lambda selector: _source_paint_binding_palette_color(asset, selector))
-                if game_folder is not None:
-                    display_cache: dict = {}
-                    finish_source_proof = apply_finish_display_colors(
-                        finish_source_proof,
-                        lambda code: _source_paint_binding_display_color(
-                            finish_catalog, code, game_folder=game_folder, asset=asset, cache=display_cache))
-        except (OriginalPaintMeshBindingError, OSError, ValueError) as exc:
-            # 署名矛盾は研究契約へ昇格させず診断だけ残す。通常3Dの
-            # 確認済みLivery/UV3/Wheel/Tireを巻き戻さない。
-            contract["source_paint_binding_diagnostics_unavailable"] = str(exc)
-        else:
-            # 全体が未確定でも部分一致・元Hash=0・未対応件数を正確に残す。
-            # 一致した一部分を完成Shaderとして利用しない。
-            contract["source_paint_binding_diagnostics"] = finish_source_proof
-            if finish_source_proof.get("carpaint_binding_complete_for_research") is not True:
-                unresolved = finish_source_proof["counts"].get(
-                    "carpaint_mesh_unresolved_for_research", 0)
-                contract["source_paint_binding_diagnostics_unavailable"] = (
-                    f"元carPaint全MeshとC_livery材質IDの対応が未確定（未対応{unresolved}件）。"
-                    "全原本IDとShader根拠が揃うまで自動材質変更は行いません"
-                )
-    base_paint_started = time.perf_counter()
-    base_paint_descriptor, base_paint_descriptor_source = _renderer_base_paint_descriptor_from_diagnostics(
-        paint_finish_diagnostics
-    )
-    base_paint_selection, base_paint_material = _resolve_renderer_base_paint(
-        base_paint_descriptor,
-        descriptor_source=base_paint_descriptor_source,
-        asset=asset,
-        game_folder=game_folder,
-    )
-    contract["base_paint_selection"] = base_paint_selection
-    contract["base_paint_color_rgba_hex"] = (
-        base_paint_selection.get("primary_color_rgba_hex")
-        if base_paint_selection.get("color_available")
-        else None
-    )
-    contract["base_paint_material"] = base_paint_material
-    # 純正の模様の板を見せるか（層の無いデザインで、記録がメーカー指定のときだけ。2026-11-22）。
-    contract["factory_livery_stickers"] = _factory_livery_sticker_contract(yrvl_diagnostics)
-    # ミラーのカバー・キャリパーは、ペイントの Mirror・Brakes の記録の色で描く（記録が無い車は従来どおり）。
-    if asset is not None:
-        contract["named_paint_groups"] = _named_paint_groups_contract(
-            paint_finish_diagnostics, asset=asset, game_folder=game_folder,
-        )
-    # 原本ManufacturerColors Mirror slot0の署名済み色契約を通常入口へ渡す。
-    # ミラーへの適用はWebGL側で元ModelBin/MatI/UV3を照合した場合のみ。
-    # OEM factory候補とC_livery最終選択・Xbox Shader同値を区別する。
-    # 適合原本がない車種ではこの時点で他部品のPrepareを止めず、
-    # 実際に署名ミラーカバーの色が必要ならViewerで明示エラーとする。
-    if asset is not None:
-        from tools.livery.source_accessory_oem_preview import (
-            OriginalAccessoryPaletteError,
-            source_original_mirror_preview,
-        )
-        try:
-            contract["original_accessory_research"] = source_original_mirror_preview(asset)
-        except OriginalAccessoryPaletteError as exc:
-            contract["original_accessory_research"] = {
-                "schema": "lo4fh6.source-original-accessory-mirror-oem-preview.v1",
-                "source_color_available": False,
-                "unavailable_reason": str(exc),
-                "selected_game_color_approved": False,
-                "game_shader_rgb_equivalent": False,
-                "xbox_approved": False,
-            }
-    base_material = contract.get("base_paint_material", {})
-    base_material_name = str(base_material.get("material_name") or "").casefold()
-    if base_material_name == "aluminumbrushed":
-        detail_result = extract_swatch_preview_from_zip(
-            game_folder / "media" / "cars" / "_library" / "Textures.zip",
-            "roughness/swatches/dtl_brushed_001_nrml_e3dfa281-81b4-4c87-a031-c17e72d551dd.swatchbin",
-            render_root / "base-detail-normal.png",
-        )
-        base_material["detail_normal"] = {
-            **{k: v for k, v in detail_result.items() if k != "output"},
-            "local_render_endpoint": "api/local-render/base-detail-normal" if detail_result.get("available") else None,
-        }
-    elif str(base_material.get("shader_family") or "").casefold() in {"car_carbonfiber", "car_carbonfiber_user"}:
-        candidate = dict(base_material.get("viewer_candidate") or {})
-        runtime = dict(base_material.get("runtime_material") or {})
-        normal_assets = [
-            dict(row) for row in (runtime.get("material_texture_assets") or [])
-            if isinstance(row, dict) and row.get("available") and row.get("role_candidate") == "normal_candidate"
-        ]
-        # r184：ファイル名で明示されたNormal SwatchとShaderのU／V Tilingから診断Normalを準備できる。
-        # 製品で有効化するにはUVChoiceの独立証拠が必須で、それまではUV0／UV1をProbeとして扱う。
-        if (
-            len(normal_assets) == 1
-            and "detail_normal_u_tiling" in candidate
-            and "detail_normal_v_tiling" in candidate
-        ):
-            detail_result = extract_material_texture_preview(
-                normal_assets[0], render_root / "base-detail-normal.png"
-            )
-            normal_binding = texture_binding_evidence(
-                runtime, str(normal_assets[0].get("reference") or "")
-            )
-            detail_common = {
-                **{k: v for k, v in detail_result.items() if k != "output"},
-                "u_tiling": candidate.get("detail_normal_u_tiling"),
-                "v_tiling": candidate.get("detail_normal_v_tiling"),
-                "scope": "exposed_base_paint_only",
-                "local_render_endpoint": "api/local-render/base-detail-normal" if detail_result.get("available") else None,
-                "shader_texture_binding": normal_binding,
-            }
-            if "detail_normal_three_uv_channel" in candidate:
-                base_material["detail_normal"] = {
-                    **detail_common,
-                    "production_enabled": True,
-                    "three_uv_channel": candidate.get("detail_normal_three_uv_channel"),
-                    "uv_choice_on_ch1_off_ch2": candidate.get("detail_normal_uv_choice_on_ch1_off_ch2"),
-                    "uv_resolution": candidate.get("detail_normal_uv_resolution", "shader_parameter"),
-                    "uv_evidence": candidate.get("detail_normal_uv_evidence"),
+            same_body = bool(wheel_morph_internal
+                             and int(wheel_morph_internal.get("car_body_id") or -1) == int(selected_gamedb_car_body_id))
+            # 3 輪の車（角が 3 つ）は、ある角だけを書き換える（無い角は GameDB の値のまま、タイヤの段階は使わない）。
+            present_roles = tuple(role for role in wheel_roles
+                                  if isinstance(carbin_centers, dict) and role in carbin_centers)
+            if (placement_report.get("wheel_gamedb_placement_guard_fallback") is True
+                    and same_body and len(present_roles) >= 3
+                    and all(_valid_center(carbin_centers.get(role)) for role in present_roles)):
+                selected_assembly = {
+                    **selected_assembly,
+                    "gamedb_wheel_centers": selected_assembly.get("wheel_centers"),
+                    "wheel_centers": {**(selected_assembly.get("wheel_centers") or {}),
+                                      **{role: [float(v) for v in carbin_centers[role]] for role in present_roles}},
+                    "wheel_centers_source": "carbin-wheelstyle-after-gamedb-placement-guard",
                 }
-                if candidate.get("detail_normal_uv_candidates"):
-                    base_material["detail_normal_probe"] = {
-                        **detail_common,
-                        "production_enabled": False,
-                        "production_uv_channel": candidate.get("detail_normal_three_uv_channel"),
-                        "uv_resolution": candidate.get("detail_normal_uv_resolution", "audited_fixed_shader_path_uv0"),
-                        "uv_candidates": list(candidate.get("detail_normal_uv_candidates") or [0, 1]),
-                        "reason": "production UV channel is audited; alternate channel retained for diagnostics",
-                    }
-            else:
-                # 固定Shader経路が未解明な間は証拠を保全し、候補となる両Channelを診断モードだけで表示する。
-                base_material["detail_normal_probe"] = {
-                    **detail_common,
-                    "production_enabled": False,
-                    "uv_resolution": candidate.get("detail_normal_uv_resolution", "fixed_shader_path_unresolved"),
-                    "uv_candidates": list(candidate.get("detail_normal_uv_candidates") or [0, 1]),
-                    "reason": "installed carbon shader exposes tiling but no audited production UV channel",
+            # 3 輪・6 輪の車で GameDB の配置の前後（Z）を Carbin のまま保ったときは、配置した中心を使う。
+            applied_centers = placement_report.get("wheel_gamedb_placement_centers_fh6")
+            if (placement_report.get("wheel_gamedb_placement_applied") is True
+                    and placement_report.get("wheel_gamedb_placement_carbin_z_kept") is True
+                    and same_body and isinstance(applied_centers, dict)
+                    and all(_valid_center(value) for value in applied_centers.values())):
+                selected_assembly = {
+                    **selected_assembly,
+                    "gamedb_wheel_centers": selected_assembly.get("wheel_centers"),
+                    "wheel_centers": {**(selected_assembly.get("wheel_centers") or {}),
+                                      **{role: [float(v) for v in value] for role, value in applied_centers.items()}},
+                    "wheel_centers_source": "gamedb-xy-carbin-z-non-four-wheel",
                 }
-        mask_assets = [
-            dict(row) for row in (runtime.get("material_texture_assets") or [])
-            if isinstance(row, dict) and row.get("available") and row.get("role_candidate") == "mask_candidate"
-        ]
-        # r187：原本のTwin Twill材質は名前が明示されたMask Swatchも参照する。
-        # Shader上の正確な意味が未証明なので、派生したUV0／UV1の読取専用プレビューだけを診断に提供し、製品Materialには適用しない。
-        if (
-            len(mask_assets) == 1
-            and "detail_normal_u_tiling" in candidate
-            and "detail_normal_v_tiling" in candidate
-        ):
-            mask_result = extract_material_texture_preview(
-                mask_assets[0], render_root / "base-detail-mask.png"
-            )
-            mask_binding = texture_binding_evidence(
-                runtime, str(mask_assets[0].get("reference") or "")
-            )
-            weave_evidence = weave_semantic_evidence(runtime)
-            bound_names = {str(name).casefold() for name in mask_binding.get("parameter_names") or []}
-            mask_is_weave = "weavemask_texture" in bound_names
-            base_material["detail_mask_probe"] = {
-                **{k: v for k, v in mask_result.items() if k != "output"},
-                "u_tiling": candidate.get("detail_normal_u_tiling"),
-                "v_tiling": candidate.get("detail_normal_v_tiling"),
-                "scope": "diagnostic_only",
-                "local_render_endpoint": "api/local-render/base-detail-mask" if mask_result.get("available") else None,
-                "production_enabled": False,
-                "shader_texture_binding": mask_binding,
-                "weave_semantic_evidence": weave_evidence,
-                "semantic_resolution": "audited_weave_mask_binding" if mask_is_weave else "unresolved_texture_binding",
-                "uv_resolution": "unresolved_weave_mask_semantics",
-                "uv_candidates": [0, 1],
-                "reason": (
-                    "installed material Texture2D record binds this swatch to WeaveMask_Texture; exact downstream shader equation and UV semantics remain diagnostic"
-                    if mask_is_weave else
-                    "filename-explicit carbon weave mask; exact shader binding was not resolved"
+            contract["assembly"] = selected_assembly
+            contract["assembly_truth"] = {
+                "source": "local-fh6-gamedb",
+                "database": str(gamedb_path),
+                "database_size": gamedb_stat.st_size if gamedb_stat else None,
+                "database_mtime_ns": gamedb_stat.st_mtime_ns if gamedb_stat else None,
+                "save_state_resolved": False,
+                "wheelstyle_morph_applied": bool(wheel_morph_internal),
+                "wheelstyle_morph_source": "independent-local-modelbin" if wheel_morph_internal else "",
+                "wheelstyle_morph_car_body_id": (
+                    int(wheel_morph_internal["car_body_id"]) if wheel_morph_internal else None
                 ),
+                "wheelstyle_morph_reference": None,
+                "wheelstyle_morph_internal": wheel_morph_internal,
             }
-    contract["section_composite_supersample"] = int(
-        fast_renderer_info.get("section_composite_supersample", 1)
-    )
-    timings["base_paint_material_seconds"] = time.perf_counter() - base_paint_started
+
+    _contract_assembly(contract, wheel_morph_internal if first_stage_base is None
+                       else _morph_internal_before_placement(wheel_morph_internal))
+    paint_items, base_paint_selection = (early_paint_items if early_paint_items is not None
+                                         else _paint_stage_items())
+    contract.update(paint_items)
+    def _contract_paint_binding_audit(contract, mesh_path):
+        """目録に、車体の GLB の塗装の部品と C_livery の材質の対応の監査を入れる（GLB ごとに求める。形の段を
+        ホイールの位置合わせの前の GLB で出したときは、位置合わせの後の GLB でもう一度呼ぶ。2026-11-28）。"""
+        contract.pop("source_paint_binding_diagnostics", None)
+        contract.pop("source_paint_binding_diagnostics_unavailable", None)
+        # 元Carbin素材hash→C_livery Yrvlの車種共通関係は標準準備で常時監査。
+        # 現行lo4fh6_*と歴史参照製品由来lo4_*の原本値を確認し、未割当と不一致を分離。
+        # Shader計算式未確定のため、監査結果を描画入力へ自動転用せず診断だけ出力。
+        # 研究モード/URL/環境変数を追加せず、描画は単一の既受入入口を保持。
+        if (yrvl_diagnostics.get("format") == "lo4fh6_yrvl_research_v1"
+                and int(yrvl_candidate.get("record_count") or 0) > 0):
+            from tools.livery.independent_chassis.source_paint_mesh_descriptor_stage import (
+                OriginalPaintMeshBindingError,
+                apply_finish_display_colors,
+                audit_source_mesh_finish_bindings_for_file,
+                resolve_manufacturer_carpaint_groups,
+            )
+            try:
+                finish_catalog = _load_embedded_livery_material_catalog()
+                # 同じ GLB のファイルの事実（目次・SHA）は同じプロセスで覚えて使い回す（2026-11-20）
+                finish_source_proof = audit_source_mesh_finish_bindings_for_file(
+                    mesh_path, yrvl_diagnostics, finish_catalog,
+                )
+                # メーカー指定色の記録に結び付いた塗装部品は車種の工場出荷色で補い、カーボン・色の入力の
+                # 無い仕上げの部品には描画用の色を付ける（_source_paint_binding_palette_color・_display_color）。
+                if asset is not None:
+                    finish_source_proof = resolve_manufacturer_carpaint_groups(
+                        finish_source_proof, lambda selector: _source_paint_binding_palette_color(asset, selector))
+                    if game_folder is not None:
+                        display_cache: dict = {}
+                        finish_source_proof = apply_finish_display_colors(
+                            finish_source_proof,
+                            lambda code: _source_paint_binding_display_color(
+                                finish_catalog, code, game_folder=game_folder, asset=asset, cache=display_cache))
+            except (OriginalPaintMeshBindingError, OSError, ValueError) as exc:
+                # 署名矛盾は研究契約へ昇格させず診断だけ残す。通常3Dの
+                # 確認済みLivery/UV3/Wheel/Tireを巻き戻さない。
+                contract["source_paint_binding_diagnostics_unavailable"] = str(exc)
+            else:
+                # 全体が未確定でも部分一致・元Hash=0・未対応件数を正確に残す。
+                # 一致した一部分を完成Shaderとして利用しない。
+                contract["source_paint_binding_diagnostics"] = finish_source_proof
+                if finish_source_proof.get("carpaint_binding_complete_for_research") is not True:
+                    unresolved = finish_source_proof["counts"].get(
+                        "carpaint_mesh_unresolved_for_research", 0)
+                    contract["source_paint_binding_diagnostics_unavailable"] = (
+                        f"元carPaint全MeshとC_livery材質IDの対応が未確定（未対応{unresolved}件）。"
+                        "全原本IDとShader根拠が揃うまで自動材質変更は行いません"
+                    )
+        _contract_finish_materials(contract)
+
+    def _contract_finish_materials(contract):
+        """目録で使う仕上げの番号ごとの材質の値と画像の記録（部品ごとの仕上げ・模様・筋目。2026-11-29）。"""
+        contract.pop("finish_materials", None)
+        if game_folder is None or asset is None:
+            return
+        from tools.livery.finish_materials import contract_finish_codes, finish_materials_contract
+        try:
+            contract["finish_materials"] = finish_materials_contract(
+                contract_finish_codes(contract), content_root=_runtime_content_root(game_folder),
+                catalog=_load_embedded_livery_material_catalog(),
+                enrich=lambda material: _enrich_material_contract_from_runtime(
+                    material, game_folder=game_folder, asset=asset))
+        except Exception as exc:  # noqa: BLE001  仕上げの表が作れなくても今までどおり描く（理由は残す）
+            contract["finish_materials"] = {"schema": "lo4fh6.finish-materials.v1", "finishes": {},
+                                            "error": f"{type(exc).__name__}: {exc}"}
+
+    paint_binding_audit_started = time.perf_counter()
+    _contract_paint_binding_audit(contract, shape_mesh_path)
+    timings["paint_binding_audit_seconds"] = time.perf_counter() - paint_binding_audit_started
+    _contract_car_lights(contract, asset)
+    # 段階に分けた表示（2026-11-22）：ここまでで、車体の形（車体の GLB・覆い・投影）と塗装（ペイントの記録・下地の色・
+    # 塗装の部品の色・細部の法線）がそろう。受け手（ブリッジ）がいれば知らせ、このあとホイールの塗装の振り分けと
+    # 部品の色の解析を続ける。目録は浅い写しを渡す（このあとの処理は新しい項目を足すだけで、渡した中身は変えない）。
+    first_stage_summary = {
+        "source_c_livery_sha256": source_c_livery_sha256,
+        "c_livery_embedded_id": embedded_car_id,
+        "car_id": car_id,
+        "model_code": asset.model_code,
+        "game_folder": str(game_folder),
+        "vehicle_archive": str(asset.archive_path),
+        "vehicle_archive_sha256": firstparty_original_sha256,
+        "vehicle_cache_root": str(vehicle_cache_root),
+        "private_preview": str(preview_path),
+        "mesh": str(mesh_path),
+        "mesh_cache_hit": bool(mesh_cache_hit),
+        "render_root": str(render_root),
+        "body_kit_part_id": active_body_kit_part_id,
+        "body_kit_overlay_plan": body_kit_overlay_plan or {},
+        "body_kit_overlay_mesh": str(body_kit_overlay_mesh) if body_kit_overlay_mesh else "",
+        "body_kit_variants": body_kit_variants,
+        "part_selection": part_selection or {},
+        "installed_save_state_resolved": False,
+        "game_database": str(gamedb_path) if gamedb_path is not None else "",
+        "yrvl_material_diagnostics": str(yrvl_diagnostics_path),
+    }
+    _notify_first_stage({
+        "format": FIRST_STAGE_FORMAT,
+        "stage": "first",
+        # 位置合わせの前の GLB で出すときは、その GLB（形の段だけに使う一時の物。受け手は全部の段を渡した後に消し、
+        # タイヤの段には後の shape-final の中身を使う）
+        "summary": first_stage_summary if first_stage_base is None else {
+            **first_stage_summary, "mesh": str(shape_mesh_path), "first_stage_temporary_mesh": str(shape_mesh_path)},
+        "contract": dict(contract),
+        "canonical_design": canonical_design,
+        "timings_seconds": {key: _serialize_timing_value(value) for key, value in timings.items()},
+    })
+    if first_stage_base is not None:
+        # 位置合わせの済んだ GLB を待ち、目録の GLB に依る所を、その GLB で求め直す（形の段に渡した目録は浅い写しなので
+        # 変わらない。ここでは項目を差し替えるだけで、中身は書き換えない）
+        morph_wait_started = time.perf_counter()
+        mesh_validation = early_conversion.result()
+        mesh_preparation_profile["conversion_background_seconds"] = round(early_conversion.seconds, 6)
+        mesh_preparation_profile["first_stage_wheel_morph_wait_seconds"] = round(
+            time.perf_counter() - morph_wait_started, 6)
+        chassis_store.schedule_maintenance(mesh_dir, keep=mesh_path)
+
+        def _notify_shape_final():
+            # 位置合わせの後の要約と目録（受け手はタイヤの段の入力に使う。ページの段は変えない）
+            _notify_first_stage({
+                "format": FIRST_STAGE_FORMAT,
+                "stage": "shape-final",
+                "summary": first_stage_summary,
+                "contract": dict(contract),
+            })
+
+        # タイヤの段が目録から読むのは車輪の組み立て（assembly）だけ。GameDB の組み立てがあれば、目録の assembly は
+        # _contract_assembly の値（区画の目録の値で上書きしない）なので、それを求め直したらすぐ知らせ、区画の目録と
+        # 塗装の部品の対応の監査はその後に求め直す（タイヤの段を早く始める。2026-11-28）。無ければ今までどおり
+        # 区画の目録の後に知らせる
+        if exact_assembly_variants:
+            _contract_assembly(contract, wheel_morph_internal)
+            _notify_shape_final()
+        final_atlas = build_local_livery_atlases(
+            preview_path, asset, render_root,
+            mesh_path=mesh_path, mesh_validation=mesh_validation,
+            quality_scale=quality_scale,
+            shared_mask_cache_root=vehicle_cache_root / "projection-masks",
+            cpu_shadow_policy="gpu-only",
+        )
+        for key, value in final_atlas.items():
+            if key not in shape_atlas_items or contract.get(key) is shape_atlas_items[key]:
+                contract[key] = value
+        if not exact_assembly_variants:
+            _contract_assembly(contract, wheel_morph_internal)
+            _notify_shape_final()
+        _contract_paint_binding_audit(contract, mesh_path)
+        timings["first_stage_final_pass_seconds"] = time.perf_counter() - morph_wait_started
     wheel_routing_started = time.perf_counter()
     wheel_paint_routing, wheel_paint_routing_cache_hit = cached_wheel_paint_routing(
         cache_root=vehicle_cache_root / "wheel-routing",
@@ -4902,16 +5457,15 @@ def _main() -> int:
         build=lambda: _wheel_paint_routing_diagnostics(game_folder, asset, mesh_path),
     )
     wheel_paint_routing_path = output / "wheel-paint-routing-diagnostics.json"
-    wheel_paint_routing_path.write_text(
-        json.dumps(wheel_paint_routing, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    deferred_writes.queue_text(wheel_paint_routing_path,
+                               lambda: json.dumps(wheel_paint_routing, ensure_ascii=False) + "\n")
     contract["wheel_paint_routing"] = wheel_paint_routing
     # ペイントに有効なホイール記録が無いグループは、原本ホイールMatIの既定色で補う
     # （緑一色のSwatchを色として使わない）。補えないグループは従来どおり停止する。
     from tools.livery.wheel_default_paint import add_original_wheel_default_paint
+    # 補いは渡した辞書へ書き足すので、写しに足す（第 1 段で表示へ渡した目録の中身を、表示中に変えない。2026-11-22）。
     contract["wheel_paint_colors"] = add_original_wheel_default_paint(
-        contract.get("wheel_paint_colors") or {}, wheel_paint_routing,
+        copy.deepcopy(contract.get("wheel_paint_colors") or {}), wheel_paint_routing,
         content_root=normalize_fh6_game_folder(game_folder), vehicle_archive=asset.archive_path,
         cache_root=vehicle_cache_root / "vehicle-analysis",
     )
@@ -4925,14 +5479,31 @@ def _main() -> int:
     body_trim_texture_root = vehicle_cache_root / "body-trim-textures"
     body_trim_location: dict = {}
     from tools.livery.body_trim_default_color import SCHEMA as BODY_TRIM_SCHEMA, cached_body_trim_colors
+    body_trim_job = worker_followups.pop("body_trim", None)
     try:
-        contract["body_trim_colors"], body_trim_cache_hit = cached_body_trim_colors(
-            mesh_path, content_root=normalize_fh6_game_folder(game_folder),
-            vehicle_archive=asset.archive_path,
-            cache_root=vehicle_cache_root / "vehicle-analysis",
-            texture_dir=body_trim_texture_root,
-            location=body_trim_location,
-        )
+        # 変換の係に頼んであれば、その結果を受け取る（係が使えなかったときは None で、このプロセスで求める）
+        worker_body_trim = body_trim_job.result() if body_trim_job is not None else None
+        if worker_body_trim is not None:
+            for line in worker_body_trim.get("lines") or []:
+                print(line)
+            contract["body_trim_colors"] = worker_body_trim["colors"]
+            body_trim_cache_hit = bool(worker_body_trim["cache_hit"])
+            if worker_body_trim.get("location"):
+                body_trim_location["path"] = Path(worker_body_trim["location"])
+            mesh_preparation_profile["body_trim_worker_seconds"] = worker_body_trim.get("seconds_in_worker")
+            timings["body_trim_colors_wait_seconds"] = time.perf_counter() - body_trim_started
+        else:
+            if not mesh_cache_hit:
+                # 係が立ち上がる前に始まった件：係が空いていれば、係で行う次の件の解析の初めの準備を頼んでおく
+                import chassis_worker_client
+                chassis_worker_client.warm_body_trim(normalize_fh6_game_folder(game_folder))
+            contract["body_trim_colors"], body_trim_cache_hit = cached_body_trim_colors(
+                mesh_path, content_root=normalize_fh6_game_folder(game_folder),
+                vehicle_archive=asset.archive_path,
+                cache_root=vehicle_cache_root / "vehicle-analysis",
+                texture_dir=body_trim_texture_root,
+                location=body_trim_location,
+            )
         contract["body_trim_texture_cache"] = {"root": str(body_trim_texture_root),
                                                "scope": "per-vehicle-shared", "cache_hit": body_trim_cache_hit}
     except Exception as exc:  # noqa: BLE001  追加の色の計算で準備全体を止めない（従来の中立色）。理由は契約に残す。
@@ -5150,6 +5721,10 @@ def _main() -> int:
         print(f"shapemap:{output / 'pixel-provenance-diagnostics' / 'mask-owner-glyph-intrinsic-shape'}")
 
     if args.prepare_only:
+        # ブリッジ（段の受け手）がいなければ、裏の糸に預けた診断の書き出しをここで待つ（プロセスがすぐ終わるとき）。
+        # ブリッジがいるときは、表示の後にブリッジが待つ（2026-11-23）
+        if not _first_stage_listener_active():
+            deferred_writes.flush(30.0)
         print("PREPARE PASS — viewer was not started.")
         return 0
 

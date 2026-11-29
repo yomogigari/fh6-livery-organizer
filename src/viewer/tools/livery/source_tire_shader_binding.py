@@ -44,7 +44,14 @@ def _length7(raw: bytes, offset: int) -> tuple[int, int]:
 
 
 def shader_xml_ids(xml: bytes) -> dict[int, tuple[str, int]]:
-    """XMLに明記されたパラメータ名だけをCRC32で識別する。衝突は拒否。"""
+    """XMLに明記されたパラメータ名だけをCRC32で識別する。衝突は拒否。
+
+    自前の部品があれば、XML の要素を部品で読む（同じ対応。2026-11-22）。決まりに合わないときは下の処理がエラーを出す。
+    """
+    from . import native_material
+    fast = native_material.tire_shader_xml_ids(xml)
+    if fast is not None:
+        return fast
     root = ET.fromstring(xml)
     if not root.findall('./Variants/ExportVariant'):
         raise TireBindingError('Tire Shader ExportVariant宣言がありません')
@@ -61,6 +68,16 @@ def shader_xml_ids(xml: bytes) -> dict[int, tuple[str, int]]:
     if zlib.crc32(TIRE_TEXTURE_PARAMETER.encode()) not in mapping:
         raise TireBindingError('UniqueNorm Shader宣言がありません')
     return mapping
+
+
+def read_parameters(raw: bytes) -> list[dict]:
+    """_read_parameters と同じ一覧。自前の部品があれば部品で読む（2026-11-22）。形式の誤りは _read_parameters が
+    今までどおりのエラーを出す。"""
+    from . import native_material
+    fast = native_material.mtpr_records(raw, strict=True) if isinstance(raw, (bytes, bytearray)) else None
+    if fast is not None:
+        return fast
+    return _read_parameters(raw)
 
 
 def _read_parameters(raw: bytes) -> list[dict]:
@@ -152,7 +169,7 @@ def mati_bindings(mati_bytes: bytes, shader_xml: bytes, *,
     if len(blocks) != 1:
         raise TireBindingError('MatIのMTPRブロックが一意でありません')
     ids = shader_xml_ids(shader_xml)
-    records = _read_parameters(blocks[0])
+    records = read_parameters(blocks[0])
     values = {}
     for row in records:
         key = int(row['parameter_crc32'], 16)
@@ -258,7 +275,9 @@ def _shader_dfpr_defaults(shader_data: bytes, shader_xml: bytes,
         _, pos = _take(dfpr, pos, 16)
         value = None
         if kind in (0, 1, 5, 7, 12):
-            _, pos = _take(dfpr, pos, 16)
+            raw16, pos = _take(dfpr, pos, 16)
+            if kind in (0, 1):  # 色（Vec4/Color）は 4 つの float（2026-11-29、タイヤの線の色の既定に使う）
+                value = struct.unpack('<4f', raw16)
         elif kind in (2, 3, 4):
             raw4, pos = _take(dfpr, pos, 4)
             value = (struct.unpack('<f', raw4)[0] if kind == 2
@@ -330,6 +349,29 @@ def shader_dfpr_normal_default_reference(shader_data: bytes, shader_xml: bytes, 
             or '..' in value or '/' in value or chr(0) in value):
         raise TireBindingError('元Shader DFPR Normalの参照が原本Textures範囲外')
     return value
+
+
+def shader_dfpr_color_defaults(shader_data: bytes, shader_xml: bytes,
+                               parameters: tuple[str, ...]) -> dict[str, tuple[float, float, float, float]]:
+    """原本ShaderBin DFPRの色（型0/1）の既定値を、名前ごとに返す（MatI と親 MaterialBin に値が無いときの継承先）。
+
+    XML の完全名と DFPR の型が一致しなければ停止する（推測しない）。
+    """
+    source_ids = shader_xml_ids(shader_xml)
+    wanted = {}
+    for parameter in parameters:
+        crc = zlib.crc32(parameter.encode('ascii'))
+        if source_ids.get(crc, (None,))[0] != parameter:
+            raise TireBindingError('元Tire Shader XMLに対象パラメーターがありません: ' + parameter)
+        wanted[crc] = parameter
+    _, values = _shader_dfpr_defaults(shader_data, shader_xml, set(wanted))
+    output = {}
+    for crc, parameter in wanted.items():
+        kind, value = values.get(crc, (None, None))
+        if kind not in (0, 1) or value is None or len(value) != 4:
+            raise TireBindingError('元Shader DFPRの色の既定値の型が不一致: ' + parameter)
+        output[parameter] = tuple(float(x) for x in value)
+    return output
 
 
 def shader_dfpr_scalar_default(shader_data: bytes, shader_xml: bytes,

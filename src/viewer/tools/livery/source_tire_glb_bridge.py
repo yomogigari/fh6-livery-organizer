@@ -51,6 +51,13 @@ def release_tire_stage_memos() -> None:
     with _READ_GLB_LOCK:
         _READ_GLB_MEMO.clear()
     bytes_memo.release()
+    # ホイールの原本の記録と画像（タイヤの段の下ごしらえが先に求め、同じ段が使う。2026-11-23）も持ち続けない。
+    # 標準タイヤのキャッシュに当たって本番が使わなかった下ごしらえも、終わるのを待ってから捨てる
+    from . import process_file_memo
+    from .source_wheel_local_textures import settle_wheel_texture_warms
+    settle_wheel_texture_warms()
+    process_file_memo.clear("wheel-texture-material")
+    process_file_memo.clear("wheel-texture-image")
 
 
 # 同じ中身の GLB を続けて読むとき（法線の GLB を作った直後の確かめと、次の段の入力など）、JSON の解析と旧名の

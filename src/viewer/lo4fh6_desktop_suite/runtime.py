@@ -17,6 +17,8 @@ ROLE_SCRIPTS = {
     'bridge': 'organizer_preview_bridge.py',
     'vehicle-preview': 'vehicle_preview.py',
     'demo-bridge': 'original_demo_preview_bridge.py',
+    # 車体の形の変換の係（ブリッジの窓が裏で立てる。chassis_worker_client。2026-11-23）
+    'chassis-worker': 'chassis_worker.py',
 }
 
 

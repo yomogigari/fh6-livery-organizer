@@ -110,9 +110,10 @@ def _family_shader(content: Path, family: str, material_data: bytes) -> tuple[by
     return shader_data, ET.fromstring(xml_data)
 
 
-def _decode_rgba(raw: bytes):
+def _decode_rgba(raw: bytes, mode: str = 'RGB'):
+    """原本 SwatchBin を復号する。mode='RGBA' なら透明の値を残す（既定の 'RGB' は透明の値を落とす）。"""
     if not 0 < len(raw) < MAX_ORIGINAL_SWATCH:raise ValueError('SwatchBinサイズが不正')
-    image, meta = decode_swatch_image(raw)
+    image, meta = decode_swatch_image(raw, mode=mode)
     if image is None or not (1 <= image.width <= MAX_TEXTURE_DIM and 1 <= image.height <= MAX_TEXTURE_DIM):
         raise ValueError('原本SwatchBinが安全に復号できません: '+str(meta.get('decode_error')))
     return image
@@ -164,11 +165,18 @@ def _standard_wheel_surface(content: Path, mat_bytes: bytes, archive: Path, fami
         reference = slots.get('RoughMetalAO_Texture')
         if reference:
             raw, _ = _texture_source(content, reference, archive)
-            image = _decode_rgba(raw).convert('RGB')
-            try:
-                means = ImageStat.Stat(image).mean
-            finally:
-                image.close()
+            # 自前の部品があれば、復号と R・G・B の度数分布を部品で求める（2026-11-22）。ImageStat は度数分布だけから
+            # 平均を求めるので、値は同じ。大きさの確かめは _decode_rgba と同じ。
+            from . import native_swatch
+            histogram = (native_swatch.rgb_histogram(raw) if 0 < len(raw) < MAX_ORIGINAL_SWATCH else None)
+            if histogram is not None and 1 <= histogram[1] <= MAX_TEXTURE_DIM and 1 <= histogram[2] <= MAX_TEXTURE_DIM:
+                means = ImageStat.Stat(list(histogram[0])).mean
+            else:
+                image = _decode_rgba(raw).convert('RGB')
+                try:
+                    means = ImageStat.Stat(image).mean
+                finally:
+                    image.close()
             rough = min(1.0, max(0.04, means[0] / 255.0 + shift))
             metal = min(1.0, max(0.0, means[1] / 255.0))
     except Exception:  # noqa: BLE001  原本を読めなければ従来どおり（推測しない）
@@ -202,8 +210,17 @@ def _compose_uv0_alpha(base, mask):
         resampling = 'bilinear-uv0-local-preview'
     else:
         resampling = 'none'
+    # 元の画像（BaseColorAlpha）の透明の値と透明の画像（Alpha_Texture）を掛け合わせる。
+    # 全面が白の透明の画像（flat_texture_maskonechnwhite）で、バッジの文字の形の透明の値を消さない
+    # （Z Nismo の wheel_emblem：元の画像の透明の値は 0〜255、透明の画像は全面 255）。
+    # 元の画像の透明の値が全面 255 なら、結果は透明の画像そのもの（今までと同じ）。
+    from PIL import ImageChops
     try:
-        base.putalpha(mask)
+        source_alpha = base.getchannel('A')
+        combined = ImageChops.multiply(source_alpha, mask)
+        source_alpha.close()
+        base.putalpha(combined)
+        combined.close()
     finally:
         mask.close()
     return {'diffuse_pixels': list(base_size),
@@ -234,6 +251,276 @@ def _source_bindings(content: Path, mat_bytes: bytes, vehicle_zip: Path, cache: 
     return family, rows
 
 
+def _archive_sha256(archive: Path) -> str:
+    """車の ZIP 全体の SHA-256。同じファイル（場所・大きさ・更新日時）のあいだ、プロセスで覚えて使い回す
+    （タイヤの段の鍵の _file_sha と同じ覚え。2026-11-23）。"""
+    from .bytes_memo import file_sha256_hex
+    return file_sha256_hex(archive)
+
+
+def _wheel_material_record(content: Path, archive: Path, vehicle: zipfile.ZipFile, vi: dict, shader_cache: dict,
+                           source: str, mid: int, label: str) -> dict:
+    """WheelStyle の原本 MatI の記録（Shader family・Texture2D の割当・SHA・色合い）。
+
+    車の ZIP・ゲームのフォルダー・(ModelBin, MatI の番号, 名前) で決まるので、同じプロセスの中では覚えて使う
+    （タイヤの段の下ごしらえ warm_original_wheel_textures が先に求める。2026-11-23）。不一致は例外（覚えない）。
+    """
+    from .process_file_memo import remembered
+
+    def compute() -> dict:
+        src=vehicle.read(vi[source.casefold()]);blobs=wm._parse_blobs(src)
+        mt=[b for b in blobs if b.tag==0x4d617449 and b.identifier==mid]
+        if len(mt)!=1 or mt[0].name.casefold()!=label.casefold():
+            raise ValueError('原本ModelBin MatIとGLBのMaterialIDが不一致')
+        family,slots=_source_bindings(content,bytes(mt[0].data),archive,shader_cache)
+        return {'family':family,'slots':slots,'mat_sha':digest(bytes(mt[0].data)),
+                'modelbin_sha':digest(src),
+                'standard_surface':(_standard_wheel_surface(
+                    content,bytes(mt[0].data),archive,family,slots)
+                    if family in ('car_standard','car_standard_coated') else None)}
+
+    key = (str(Path(content).resolve()), source.casefold(), int(mid), label.casefold())
+    return remembered("wheel-texture-material", [archive], key, compute, copy="deep", limit=256)
+
+
+def _wheel_image_payload(content: Path, archive: Path, diffuse: str, opacity: str | None) -> tuple[bytes, list]:
+    """WheelStyle の原本 Texture2D（BaseColorAlpha と Alpha）を合わせた PNG と、その出典の記録。
+
+    車の ZIP・ゲームのフォルダー・2 つの参照で決まるので、同じプロセスの中では覚えて使う（2026-11-23）。
+    """
+    from .process_file_memo import remembered
+
+    def compute() -> tuple[bytes, list]:
+        try:
+            src_img,source_diff=_texture_source(content,diffuse,archive)
+        except FileNotFoundError as exc:
+            # 元Shaderが必要とするTexture2Dを無告知の中立Wheelへ置換しない。
+            raise ValueError('原本Wheelの必須Texture2D参照が欠落: '+diffuse) from exc
+        # BaseColorAlpha の透明の値を残す（バッジの文字の形。透明の画像が無い材質は不透明で描くので影響しない）
+        base=_decode_rgba(src_img, mode='RGBA').convert('RGBA')
+        proof=[{'parameter':'BaseColorAlpha_Texture','reference':diffuse,'sha256':digest(src_img),'source_kind':source_diff['kind']}]
+        if opacity:
+            mask_bytes,source_mask=_texture_source(content,opacity,archive)
+            mask=_decode_rgba(mask_bytes).convert('L')
+            dimensions=_compose_uv0_alpha(base, mask)
+            proof.append({'parameter':'Alpha_Texture','reference':opacity,
+                          'sha256':digest(mask_bytes),
+                          'source_kind':source_mask['kind'],
+                          **dimensions})
+        # 画素は同じで圧縮の仕方だけを選べる。最小化（optimize=True）は約 5 倍遅い（2026-11-20）。強さは png_settings（2026-11-21）
+        stream=io.BytesIO();base.save(stream,format='PNG',compress_level=PNG_COMPRESS_LEVEL);payload=stream.getvalue();base.close()
+        return payload, proof
+
+    key = (str(Path(content).resolve()), diffuse.casefold(), opacity.casefold() if opacity else None)
+    # 画像は 1 台で数枚（1 枚 数 MB まで）。タイヤの段の終わりに捨てる（release_tire_stage_memos）
+    return remembered("wheel-texture-image", [archive], key, compute, copy="deep", limit=24)
+
+
+def _visible_wheel_meshes(doc: dict, vi: dict | None = None):
+    """attach_original_wheel_textures が見る WheelStyle の Mesh を、(mesh, extras, ModelBin, MatI の番号, 名前) で順に
+    返す。原本で非描画と確かめた Pass は番号と名前を None にする。可視の Mesh の番号・名前の不正は例外。
+    vi（車の ZIP の名前の索引）を渡すと、ZIP に無い ModelBin も例外にする（渡さなければ、その Mesh を飛ばす）。"""
+    for mesh in doc['meshes']:
+        e=mesh.get('extras') or {}
+        if e.get('lo4_part_type')!='WheelStyle':continue
+        source=_safe_entry(e.get('lo4_source_entry',''))
+        mid=e.get('lo4_wheel_material_id')
+        if vi is not None and source.casefold() not in vi:
+            raise ValueError('WheelStyle原本ModelBinが車両ZIPにありません')
+        # 第一者Wheel Morphが原本Bucket/幾何の出典で確定させた
+        # 非描画Passだけは、未使用のUV0/Texture2Dを要求しない。
+        # Mesh/Indexは温存。可視Wheelは従来の厳密なUV0ゲートへ進む。
+        hidden_filter=e.get('lo4_wheel_render_pass_filter')
+        # 原本MorphでMesh/MatI/Bucket/NORMALを確認済みのShadowだけ例外。
+        # 名前にShadowを含むだけ・MaterialIDが-1なだけの可視面は除外しない。
+        original_shadow_signed = (
+            hidden_filter == 'original-shadow-only'
+            and e.get('lo4_wheel_render_pass_original_mesh_name') == 'Shadow'
+            and type(mid) is int and mid == -1
+            and e.get('lo4_wheel_material_name') in ('', None)
+            and type(e.get('lo4_wheel_render_pass_bucket_flags')) is int
+            and (e['lo4_wheel_render_pass_bucket_flags'] & 0x08) != 0
+            and (e['lo4_wheel_render_pass_bucket_flags'] & 0x10) == 0
+        )
+        if (e.get('lo4_role')=='hidden'
+                and (hidden_filter in ('transparent-static-view',)
+                     or original_shadow_signed)
+                and isinstance(e.get('lo4_wheel_render_pass_original_role'),str)
+                and isinstance(mesh.get('primitives'),list)
+                and len(mesh['primitives'])==1):
+            yield mesh, e, source, None, None
+            continue
+        # 可視Wheelは原本Material ID=0も有効。欠落・不正値の無言の中立表示を禁止する。
+        # 一方、原本証明済み非描画Passには未使用の材質ID・名前を要求しない。
+        if type(mid) is not int or mid < 0:
+            raise ValueError(
+                '可視WheelStyleの原本Material IDが未設定または不正'
+                f" (Mesh={mesh.get('name')!r}, ModelBin={source!r}, MaterialID={mid!r})")
+        label=e.get('lo4_wheel_material_name')
+        if not isinstance(label,str) or not label.strip():
+            raise ValueError(
+                '可視WheelStyleの原本MaterialNameが未設定または不正'
+                f" (Mesh={mesh.get('name')!r}, ModelBin={source!r}, MaterialID={mid})")
+        yield mesh, e, source, mid, label
+
+
+def warm_original_wheel_textures(glb_path: Path, *, content: Path, vehicle_archive: Path) -> int:
+    """attach_original_wheel_textures が使う原本の記録と画像を、先に求めて覚えておく（2026-11-23）。
+
+    タイヤの段の糸が、車体の GLB にタイヤを足している間に、別の糸で行う（材質の記録の読み取り・画像の復号と PNG は
+    車体の GLB の中身に依らない。GLB からは WheelStyle の出典だけを読む）。ファイルには書かない。求めた件数を返す。
+    失敗は無視する（本番の attach_original_wheel_textures が同じ処理で同じ例外を出す）。
+    """
+    import json
+    import struct
+    from .portable_mesh_converter import adopt_firstparty_chassis_metadata
+    archive = Path(vehicle_archive)
+    content = Path(content)
+    from .cache_gzip import open_content  # gzip で置いた車体の GLB は展開しながら読む（2026-11-29）
+    with open_content(glb_path) as stream:
+        head = stream.read(20)
+        if len(head) < 20 or head[:4] != b'glTF' or head[16:20] != b'JSON':
+            return 0
+        doc = adopt_firstparty_chassis_metadata(json.loads(stream.read(struct.unpack_from('<I', head, 12)[0])))
+    if not isinstance(doc.get('meshes'), list):
+        return 0
+    _archive_sha256(archive)
+    warmed = 0
+    shader_cache: dict = {}
+    with zipfile.ZipFile(archive) as vehicle:
+        vi = _index(vehicle)
+        seen: set = set()
+        for mesh, e, source, mid, label in _visible_wheel_meshes(doc):
+            if mid is None or source.casefold() not in vi:
+                continue
+            key = (source.casefold(), mid, label.casefold())
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                record = _wheel_material_record(content, archive, vehicle, vi, shader_cache, source, mid, label)
+                diffuse = record['slots'].get('BaseColorAlpha_Texture')
+                if record['family'] in SHADERS and diffuse:
+                    _wheel_image_source(content, archive, diffuse, record['slots'].get('Alpha_Texture'))
+                warmed += 1
+            except Exception:  # noqa: BLE001  本番の処理が同じ理由で止まる
+                continue
+    return warmed
+
+
+# 下ごしらえ（warm_original_wheel_textures）を動かしている糸。本番の attach_original_wheel_textures は、同じ車の ZIP の
+# 下ごしらえが終わるのを待ってから始める（同じ記録を 2 つの糸で同時に求めない。2026-11-23）。
+_PENDING_WARMS: dict[str, "object"] = {}
+
+
+def start_wheel_texture_warm(glb_path: Path, *, content: Path, vehicle_archive: Path):
+    """warm_original_wheel_textures を別の糸で始めて、その糸を返す（始められなければ None）。"""
+    import os
+    import threading
+    key = os.path.normcase(os.path.abspath(vehicle_archive))
+    thread = threading.Thread(target=lambda: _quiet_warm(glb_path, content, vehicle_archive),
+                              name='lo4fh6-wheel-texture-warm', daemon=True)
+    _PENDING_WARMS[key] = thread
+    thread.start()
+    return thread
+
+
+def _quiet_warm(glb_path: Path, content: Path, vehicle_archive: Path) -> None:
+    try:
+        warm_original_wheel_textures(glb_path, content=content, vehicle_archive=vehicle_archive)
+    except Exception:  # noqa: BLE001  下ごしらえ。本番の処理が同じ理由で止まる
+        pass
+
+
+def settle_wheel_texture_warms(timeout: float = 30.0) -> None:
+    """動いている下ごしらえの糸をすべて待ち、一覧を空にする（タイヤの段の覚えを捨てる前に呼ぶ。2026-11-23）。"""
+    threads = list(_PENDING_WARMS.values())
+    _PENDING_WARMS.clear()
+    for thread in threads:
+        thread.join(timeout)
+
+
+def _wait_wheel_texture_warm(vehicle_archive: Path, timeout: float = 30.0) -> None:
+    import os
+    thread = _PENDING_WARMS.pop(os.path.normcase(os.path.abspath(vehicle_archive)), None)
+    if thread is not None:
+        thread.join(timeout)
+
+
+# ホイールの画像を、PNG にせず BC のまま Viewer の GPU へ渡す（swatch_passthrough。2026-11-23）。渡せない形の画像は
+# 今までどおり PNG にする。
+WHEEL_SWATCH_PASSTHROUGH = True
+
+
+def wheel_png_from_originals(base_bytes: bytes, mask_bytes: bytes | None) -> bytes:
+    """ホイールの PNG（BaseColorAlpha の α に透明の画像の明るさを掛けた 1 枚）を、原本の 2 枚から作る。
+    _wheel_image_payload と同じ作り方（サーバーが BC を受け取れない GPU のために使う）。"""
+    base=_decode_rgba(base_bytes, mode='RGBA').convert('RGBA')
+    if mask_bytes is not None:
+        _compose_uv0_alpha(base, _decode_rgba(mask_bytes).convert('L'))
+    stream=io.BytesIO();base.save(stream,format='PNG',compress_level=PNG_COMPRESS_LEVEL);payload=stream.getvalue();base.close()
+    return payload
+
+
+def _swatch_location(source: dict) -> dict | None:
+    """原本の画像の場所（サーバーが ZIP の目次を読まずに直接読むため）。求められなければ None（サーバーが参照で読む）。"""
+    from . import swatch_passthrough
+    from .material_runtime import _open_zip
+    try:
+        if source.get('kind') == 'direct' and source.get('path'):
+            return {'file': str(Path(source['path']).resolve())}
+        if source.get('path') and source.get('member'):
+            with _open_zip(Path(source['path'])) as archive:
+                info = archive.getinfo(source['member'])
+            return dict(swatch_passthrough.zip_location(source['path'], info), member=info.filename)
+    except (OSError, KeyError, ValueError):
+        return None
+    return None
+
+
+def _wheel_passthrough(content: Path, archive: Path, diffuse: str, opacity: str | None) -> dict | None:
+    """ホイールの画像を BC のまま渡せるなら {passthrough, proof}（proof は _wheel_image_payload と同じ形）。渡せなければ None。"""
+    from . import swatch_passthrough
+    try:
+        src_img, source_diff = _texture_source(content, diffuse, archive)
+    except FileNotFoundError as exc:
+        raise ValueError('原本Wheelの必須Texture2D参照が欠落: '+diffuse) from exc
+    base_sha = digest(src_img)
+    base = swatch_passthrough.source_entry(src_img, diffuse, _swatch_location(source_diff), base_sha)
+    if base is None:
+        return None
+    proof = [{'parameter':'BaseColorAlpha_Texture','reference':diffuse,'sha256':base_sha,'source_kind':source_diff['kind']}]
+    if not opacity:
+        return {'passthrough': swatch_passthrough.descriptor('rgba', [base]), 'proof': proof}
+    mask_bytes, source_mask = _texture_source(content, opacity, archive)
+    mask_sha = digest(mask_bytes)
+    mask = swatch_passthrough.source_entry(mask_bytes, opacity, _swatch_location(source_mask), mask_sha)
+    if mask is None:
+        return None
+    base_size, mask_size = [base['width'], base['height']], [mask['width'], mask['height']]
+    proof.append({'parameter':'Alpha_Texture','reference':opacity,'sha256':mask_sha,'source_kind':source_mask['kind'],
+                  'diffuse_pixels': base_size, 'opacity_source_pixels': mask_size,
+                  'opacity_preview_sampling': 'none' if base_size == mask_size else 'bilinear-uv0-local-preview',
+                  'source_textures_unchanged': True, 'shader_sampler_parity_unapproved': True})
+    return {'passthrough': swatch_passthrough.descriptor('wheel', [base, mask]), 'proof': proof}
+
+
+def _wheel_image_source(content: Path, archive: Path, diffuse: str, opacity: str | None) -> dict:
+    """ホイールの画像：BC のまま渡せるなら {passthrough, proof}、渡せなければ {png, proof}。同じプロセスでは覚える。"""
+    from .process_file_memo import remembered
+
+    def compute() -> dict:
+        if WHEEL_SWATCH_PASSTHROUGH:
+            found = _wheel_passthrough(content, archive, diffuse, opacity)
+            if found is not None:
+                return found
+        payload, proof = _wheel_image_payload(content, archive, diffuse, opacity)
+        return {'png': payload, 'proof': proof}
+
+    key = (str(Path(content).resolve()), diffuse.casefold(), opacity.casefold() if opacity else None)
+    return remembered("wheel-texture-source", [archive], key, compute, copy="deep", limit=24)
+
+
 def attach_original_wheel_textures(doc:dict, binary:bytearray, *, content:Path,
                                    vehicle_archive:Path) -> dict:
     """既存WheelStyleを全て温存。Shader Texture2Dの署名対応分だけGLBを装飾。"""
@@ -242,6 +529,8 @@ def attach_original_wheel_textures(doc:dict, binary:bytearray, *, content:Path,
         raise ValueError('原本GLBのメッシュ/BIN構造が不正')
     archive=Path(vehicle_archive)
     if not archive.is_file():raise FileNotFoundError('インストール済み車両ZIPがありません')
+    # 別の糸の下ごしらえ（同じ記録・画像を求める）が動いていれば、終わってから始める
+    _wait_wheel_texture_warm(archive)
     # パス文字列のstartswithでは "cars-backup" まで許してしまう。
     # Windowsの大文字小文字差も含めPathで実スコープの親子関係を判定する。
     cars_root=(Path(content)/'media'/'cars').resolve()
@@ -251,7 +540,7 @@ def attach_original_wheel_textures(doc:dict, binary:bytearray, *, content:Path,
     if not shader_dir.is_dir():raise FileNotFoundError('FH6原本shaderディレクトリがありません: '+str(shader_dir))
     shader_cache={};images={};materials={};mesh_updates=0;flat_reader=None;flat_colors={}
     report={'schema':'lo4fh6.private.local_wheel_texture_binding.v1',
-            'origin':ORIGIN,'car_zip_sha256':digest(archive.read_bytes()),
+            'origin':ORIGIN,'car_zip_sha256':_archive_sha256(archive),
             'textured_wheel_meshes':0,'source_materials':0,'source_textures':0,
             'paint_shader_materials_with_unresolved_output_color':0,
             'original_green_wheelpaint_input_materials':0,
@@ -262,58 +551,15 @@ def attach_original_wheel_textures(doc:dict, binary:bytearray, *, content:Path,
     with zipfile.ZipFile(archive) as vehicle:
         vi=_index(vehicle)
         material_instances={}
-        for mesh in doc['meshes']:
-            e=mesh.get('extras') or {}
-            if e.get('lo4_part_type')!='WheelStyle':continue
-            source=_safe_entry(e.get('lo4_source_entry',''))
-            mid=e.get('lo4_wheel_material_id')
-            if source.casefold() not in vi:raise ValueError('WheelStyle原本ModelBinが車両ZIPにありません')
-            # 第一者Wheel Morphが原本Bucket/幾何の出典で確定させた
-            # 非描画Passだけは、未使用のUV0/Texture2Dを要求しない。
-            # Mesh/Indexは温存。可視Wheelは従来の厳密なUV0ゲートへ進む。
-            hidden_filter=e.get('lo4_wheel_render_pass_filter')
-            # 原本MorphでMesh/MatI/Bucket/NORMALを確認済みのShadowだけ例外。
-            # 名前にShadowを含むだけ・MaterialIDが-1なだけの可視面は除外しない。
-            original_shadow_signed = (
-                hidden_filter == 'original-shadow-only'
-                and e.get('lo4_wheel_render_pass_original_mesh_name') == 'Shadow'
-                and type(mid) is int and mid == -1
-                and e.get('lo4_wheel_material_name') in ('', None)
-                and type(e.get('lo4_wheel_render_pass_bucket_flags')) is int
-                and (e['lo4_wheel_render_pass_bucket_flags'] & 0x08) != 0
-                and (e['lo4_wheel_render_pass_bucket_flags'] & 0x10) == 0
-            )
-            if (e.get('lo4_role')=='hidden'
-                    and (hidden_filter in ('transparent-static-view',)
-                         or original_shadow_signed)
-                    and isinstance(e.get('lo4_wheel_render_pass_original_role'),str)
-                    and isinstance(mesh.get('primitives'),list)
-                    and len(mesh['primitives'])==1):
+        for mesh, e, source, mid, label in _visible_wheel_meshes(doc, vi):
+            if mid is None:
+                # 原本で非描画と確かめた Pass（_visible_wheel_meshes）
                 report['original_hidden_wheel_passes_without_textures']+=1
                 continue
-            # 可視Wheelは原本Material ID=0も有効。欠落・不正値の無言の中立表示を禁止する。
-            # 一方、原本証明済み非描画Passには未使用の材質ID・名前を要求しない。
-            if type(mid) is not int or mid < 0:
-                raise ValueError(
-                    '可視WheelStyleの原本Material IDが未設定または不正'
-                    f" (Mesh={mesh.get('name')!r}, ModelBin={source!r}, MaterialID={mid!r})")
-            label=e.get('lo4_wheel_material_name')
-            if not isinstance(label,str) or not label.strip():
-                raise ValueError(
-                    '可視WheelStyleの原本MaterialNameが未設定または不正'
-                    f" (Mesh={mesh.get('name')!r}, ModelBin={source!r}, MaterialID={mid})")
             key=(source.casefold(),mid,label.casefold())
             if key not in material_instances:
-                src=vehicle.read(vi[source.casefold()]);blobs=wm._parse_blobs(src)
-                mt=[b for b in blobs if b.tag==0x4d617449 and b.identifier==mid]
-                if len(mt)!=1 or mt[0].name.casefold()!=label.casefold():
-                    raise ValueError('原本ModelBin MatIとGLBのMaterialIDが不一致')
-                family,slots=_source_bindings(content,bytes(mt[0].data),archive,shader_cache)
-                material_instances[key]={'family':family,'slots':slots,'mat_sha':digest(bytes(mt[0].data)),
-                                         'modelbin_sha':digest(src),
-                                         'standard_surface':(_standard_wheel_surface(
-                                             content,bytes(mt[0].data),archive,family,slots)
-                                             if family in ('car_standard','car_standard_coated') else None)}
+                # 記録は同じプロセスで覚えた物を使う（下ごしらえが先に求める。2026-11-23）
+                material_instances[key]=_wheel_material_record(content,archive,vehicle,vi,shader_cache,source,mid,label)
             record=material_instances[key]
             # 元ModelBin SHAをGLB自身にも保存し、同名別バイトの14種を別出典にする。
             # seal_firstparty_chassis_metadataがlo4fh6_名へ変換する。
@@ -370,23 +616,18 @@ def attach_original_wheel_textures(doc:dict, binary:bytearray, *, content:Path,
                                              'method':flat.get('method'),'rgba_hex':flat['rgba_hex'].lower(),
                                              'approximation':flat.get('approximation')}])
             if image_key not in images:
-                try:
-                    src_img,source_diff=_texture_source(content,diffuse,archive)
-                except FileNotFoundError as exc:
-                    # 元Shaderが必要とするTexture2Dを無告知の中立Wheelへ置換しない。
-                    raise ValueError('原本Wheelの必須Texture2D参照が欠落: '+diffuse) from exc
-                base=_decode_rgba(src_img).convert('RGBA')
-                proof=[{'parameter':'BaseColorAlpha_Texture','reference':diffuse,'sha256':digest(src_img),'source_kind':source_diff['kind']}]
-                if opacity:
-                    mask_bytes,source_mask=_texture_source(content,opacity,archive)
-                    mask=_decode_rgba(mask_bytes).convert('L')
-                    dimensions=_compose_uv0_alpha(base, mask)
-                    proof.append({'parameter':'Alpha_Texture','reference':opacity,
-                                  'sha256':digest(mask_bytes),
-                                  'source_kind':source_mask['kind'],
-                                  **dimensions})
-                # 画素は同じで圧縮の仕方だけを選べる。最小化（optimize=True）は約 5 倍遅い（2026-11-20）。強さは png_settings（2026-11-21）
-                stream=io.BytesIO();base.save(stream,format='PNG',compress_level=PNG_COMPRESS_LEVEL);payload=stream.getvalue();base.close()
+                # 画像（BC のまま渡す記録か、復号と PNG）は同じプロセスで覚えた物を使う（下ごしらえが先に求める。2026-11-23）
+                found=_wheel_image_source(content,archive,diffuse,opacity)
+                proof=found['proof']
+                if 'passthrough' in found:
+                    from . import swatch_passthrough
+                    img_idx=len(doc.setdefault('images',[]))
+                    tex_idx=swatch_passthrough.add_texture(doc,binary,found['passthrough'],
+                                                           image_name='local-original-wheel-'+str(img_idx),
+                                                           texture_name='local-original-wheel-source-texture')
+                    images[image_key]=(tex_idx,proof)
+            if image_key not in images:
+                payload=found['png']
                 binary.extend(b'\0'*(-len(binary)%4));off=len(binary);binary.extend(payload)
                 vi_idx=len(doc.setdefault('bufferViews',[]));doc['bufferViews'].append({'buffer':0,'byteOffset':off,'byteLength':len(payload)})
                 img_idx=len(doc.setdefault('images',[]));doc['images'].append({'name':'local-original-wheel-'+str(img_idx),'bufferView':vi_idx,'mimeType':'image/png'})

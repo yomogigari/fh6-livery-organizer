@@ -125,6 +125,20 @@ def layout_decode(raw,blob):
     flags=r.value('I');r.end()
     return elems,packed,flags
 
+def mesh_lod(raw,blob):
+    """mesh_decode の lod と同じ値。見出しの初め（材質の組・骨の番号の後）だけを読む（2026-11-23）。
+
+    描く段階（Carbin の一番詳しい段階）でない Mesh は、見出しの全部を解かずに飛ばすのに使う。
+    """
+    if blob.tag!='Mesh' or blob.v not in ((1,12),(1,13)):
+        raise DecodeError('Mesh version not yet implemented')
+    r=Read(data(raw,blob))
+    groups=(r.count(1024) if blob.v>=(1,13) else 1)
+    if groups<1:raise DecodeError('zero source MaterialGroup')
+    r.take(8*groups)  # 材質の組（h を 4 つずつ）
+    r.value('h')      # 骨の番号
+    return r.value('H')
+
 def mesh_decode(raw,blob):
     if blob.tag!='Mesh' or blob.v not in ((1,12),(1,13)):
         raise DecodeError('Mesh version not yet implemented')

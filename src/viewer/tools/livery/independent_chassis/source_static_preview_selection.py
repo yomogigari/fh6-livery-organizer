@@ -4,32 +4,46 @@ Reference implementation (behavior only, not copied):
 参照製品 Program.SceneModelInstances / ExtractSceneMeshes / AppendMeshes;
 参照製品 MeshBlob.LOD_LODS; original FH6 ModelBin Mesh LOD flags.
 
-参照製品 does not use the Carbin instance's LOD flags to discard stock instances;
-it chooses each ModelBin's LODS Mesh cohort when present, otherwise all meshes.
-Proxy SLOD model paths are not part of the regular preview when the regular
-model of the same part is selected (__slod版は通常版が無い部品に限り使う). No game data here.
+車全体を 1 つの LOD の段階にそろえる（2026-11-22）。ゲームは段階ごとに「Carbin の lod_flags & 段階」かつ
+「Mesh.lod & 段階」で描く。静止のプレビューの段階は、車の Carbin の LOD の宣言のうち一番詳しい段階
+（ふつうは LODS＝bit0）。以前の「ModelBin ごとに LODS の Mesh があればそれ、無ければ全 Mesh」は、LODS の Mesh が
+無い部品で LOD0〜LOD5 を全部重ねて描いていた（全 691 車種中 639 台・2,870 か所。角張り・ちらつき・板でふさがる面）。
+__slod 版は、同じ段階で同じ lod_flags の通常版と組になるときだけ除く。No game data here.
 All output remains RESEARCH-ONLY pending GLB/GPU/Windows acceptance.
 """
 from __future__ import annotations
 import functools
+
+try:
+    # 変換する置き場所の選び方を自前の Rust の部品で行う（2026-11-28）。Viewer の中（tools.livery）でだけ読み込める。
+    # 部品が読んだ Carbin の場面（carbin_reader.parse_carbin の結果そのまま）と、原本のパスの解決が
+    # source_stock_scene._source_entry のときだけ使う。ほかは下の Python の処理（結果・例外は同じ）。
+    from ..native_convert_flow import select_static as _native_select_static, select_overlay as _native_select_overlay
+except ImportError:
+    _native_select_static = _native_select_overlay = None
 
 
 class SourceStaticSelectionError(ValueError):
     pass
 
 
-def source_lods_cohort_incomplete(lod_masks: list[int]) -> bool:
-    """通常版ModelBinのLODS（bit0）のMeshが、LOD0（bit1）の部品をそろえていないか。
+def static_lod_stage(scene: dict) -> int:
+    """静止のプレビューで描く LOD の段階の印（車の Carbin の LOD の宣言のうち、一番詳しい段階）。
 
-    静止選択は各ModelBinでLODSのMeshがあればそれだけを使う。LODSのMeshを持ちながら、LOD0の
-    Meshの一部にLODSビットが無い場合、その部分のLODS版は__slod版にある（ゲームはLODS段階で
-    通常版のLODSのMeshと__slod版の両方を描く）。LODSのMeshが無い通常版は全Meshを使うため対象外。
+    source_stock_scene._highest_detail_lod と同じ。LOD の宣言の無い合成の場面（試験用）は LODS（bit0）。
     """
-    masks=[int(m) for m in lod_masks]
-    return any(m&1 for m in masks) and any((m&2) and not (m&1) for m in masks)
+    mask = scene.get('lod') if isinstance(scene, dict) else None
+    if mask is None:
+        return 1
+    if type(mask) is not int:
+        raise SourceStaticSelectionError('original Carbin LOD declaration is invalid')
+    for bit in range(7):
+        if mask & (1 << bit):
+            return 1 << bit
+    raise SourceStaticSelectionError('original Carbin declares no LOD stage')
 
 
-def select_static_stock_instances(scene: dict, source_entry_resolver, *, selected_part_ids: dict[str, int] | None = None, allow_source_slod: bool = False, modelbin_lod_masks=None, include_far_lod_only: bool = False) -> list[tuple[object, str]]:
+def select_static_stock_instances(scene: dict, source_entry_resolver, *, selected_part_ids: dict[str, int] | None = None, allow_source_slod: bool = False, include_far_lod_only: bool = False, lod_stage: int | None = None) -> list[tuple[object, str]]:
     """Keep Stock Carbin models, without assuming one car/part-specific LOD.
 
     The caller supplies the existing exact original source path resolver.
@@ -40,13 +54,17 @@ def select_static_stock_instances(scene: dict, source_entry_resolver, *, selecte
     includes regardless of the Stock bit. Repeated ModelBin paths with
     different Carbin instances remain distinct.
 
-    遠くからの表示用だけの部品（Carbin の lod_flags が 0 でなく、LODS＝bit0 と LOD0＝bit1 の
-    どちらも含まない部品）は選ばない。ゲームは段階ごとに lod_flags & 段階 で部品を描くため、
-    LODS・LOD0 で描く静止プレビューにそれらを重ねると、同じ部位が二重に描かれる
-    （例：低詳細の室内 InteriorLOD の interior_a は 1111100 で、詳細な室内の部品は 0000011。
-    2026-11-17 の全 691 車種の走査で 677 車種、室内 675 車種）。include_far_lod_only=True は
-    参照製品と部品数を比べる研究用で、標準の変換は使わない。
+    段階（lod_stage。省けば static_lod_stage(scene)）で描かない部品（Carbin の lod_flags が 0 でなく、
+    lod_flags & 段階 が 0 の部品）は選ばない。ゲームは段階ごとに lod_flags & 段階 で部品を描く
+    （例：低詳細の室内 InteriorLOD の interior_a は 1111100 で LODS の段階に描かない）。lod_flags 0（指定なし）は選ぶ。
+    include_far_lod_only=True は参照製品と部品数を比べる研究用で、段階で選ばない（標準の変換は使わない）。
     """
+    if _native_select_static is not None:
+        native_selected = _native_select_static(
+            scene, source_entry_resolver, selected_part_ids=selected_part_ids, allow_source_slod=allow_source_slod,
+            include_far_lod_only=include_far_lod_only, lod_stage=lod_stage)
+        if native_selected is not None:
+            return native_selected
     if not isinstance(scene,dict) or not isinstance(scene.get('models'),list):
         raise SourceStaticSelectionError('original Carbin model list is invalid')
     if selected_part_ids is not None and not isinstance(selected_part_ids, dict):
@@ -103,6 +121,9 @@ def select_static_stock_instances(scene: dict, source_entry_resolver, *, selecte
             default_upgrade[group]=chosen['id']
     if matched_selections != set(selections):
         raise SourceStaticSelectionError('specified original Carbin part family is unavailable')
+    stage = static_lod_stage(scene) if lod_stage is None else lod_stage
+    if type(stage) is not int or stage <= 0:
+        raise SourceStaticSelectionError('invalid static preview LOD stage')
     selected=[]
     for instance in scene['models']:
         if not isinstance(getattr(instance,'stock',None),bool):
@@ -128,41 +149,30 @@ def select_static_stock_instances(scene: dict, source_entry_resolver, *, selecte
             # Actual FH6 Carbin parse always provides parts and options.
             continue
         flags=int(getattr(instance,'lod_flags',0) or 0)
-        if not include_far_lod_only and flags and not flags & 0b11:
+        if not include_far_lod_only and flags and not flags & stage:
             continue
         path=source_entry_resolver(instance.path,scene['media'])
         if not isinstance(path,str) or not path.casefold().endswith('.modelbin'):
             raise SourceStaticSelectionError('invalid original ModelBin entry')
         selected.append((instance,path))
     if not allow_source_slod:
-        # __slod版は、同じ部品の通常版（__slodを除いた同じパス）が選択済みなら除外する（参照製品と同じ）。
-        # 通常版が無い部品（例：FER_488Pista_19の外側のドア doorLF_a__SLOD、他車のグリル・
-        # エンブレム・ハニカム等。2026-11-17の全691車種の走査で221車種）は、__slod版が唯一の
-        # 原本であり、除外すると部品ごと描画されない。参照ツール（参照のみ）は
-        # LODS（LOD bit0）を要求して__slod版を読み込む。通常版が無い場合に限り__slod版を使う。
-        #
-        # 例外：ゲームは段階ごとに「Carbinの lod_flags & 段階」かつ「Mesh.lod & 段階」で描く
-        # （参照ツール carbin_importer.py の requested_level_of_detail、参照のみ）。
-        # 通常版もLODS段階に描画される指定（lod_flags bit0）で__slod版とLODの指定が異なり、かつ
-        # 通常版のLODSのMeshが部品をそろえていない（source_lods_cohort_incomplete）場合、__slod版は
-        # 通常版を補う部品として併せて使う（FER_488Pista_19 の body_a は127でLODSのMeshが給油口だけ、
-        # 外板のLODS版は body_a__SLOD（1）。除外するとドア後方の側面が欠けていた）。
-        # LODの指定が同じ組（ホイールの127と127等）や、通常版のLODSのMeshがそろっている組は、
-        # 同じ部品の別版として従来どおり除外する。Mesh情報が無い呼出し（modelbin_lod_masks=None）も従来どおり。
+        # __slod版は、同じ段階で選んだ通常版（__slodを除いた同じパス）と lod_flags が同じなら除く（同じ形を
+        # 二重に描かない。ホイールの 127 と 127 等）。通常版が無い部品（例：FER_488Pista_19の外側のドア
+        # doorLF_a__SLOD、他車のグリル・エンブレム・ハニカム等）や、lod_flags が違う組（FER_488Pista_19 の body_a は
+        # 127 で LODS の Mesh が給油口だけ、外板の LODS 版は body_a__SLOD（1））は、段階の Mesh を両方描く。
+        # ゲームは段階ごとに「Carbinの lod_flags & 段階」かつ「Mesh.lod & 段階」で描く（参照ツール
+        # carbin_importer.py の requested_level_of_detail、参照のみ）。
         flags={}
-        original_path={}
         for instance,path in selected:
             key=path.casefold()
             flags[key]=flags.get(key,0)|int(getattr(instance,'lod_flags',0) or 0)
-            original_path.setdefault(key,path)
         def keep_slod(path):
             key=path.casefold()
             partner=key.replace('__slod','')
             if partner not in flags:
                 return True
-            if modelbin_lod_masks is None or not flags[partner]&1 or flags[partner]==flags[key]:
-                return False
-            return source_lods_cohort_incomplete(modelbin_lod_masks(original_path[partner]))
+            # 参照製品と部品数を比べる研究用の指定（include_far_lod_only）は、参照製品と同じく通常版があれば除く
+            return not include_far_lod_only and flags[partner]!=flags[key]
         selected=[(instance,path) for instance,path in selected
                   if '__slod' not in path.casefold() or keep_slod(path)]
     if not selected:
@@ -204,13 +214,16 @@ def select_static_stock_instances(scene: dict, source_entry_resolver, *, selecte
     return list(unique.values())
 
 
-def select_static_model_meshes(meshes: list) -> list:
-    """参照製品 ModelImporter LOD_LODS: bit0 wins, otherwise use all meshes.
+def select_static_model_meshes(meshes: list, lod_stage: int) -> list:
+    """段階（lod_stage、車の static_lod_stage）の Mesh だけを使う（Mesh.lod & 段階）。
 
     Meshes are the parsed original ModelBin objects in source directory order.
     Do not add missing normals or choose LOD1/LOD2 by name. Meshes with no
     index data cannot become drawable geometry and are explicitly omitted.
+    以前は「LODS（bit0）の Mesh が無ければ全 Mesh」で、LOD0〜LOD5 を重ねて描いていた（2026-11-22 にやめた）。
     """
+    if type(lod_stage) is not int or lod_stage <= 0:
+        raise SourceStaticSelectionError('invalid static preview LOD stage')
     if not isinstance(meshes,list):
         raise SourceStaticSelectionError('original ModelBin mesh list required')
     drawable=[]
@@ -221,8 +234,7 @@ def select_static_model_meshes(meshes: list) -> list:
             raise SourceStaticSelectionError('invalid original Mesh LOD/index count')
         if m.index_count:
             drawable.append(m)
-    primary=[m for m in drawable if m.lod & 1]
-    return primary if primary else drawable
+    return [m for m in drawable if m.lod & lod_stage]
 
 # The serialized FH6 Horizon v7 Carbin stores pre-Ballast V1 part codes.
 # 参照製品 CCarPartsHelper.FromV1 increases codes >=42 by one.
@@ -267,11 +279,20 @@ def original_static_instance_identity(instance: object) -> str:
             or len(matrix)!=16):
         raise SourceStaticSelectionError('invalid native Carbin static instance identity')
     _,part=original_part_type_from_carbin(instance.part_type_raw)
-    words=[]
-    for component in matrix:
-        if not isinstance(component,(int,float)) or not math.isfinite(component):
-            raise SourceStaticSelectionError('nonfinite Carbin instance transform')
-        words.append(f'{struct.unpack("<I",struct.pack("<f",component))[0]:08X}')
+    # 16 の値がすべて有限の数で 32 ビットの小数に詰められれば、まとめて詰める（2026-11-23。1 つずつ詰めて戻すのと
+    # 同じ語）。そうでなければ今までどおり 1 つずつ（例外とその順は同じ）
+    words=None
+    if all(isinstance(component,(int,float)) and math.isfinite(component) for component in matrix):
+        try:
+            words=[f'{word:08X}' for word in struct.unpack('<16I',struct.pack('<16f',*matrix))]
+        except (OverflowError,struct.error):
+            words=None
+    if words is None:
+        words=[]
+        for component in matrix:
+            if not isinstance(component,(int,float)) or not math.isfinite(component):
+                raise SourceStaticSelectionError('nonfinite Carbin instance transform')
+            words.append(f'{struct.unpack("<I",struct.pack("<f",component))[0]:08X}')
     return '|'.join((name.replace('\\','/').lower(),bone.lower(),str(bone_id),
                      str(part),','.join(words)))
 
@@ -391,7 +412,7 @@ def original_material_binding_hash(material_name: str,
 
 
 def select_part_option_overlay(scene: dict, source_entry_resolver, *, family: str, option_id: int,
-                               allow_source_slod: bool = False, modelbin_lod_masks=None) -> tuple[list, list[str]]:
+                               allow_source_slod: bool = False, lod_stage: int | None = None) -> tuple[list, list[str]]:
     """部品の選択肢を 1 つ選んだときに「加わる部品」と「置き換えられる純正の部品の識別子」を返す。
 
     純正の選択（select_static_stock_instances の既定）と、family に option_id を指定した選択を比べる。
@@ -401,11 +422,15 @@ def select_part_option_overlay(scene: dict, source_entry_resolver, *, family: st
     """
     if not isinstance(family, str) or not family or type(option_id) is not int:
         raise SourceStaticSelectionError('invalid original Carbin part option for an overlay')
+    if _native_select_overlay is not None:
+        native_overlay = _native_select_overlay(scene, source_entry_resolver, family=family, option_id=option_id,
+                                                allow_source_slod=allow_source_slod, lod_stage=lod_stage)
+        if native_overlay is not None:
+            return native_overlay
     stock = select_static_stock_instances(scene, source_entry_resolver, allow_source_slod=allow_source_slod,
-                                          modelbin_lod_masks=modelbin_lod_masks)
+                                          lod_stage=lod_stage)
     chosen = select_static_stock_instances(scene, source_entry_resolver, selected_part_ids={family: option_id},
-                                           allow_source_slod=allow_source_slod,
-                                           modelbin_lod_masks=modelbin_lod_masks)
+                                           allow_source_slod=allow_source_slod, lod_stage=lod_stage)
     stock_ids = {original_static_instance_identity(instance) for instance, _ in stock}
     chosen_ids = {original_static_instance_identity(instance) for instance, _ in chosen}
     added = [(instance, path) for instance, path in chosen

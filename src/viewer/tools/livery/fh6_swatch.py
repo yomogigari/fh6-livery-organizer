@@ -1,6 +1,8 @@
 """FH6 の SwatchBin（テクスチャ）を、確認用の画像へ復号する。
 
 SwatchBin の構造の読み取りは fh_livery_preview_core.swatch_texture（独自実装）を使う。
+自前の Rust の部品があれば、見出しの読み取りと復号は部品で行う（native_swatch、2026-11-22。結果は同じ）。
+部品が無い・部品が扱わない画像は、今までどおり Python と Pillow で読む。
 """
 from __future__ import annotations
 
@@ -8,11 +10,19 @@ import io
 import math
 from pathlib import Path
 
-from fh_livery_preview_core.swatch_texture import SwatchFormatError, dds_bytes, read_texture_surface
+from fh_livery_preview_core.swatch_texture import (DXGI_BY_ENCODING, SwatchFormatError, dds_bytes,
+                                                   read_texture_surface)
 
 
 def read_swatch_surface(data: bytes) -> dict:
-    """SwatchBin の寸法・形式・画素を辞書で返す（読み取りは fh_livery_preview_core.swatch_texture）。"""
+    """SwatchBin の寸法・形式・画素を辞書で返す（読み取りは fh_livery_preview_core.swatch_texture）。
+
+    自前の部品があれば、見出しは部品で読む（同じ辞書。読めない画像の理由の文言は今までどおり Python が作る）。
+    """
+    from . import native_swatch
+    fast = native_swatch.surface(data)
+    if fast is not None:
+        return fast
     row = {"supported_bundle": False, "width": None, "height": None, "encoding": None,
            "pixel_bytes": None, "pixels": None, "error": None}
     try:
@@ -28,8 +38,83 @@ def read_swatch_surface(data: bytes) -> dict:
     return row
 
 
+def swatch_encoding(data: bytes | None) -> int | None:
+    """SwatchBin の形式の番号（読めなければ None）。画素は写さない。"""
+    if not data:
+        return None
+    from . import native_kernels
+    info = native_kernels.swatch_probe(data)
+    if isinstance(info, native_kernels.SwatchInfo):
+        return int(info.encoding)
+    try:
+        return int(read_texture_surface(data).encoding)
+    except Exception:  # noqa: BLE001  読めない画像
+        return None
+
+
+# 2026-11-29 まで形式の番号 0（BC1）を BC4 として復号していた。その頃に書いた PNG（名前は原本の SHA-256 から作る）を
+# 使い回さないよう、形式 0 の画像から作る PNG の名前には、この印を混ぜる。
+BC1_DECODE_REVISION = b"lo4fh6-bc1-decode-20261129\0"
+
+
+def decode_revision(*datas: bytes | None) -> bytes:
+    """PNG の名前に混ぜる印（形式 0 の画像を含めば BC1_DECODE_REVISION、無ければ空）。"""
+    return BC1_DECODE_REVISION if any(swatch_encoding(data) == 0 for data in datas) else b""
+
+
 def _dx10_dds(width: int, height: int, pixels: bytes, dxgi_format: int) -> bytes:
     return dds_bytes(width, height, pixels, dxgi_format)
+
+
+# Pillow の DDS が開けない形式（符号つきの BC4＝81、非圧縮の R8＝61）。下の numpy の処理で 1 チャンネルの L にする
+# （自前の Rust の部品 swatch.rs と同じ値。2026-11-29）。
+_PILLOW_UNSUPPORTED_DXGI = frozenset({61, 81})
+
+
+def _decode_bc4_signed(width: int, height: int, pixels: bytes):
+    """符号つきの BC4 の一番上の段を、0〜255 の 1 チャンネルの numpy の配列（高さ × 幅）にする。
+
+    符号つきの BC5 の Pillow の処理と同じく、端の値（-128〜127）に 128 を足してから、符号なしの BC4 と同じ整数の式で
+    補う（-1〜1 を 0〜255 へ）。swatch.rs の decode_bc3_alpha（sign＝真）と同じ値。
+    """
+    import numpy as np
+    blocks_x, blocks_y = (width + 3) // 4, (height + 3) // 4
+    count = blocks_x * blocks_y
+    raw = np.frombuffer(pixels, dtype=np.uint8, count=count * 8).reshape(count, 8)
+    a0 = raw[:, 0].view(np.int8).astype(np.int32) + 128
+    a1 = raw[:, 1].view(np.int8).astype(np.int32) + 128
+    eight = a0 > a1
+    table = np.zeros((count, 8), dtype=np.int32)
+    table[:, 0], table[:, 1] = a0, a1
+    for step in range(1, 7):  # 8 段：((7 - k) * a0 + k * a1) / 7
+        table[:, step + 1] = np.where(eight, ((7 - step) * a0 + step * a1) // 7, 0)
+    for step in range(1, 5):  # 6 段：((5 - k) * a0 + k * a1) / 5 と 0・255
+        table[:, step + 1] = np.where(eight, table[:, step + 1], ((5 - step) * a0 + step * a1) // 5)
+    table[:, 6] = np.where(eight, table[:, 6], 0)
+    table[:, 7] = np.where(eight, table[:, 7], 255)
+    bits = raw[:, 2:8].astype(np.uint64)
+    lut = np.zeros(count, dtype=np.uint64)
+    for index in range(6):
+        lut |= bits[:, index] << np.uint64(8 * index)
+    shifts = np.arange(16, dtype=np.uint64) * np.uint64(3)
+    indices = ((lut[:, None] >> shifts[None, :]) & np.uint64(7)).astype(np.intp)
+    values = np.take_along_axis(table, indices, axis=1).astype(np.uint8)
+    tiles = values.reshape(blocks_y, blocks_x, 4, 4).transpose(0, 2, 1, 3).reshape(blocks_y * 4, blocks_x * 4)
+    return tiles[:height, :width]
+
+
+def _decode_without_pillow_dds(dxgi: int, width: int, height: int, pixels: bytes):
+    """Pillow の DDS が開けない形式の一番上の段を、PIL の L の画像にする（R8 はそのまま、符号つきの BC4 は上の式）。"""
+    from PIL import Image
+    if dxgi == 61:
+        size = width * height
+        if len(pixels) < size:
+            raise ValueError("R8 swatch pixels are truncated")
+        return Image.frombytes("L", (width, height), bytes(pixels[:size]))
+    blocks = ((width + 3) // 4) * ((height + 3) // 4)
+    if len(pixels) < blocks * 8:
+        raise ValueError("BC4 swatch pixels are truncated")
+    return Image.fromarray(_decode_bc4_signed(width, height, pixels), mode="L")
 
 
 # BC5 の XY から法線の RGB を作る対応表（符号つきか → (R・G の表 256, B の表 256×256)）。プロセスごとに 1 回作る。
@@ -76,8 +161,16 @@ def _rebuild_normal_image(image, *, signed: bool):
 
 
 def decode_swatch_image(data: bytes, mode: str = "RGB") -> tuple[object | None, dict]:
-    """SwatchBin を PIL 画像にする。mode="RGBA" なら α を残す（法線の Texture は常に RGB）。"""
+    """SwatchBin を PIL 画像にする。mode="RGBA" なら α を残す（法線の Texture は常に RGB）。
+
+    自前の部品があれば、部品で復号する（native_swatch.decode_image。画素と情報は下の処理と同じ）。部品が扱わない
+    画像・読めない画像は、下の処理（DDS の見出しを付けて Pillow で開く）で復号し、理由も今までどおり返す。
+    """
     from PIL import Image
+    from . import native_swatch
+    fast = native_swatch.decode_image(data, mode)
+    if fast is not None:
+        return fast
     surface = read_swatch_surface(data)
     pixels = surface.pop("pixels", None)
     meta = dict(surface)
@@ -86,14 +179,18 @@ def decode_swatch_image(data: bytes, mode: str = "RGB") -> tuple[object | None, 
     if int(meta.get("tiled_flag") or 0):
         meta["decode_error"] = "tiled/Xbox swatch requires detiling"
         return None, meta
-    # FH6 PC encoding IDs observed by the project tooling. Encoding 9 is BC7.
-    dxgi = {0: 80, 3: 80, 4: 81, 5: 83, 6: 84, 9: 98, 13: 28}.get(int(meta["encoding"]))
+    # 形式の番号 → DXGI（表は fh_livery_preview_core.swatch_texture の 1 つだけ。0 は BC1、9 は BC7）
+    dxgi = DXGI_BY_ENCODING.get(int(meta["encoding"]))
     if dxgi is None:
         meta["decode_error"] = f"encoding {meta['encoding']} has no local DDS mapping"
         return None, meta
     try:
-        with Image.open(io.BytesIO(_dx10_dds(int(meta["width"]), int(meta["height"]), pixels, dxgi))) as opened:
-            image = opened.convert("RGBA" if mode == "RGBA" else "RGB")
+        width, height = int(meta["width"]), int(meta["height"])
+        if dxgi in _PILLOW_UNSUPPORTED_DXGI:
+            image = _decode_without_pillow_dds(dxgi, width, height, pixels).convert("RGBA" if mode == "RGBA" else "RGB")
+        else:
+            with Image.open(io.BytesIO(_dx10_dds(width, height, pixels, dxgi))) as opened:
+                image = opened.convert("RGBA" if mode == "RGBA" else "RGB")
         if int(meta.get("encoding") or -1) in (5, 6):
             image = _rebuild_normal_image(image.convert("RGB"), signed=int(meta.get("encoding")) == 6)
             meta["preview_semantics"] = "BC5 XY normal with reconstructed positive Z"

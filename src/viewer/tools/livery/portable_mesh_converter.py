@@ -9,9 +9,9 @@ from hashlib import sha256
 import math
 import os
 import struct
-import tempfile
 import threading
 import time
+import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +19,9 @@ from typing import Any
 
 import numpy as np
 
+from . import bytes_memo
+from .glb_quantize import (NORMAL_COMPONENTS, POSITION_COMPONENTS, TEXCOORD_COMPONENTS, accepted_component,
+                           dequantize_accessor, dequantize_dtype)
 from .vehicle_assets import VehicleAsset, inspection_carbin_entry, inspection_model_entries
 
 
@@ -33,15 +36,23 @@ class ChassisConversionCancelled(PortableMeshConverterError):
 MAX_LOCAL_CHASSIS_BYTES = 256 * 1024 * 1024
 MAX_CONVERTER_RESIDENT_BYTES = 2 * 1024 * 1024 * 1024
 # 22（2026-11-20）：表示しないメッシュを車体の GLB から除く（glb_compact）。
-LOCAL_CHASSIS_FORMAT_REVISION = 22
+# 23（2026-11-22）：車全体の LOD を 1 つの段階（ふつうは LODS）にそろえる（LODS の Mesh が無い部品で LOD0〜LOD5 を
+# 重ねて描かない）。
+# 24（2026-11-28）：頂点の法線・UV を詰める（KHR_mesh_quantization。tools/livery/glb_quantize.py）。
+# 25（2026-11-28）：頂点の位置（POSITION）も 16 ビットに詰める（GLB 全体で 1 つの格子。glb_quantize.py）。
+# 26（2026-11-29）：読み手の無い UV の組（車体の部品の TEXCOORD_4 以降、陰の記録に無い部品の TEXCOORD_2）を外し、
+# 同じ中身の組をまとめる（tools/livery/glb_texcoord_prune.py）。
+LOCAL_CHASSIS_FORMAT_REVISION = 26
 # ボディーキットの重ね合わせの GLB（…-bodykit-<番号>.overlay-firstparty-v<版>.glb）の版。同じ変換で作るので、
 # 車体の変換（許可面など）を変えて LOCAL_CHASSIS_FORMAT_REVISION を上げたら、これも上げる（名前の鍵はゲームの
 # ファイルの SHA だけで、上げないと古い変換の結果を使い続ける）。2026-11-20 にトランクの許可面の直しで 2 → 3。
-BODY_KIT_OVERLAY_FORMAT_REVISION = 3
+# 2026-11-22 に車全体の LOD を 1 つの段階にそろえて 3 → 4。2026-11-28 に頂点の法線・UV を詰めて 4 → 5。
+# 同じ日に頂点の位置も詰めて 5 → 6。
+BODY_KIT_OVERLAY_FORMAT_REVISION = 6
 GLB_JSON_CHUNK = 0x4E4F534A
 GLB_BINARY_CHUNK = 0x004E4942
 ROLE_NAMES = {"paint", "glass", "hidden", "dark", "trim"}
-ACCESSOR_COMPONENT_BYTES = {5121: 1, 5123: 2, 5125: 4, 5126: 4}
+ACCESSOR_COMPONENT_BYTES = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 ACCESSOR_COMPONENTS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
 
@@ -169,7 +180,8 @@ def seal_firstparty_chassis_metadata(document: dict) -> dict:
 def _glb_payloads(path: Path) -> tuple[dict, bytes]:
     if not path.is_file() or path.stat().st_size > MAX_LOCAL_CHASSIS_BYTES:
         raise PortableMeshConverterError("The converted chassis GLB has an unsupported size.")
-    data = path.read_bytes()
+    # gzip で置いた車体の GLB は展開して読む（bytes_memo が展開した中身を覚える。2026-11-29）
+    data = bytes_memo.read_file(path)
     if len(data) < 20 or data[:4] != b"glTF":
         raise PortableMeshConverterError("The local chassis converter did not create a valid GLB file.")
     if struct.unpack_from("<I", data, 4)[0] != 2:
@@ -303,7 +315,13 @@ def _accessor_array(
     value_type: str,
 ) -> np.ndarray:
     accessor = _validate_accessor(document, binary, accessor_index)
-    if int(accessor.get("componentType") or 0) != component_type or accessor.get("type") != value_type:
+    # 詰めた（KHR_mesh_quantization の正規化した整数の）位置・法線・UV は、小数を求められたら小数へ戻して返す（2026-11-28）
+    stored_type = int(accessor.get("componentType") or 0)
+    if (component_type == 5126 and stored_type != 5126 and accessor.get("normalized") is True
+            and dequantize_dtype(stored_type) is not None and accessor.get("type") == value_type):
+        raw = _accessor_array(document, binary, accessor_index, component_type=stored_type, value_type=value_type)
+        return dequantize_accessor(raw.reshape(len(raw), -1), accessor).reshape(raw.shape)
+    if stored_type != component_type or accessor.get("type") != value_type:
         raise PortableMeshConverterError("The converted chassis geometry accessor has an unexpected type.")
     accessors = _document_array(document, "accessors")
     views = _document_array(document, "bufferViews")
@@ -316,19 +334,15 @@ def _accessor_array(
     count = int(accessor["count"])
     stride = int(view.get("byteStride") or item_size)
     start = int(view.get("byteOffset") or 0) + int(accessor.get("byteOffset") or 0)
-    dtype = np.dtype("<f4" if component_type == 5126 else "<u2" if component_type == 5123 else "<u4")
+    dtype = np.dtype("<f4" if component_type == 5126 else "<u4" if component_type == 5125
+                     else dequantize_dtype(component_type) or "<u2")
     if stride == item_size:
         values = np.frombuffer(binary, dtype=dtype, count=count * component_count, offset=start)
         return values.reshape(count, component_count) if component_count > 1 else values
 
-    output = np.empty((count, component_count), dtype=dtype)
-    for row in range(count):
-        output[row] = np.frombuffer(
-            binary,
-            dtype=dtype,
-            count=component_count,
-            offset=start + row * stride,
-        )
+    # 区切りのある並び（詰めた法線の 4 バイト幅など）は、strides でまとめて読む（行ごとに読まない。2026-11-28）
+    output = np.ndarray((count, component_count), dtype=dtype, buffer=binary, offset=start,
+                        strides=(stride, dtype.itemsize)).copy()
     return output if component_count > 1 else output[:, 0]
 
 
@@ -491,6 +505,31 @@ def validate_product_chassis_glb_provenance(document: dict) -> None:
 _VALIDATED_CHASSIS: dict[tuple, dict[str, int]] = {}
 _VALIDATED_CHASSIS_LIMIT = 32
 _VALIDATED_CHASSIS_LOCK = threading.Lock()
+# この糸で出力の確かめが読んだばかりの候補の中身（場所・識別・バイト列）。すぐ後の検査がファイルを読み直さない
+# ために使う（2026-11-23。1 台 35 MB 前後を 2 回読んでいた）
+_CANDIDATE_BYTES = threading.local()
+
+
+def _file_identity(path: Path) -> tuple | None:
+    try:
+        stat = os.stat(path)
+        return os.path.normcase(str(Path(path).resolve())), (stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_dev)
+    except OSError:
+        return None
+
+
+def _remember_candidate_bytes(path: Path, data: bytes) -> None:
+    identity = _file_identity(path)
+    _CANDIDATE_BYTES.value = None if identity is None or identity[1][0] != len(data) else (identity, data)
+
+
+def _take_candidate_bytes(path: Path) -> bytes | None:
+    """_remember_candidate_bytes で覚えた中身（場所・大きさ・更新日時などが今のファイルと同じときだけ）を 1 回だけ返す。"""
+    found = getattr(_CANDIDATE_BYTES, "value", None)
+    _CANDIDATE_BYTES.value = None
+    if found is None or _file_identity(path) != found[0]:
+        return None
+    return found[1]
 
 
 def _chassis_validation_key(glb_path: Path, require_product_accepted: bool,
@@ -522,8 +561,36 @@ def validate_local_chassis_glb(path: Path | str, *, require_product_accepted: bo
     return result
 
 
+def _native_chassis_validation(glb_path: Path, *, require_product_accepted: bool,
+                               required_firstparty_scope: str | None) -> dict[str, int] | None:
+    """自前の部品（native_glb、部品の版 6）で同じ検査をする。通らない・部品が無い・扱わない形は None。
+
+    部品は Python の処理と同じ判定で、通るときだけ同じ 7 つの数を返す。None のときは下の Python の処理で検査し直す
+    （不合格なら今までと同じ例外になる。2026-11-22）。
+    """
+    try:
+        from .native_glb import validate_chassis
+    except ImportError:
+        return None
+    try:
+        if not glb_path.is_file() or glb_path.stat().st_size > MAX_LOCAL_CHASSIS_BYTES:
+            return None
+        data = _take_candidate_bytes(glb_path)
+        if data is None:
+            # 書いたばかりの GLB（変換の係の結果・隠す面を除いた出来上がり）は覚えた中身を使う（2026-11-23）
+            data = bytes_memo.read_file(glb_path)
+    except OSError:
+        return None
+    return validate_chassis(data, require_product_accepted=require_product_accepted,
+                            required_firstparty_scope=required_firstparty_scope)
+
+
 def _validate_local_chassis_glb(glb_path: Path, *, require_product_accepted: bool,
                                 required_firstparty_scope: str | None) -> dict[str, int]:
+    native = _native_chassis_validation(glb_path, require_product_accepted=require_product_accepted,
+                                        required_firstparty_scope=required_firstparty_scope)
+    if native is not None:
+        return native
     document, binary = _glb_payloads(glb_path)
     if require_product_accepted:
         validate_product_chassis_glb_provenance(document)
@@ -668,9 +735,9 @@ def _validate_local_chassis_glb(glb_path: Path, *, require_product_accepted: boo
             indices = _validate_accessor(document, binary, primitive["indices"])
             if (
                 position.get("type") != "VEC3"
-                or int(position.get("componentType") or 0) != 5126
+                or not accepted_component(position, POSITION_COMPONENTS)
                 or normal.get("type") != "VEC3"
-                or int(normal.get("componentType") or 0) != 5126
+                or not accepted_component(normal, NORMAL_COMPONENTS)
                 or int(normal.get("count") or 0) != int(position.get("count") or 0)
                 or indices.get("type") != "SCALAR"
                 or int(indices.get("componentType") or 0) not in {5123, 5125}
@@ -692,7 +759,7 @@ def _validate_local_chassis_glb(glb_path: Path, *, require_product_accepted: boo
                 uv3 = _validate_accessor(document, binary, attributes["TEXCOORD_3"])
                 if (
                     uv3.get("type") != "VEC2"
-                    or int(uv3.get("componentType") or 0) != 5126
+                    or not accepted_component(uv3, TEXCOORD_COMPONENTS)
                     or int(uv3.get("count") or 0) != int(position.get("count") or 0)
                 ):
                     raise PortableMeshConverterError("The converted chassis livery UV contract is invalid.")
@@ -913,12 +980,79 @@ def validate_firstparty_output_identity(report: dict, output_path: Path) -> None
     if report.get("source") != "firstparty-Carbin-ModelBin":
         return
     declared_sha = report.get("glb_sha256")
-    if (not isinstance(declared_sha, str) or len(declared_sha) != 64
-            or any(c not in "0123456789abcdef" for c in declared_sha)
-            or not output_path.is_file() or _sha256_file(output_path) != declared_sha):
+    # 変換が書いたばかりのバイト列（同じ糸・同じ場所）と SHA-256 を受け取り、ファイルから読んだ中身と比べる。同じなら
+    # SHA-256 を求め直さない（2026-11-23）。読んだ中身は、すぐ後の検査（validate_local_chassis_glb）に渡す
+    # （第一者の変換の入口の import は execute_request の 1 か所だけにする決まりなので、モジュールとして読む）
+    from .independent_chassis import standard_converter as _standard_converter
+    written = _standard_converter.take_written_output(output_path)
+    actual = None
+    _CANDIDATE_BYTES.matches_written = None
+    if (isinstance(declared_sha, str) and len(declared_sha) == 64
+            and not any(c not in "0123456789abcdef" for c in declared_sha) and output_path.is_file()):
+        if written is not None and written[1] == declared_sha and output_path.stat().st_size <= MAX_LOCAL_CHASSIS_BYTES:
+            data = output_path.read_bytes()
+            if data == written[0]:
+                actual = declared_sha
+                # ファイルの中身が、変換が書いたバイト列（その物）と同じと確かめた印（並べて始めた検査の結果を使う条件）
+                _CANDIDATE_BYTES.matches_written = written[0]
+            else:
+                actual = sha256(data).hexdigest()
+            _remember_candidate_bytes(output_path, data)
+            # 候補の中身と SHA を同じプロセスで覚える（出来上がりの場所へ固いリンクで公開した後、隠す面の除きと
+            # 準備が読み直さない・求め直さない。公開できなければ convert_vehicle_model_to_glb が捨てる。2026-11-23）
+            bytes_memo.remember_file(output_path, data, sha256_hex=actual)
+        else:
+            actual = _sha256_file(output_path)
+    if actual is None or actual != declared_sha:
         raise PortableMeshConverterError(
             "First-party chassis GLB does not match the declared source output SHA-256."
         )
+
+
+class _EarlyCandidateCheck:
+    """書いたばかりの候補の検査（validate_local_chassis_glb）を、ファイルの読み直しと並べて別の糸で行う（2026-11-28）。
+
+    検査は、変換が書いたバイト列（この糸が覚えている物）に対して行う。結果を使うのは、読み直したファイルの中身が
+    そのバイト列と同じと確かめた後だけ（validate_firstparty_output_identity の印）。違えば今までどおり、読み直しの
+    確かめが先に不合格にする。検査も読み直しも大半は GIL を外す（部品の検査・ファイルの読み）。
+    """
+
+    def __init__(self, candidate: Path, data: bytes, required_scope: str) -> None:
+        self.data = data
+        self._outcome: tuple | None = None
+
+        def work() -> None:
+            try:
+                _remember_candidate_bytes(candidate, data)
+                self._outcome = (True, validate_local_chassis_glb(
+                    candidate, require_product_accepted=True, required_firstparty_scope=required_scope))
+            except BaseException as exc:  # noqa: BLE001 - 呼んだ糸で同じ例外を出す
+                self._outcome = (False, exc)
+            finally:
+                _CANDIDATE_BYTES.value = None
+
+        self._thread = threading.Thread(target=work, name="lo4fh6-chassis-candidate-check", daemon=True)
+        self._thread.start()
+
+    def result(self) -> dict[str, int]:
+        self._thread.join()
+        passed, value = self._outcome
+        if passed:
+            return value
+        raise value
+
+
+def _start_candidate_check(report: dict, candidate: Path, required_scope: str, peek) -> _EarlyCandidateCheck | None:
+    """変換が書いたばかりのバイト列（報告の SHA-256 と同じ物）があれば、その検査を別の糸で始める。無ければ None。"""
+    if report.get("source") != "firstparty-Carbin-ModelBin":
+        return None
+    written = peek(candidate)
+    if written is None or written[1] != report.get("glb_sha256") or len(written[0]) > MAX_LOCAL_CHASSIS_BYTES:
+        return None
+    try:
+        return _EarlyCandidateCheck(candidate, written[0], required_scope)
+    except RuntimeError:
+        return None
 
 
 def convert_vehicle_model_to_glb(
@@ -960,7 +1094,7 @@ def convert_vehicle_model_to_glb(
     # 隣接する開発・研究用チェックアウトに依存しない。
     # 受入済みWindows GUIを単体フォルダーから起動する場合も動作する。
     from .independent_chassis.standard_converter import (
-        IndependentConverterNotReady, execute_request,
+        IndependentConverterNotReady, execute_request, peek_written_output, take_written_output,
     )
 
     # resolve()の前に呼出元のパスを確認する。
@@ -982,8 +1116,13 @@ def convert_vehicle_model_to_glb(
     # ファイルの識別（大きさ・更新日時・番号・機器）で比べる（2026-11-21）。
     source_identity = _source_archive_identity(source_archive)
     started = time.perf_counter()
-    with tempfile.TemporaryDirectory(prefix="lo4fh6-firstparty-gate-") as temporary:
-        candidate = Path(temporary) / "candidate.glb"
+    # 候補は出力先の隣に一時の名前で書く（2026-11-23）。以前は一時のフォルダー（%TEMP%）に書いてから出力先の隣へ写し、
+    # 写しの SHA-256 を読み直して確かめていた（35 MB の写しと 2 回目の SHA で 1 台 約 0.05 秒）。同じフォルダーなら
+    # 候補そのものを固いリンクで公開できる（下の検査はすべて候補に対して行う。どの拒否でも受入済みキャッシュは変えない）。
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    # 名前は変換の入口が求める .glb で終え、車体の GLB の見回し（chassis_store の *.local-chassis-v*.glb）に当たらない形
+    candidate = output_path.parent / f".{uuid.uuid4().hex}.chassis-candidate.glb"
+    try:
         request = {
             "archive": str(source_archive),
             "output": str(candidate),
@@ -1026,7 +1165,6 @@ def convert_vehicle_model_to_glb(
         if diagnostics is not None:
             diagnostics["converter_report"] = report
         validate_converter_product_report(report)
-        validate_firstparty_output_identity(report, candidate)
         # 元Stockと元Looseは機能承認の範囲が異なる。
         # 旧署名参照製品/研究GLBは製品確定前と保存直前の双方で拒否する。
         required_scope = (
@@ -1034,10 +1172,17 @@ def convert_vehicle_model_to_glb(
             if loose_entries is not None
             else "ORIGINAL_STOCK_STATIC__VIEWER_FUNCTIONAL_CANDIDATE"
         )
+        # 候補の検査を、書いたばかりのバイト列に対して別の糸で始め、その間にファイルを読み直して比べる（2026-11-28）
+        early_check = _start_candidate_check(report, candidate, required_scope, peek_written_output)
+        validate_firstparty_output_identity(report, candidate)
+        # 並べた検査の結果を使うのは、読み直した中身が、検査したバイト列（その物）と同じと確かめたときだけ。
+        # そうでなければ、今までどおりここで候補を検査する
+        early_confirmed = (early_check is not None
+                           and getattr(_CANDIDATE_BYTES, "matches_written", None) is early_check.data)
         candidate_validation = validate_local_chassis_glb(
             candidate, require_product_accepted=True,
             required_firstparty_scope=required_scope,
-        )
+        ) if not early_confirmed else early_check.result()
         if _source_archive_identity(source_archive) != source_identity:
             raise PortableMeshConverterError("Original FH6 source archive changed during conversion.")
         # 独立検証済みの製品レポートと製品GLBゲートの両方を通った場合だけ採用する。
@@ -1049,52 +1194,36 @@ def convert_vehicle_model_to_glb(
         if candidate.stat().st_size > max_process_bytes:
             raise PortableMeshConverterError("First-party chassis conversion exceeded its byte limit.")
         # 上記いずれの拒否時も受入済みキャッシュを変更しない。
-        # os.replaceは同じファイルシステム内で原子的なので、出力先の隣へ一時配置する。
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            prefix=output_path.name + ".firstparty-", suffix=".tmp",
-            dir=output_path.parent, delete=False,
-        ) as staging:
-            staging_path = Path(staging.name)
+        if _source_archive_identity(source_archive) != source_identity:
+            raise PortableMeshConverterError("Original FH6 source archive changed before product promotion.")
+        if output_path.exists() or output_path.is_symlink():
+            raise PortableMeshConverterError("Refusing to overwrite an existing chassis GLB.")
+        # 存在しない場合だけ原子的に作成する。
+        # os.replaceでは存在確認後に別のGUI／Organizer要求が生成したファイルを
+        # 上書きし得る。同じファイルシステム内でHard Linkを作れば、
+        # 競合する製品キャッシュを置換せず失敗できる。
         try:
-            with candidate.open("rb") as source, staging_path.open("wb") as target:
-                for block in iter(lambda: source.read(1024 * 1024), b""):
-                    if cancel_event and cancel_event.is_set():
-                        raise ChassisConversionCancelled("Local chassis preparation was superseded.")
-                    target.write(block)
-            # 写しは、検査に通った候補とバイトが同じこと（SHA）を確かめる。中身の検査は候補と同じ結果になるので、
-            # 全部をもう一度読んで検査しない（2026-11-21）。
-            validate_firstparty_output_identity(report, staging_path)
-            if _source_archive_identity(source_archive) != source_identity:
-                raise PortableMeshConverterError("Original FH6 source archive changed before product promotion.")
-            # 一時GLBのコピー・SHA計算・検証時間も呼出元の期限に算入する。
-            # 期限後に結果を公開しない。
-            if cancel_event and cancel_event.is_set():
-                raise ChassisConversionCancelled("Local chassis preparation was superseded.")
-            if time.perf_counter() - started > timeout_seconds:
-                raise PortableMeshConverterError("First-party chassis conversion exceeded its time limit.")
-            if output_path.exists() or output_path.is_symlink():
-                raise PortableMeshConverterError("Refusing to overwrite an existing chassis GLB.")
-            # 存在しない場合だけ原子的に作成する。
-            # os.replaceでは存在確認後に別のGUI／Organizer要求が生成したファイルを
-            # 上書きし得る。同じファイルシステム内でHard Linkを作れば、
-            # 競合する製品キャッシュを置換せず失敗できる。
-            try:
-                os.link(staging_path, output_path, follow_symlinks=False)
-            except FileExistsError as exc:
-                raise PortableMeshConverterError(
-                    "Refusing to overwrite a concurrently created chassis GLB."
-                ) from exc
-            except OSError as exc:
-                raise PortableMeshConverterError(
-                    "Atomic first-party GLB promotion failed; product cache unchanged."
-                ) from exc
-        finally:
-            staging_path.unlink(missing_ok=True)
-        # 出来上がりの場所の検査の結果として覚える（同じバイトなので候補の結果と同じ。準備がすぐ後に同じ検査をする）
-        _remember_validated_chassis(output_path, candidate_validation, require_product_accepted=True,
-                                    required_firstparty_scope=required_scope)
-        if diagnostics is not None:
-            diagnostics["firstparty_product_gate"] = "ACCEPTED_VALIDATED"
-            diagnostics["converter_process_seconds"] = round(time.perf_counter() - started, 6)
-        return output_path
+            os.link(candidate, output_path, follow_symlinks=False)
+        except FileExistsError as exc:
+            raise PortableMeshConverterError(
+                "Refusing to overwrite a concurrently created chassis GLB."
+            ) from exc
+        except OSError as exc:
+            raise PortableMeshConverterError(
+                "Atomic first-party GLB promotion failed; product cache unchanged."
+            ) from exc
+    finally:
+        candidate.unlink(missing_ok=True)
+        # 書いた物・読んだ物の覚え（35 MB 前後）を、この糸に残さない
+        _CANDIDATE_BYTES.value = None
+        _CANDIDATE_BYTES.matches_written = None
+        take_written_output(candidate)
+        # 候補の中身の覚えは、公開した出来上がり（同じ中身の固いリンク）に付け替える（公開していなければ捨てる）
+        bytes_memo.moved(candidate, output_path)
+    # 出来上がりの場所の検査の結果として覚える（同じバイトなので候補の結果と同じ。準備がすぐ後に同じ検査をする）
+    _remember_validated_chassis(output_path, candidate_validation, require_product_accepted=True,
+                                required_firstparty_scope=required_scope)
+    if diagnostics is not None:
+        diagnostics["firstparty_product_gate"] = "ACCEPTED_VALIDATED"
+        diagnostics["converter_process_seconds"] = round(time.perf_counter() - started, 6)
+    return output_path

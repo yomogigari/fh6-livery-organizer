@@ -2,7 +2,7 @@
 //!
 //! Python の処理と同じ結果を、速く求める。読み込みは src/viewer/tools/livery/native_kernels.py（DLL の SHA-256 を
 //! 確かめてから読み込み、無い・合わないときは Python の処理を使う）。作り方は tools/native/build_lo4fh6_native.py。
-//! 外の crate と標準ライブラリは使わない（no_std）。Windows の KERNEL32.dll と msvcrt.dll だけを使う。
+//! 外の crate は使わない。標準ライブラリ（std）は使ってよい（2026-11-23 から。それまでは no_std）。
 //!
 //! - BC4 の復号（lo4_decode_bc4_unorm）：tools/livery/render_contract.py の numpy の計算と同じ。
 //! - C_livery の解読（lo4_decode_livery_layers）：fh_livery_preview_core の native_structure（木の読み取り）・
@@ -11,23 +11,44 @@
 //!   （例外とその文言は Python の処理が出す）。
 //! - 車体の変換のメッシュ 1 つ分の数値の処理（lo4_mesh_geometry、mesh.rs）：independent_chassis の頂点の解読・姿勢・
 //!   UV・三角形の整理と同じ計算（2026-11-21）。
+//! - ゲームの画像（SwatchBin）の見出しの読み取り・復号・法線の作り直し・度数分布（swatch.rs、2026-11-22）：
+//!   今までの Pillow の BCn の復号と fh6_swatch.decode_swatch_image と同じ画素。
+//! - 材質の値の読み取り（material.rs、2026-11-22）：MatI の束・MTPR・ShaderBin の DFPR と XML の引数・
+//!   材質の参照の文字列。material_runtime・body_trim_default_color・part_material_fields などと同じ判定。
+//! - GLB の文書（JSON）の読み書き（json.rs、2026-11-22）：Python の json.loads・json.dumps（ensure_ascii=False、
+//!   区切りは "," と ":"）と同じ値・同じバイト列。小数は Python の repr と同じ最短の桁。
+//! - 車体の GLB の検査（glbcheck.rs、2026-11-22）：portable_mesh_converter の _validate_local_chassis_glb と同じ判定。
 //! - 三角関数などは、Python の math と同じ関数（ucrtbase.dll の cos・sin・atan2・fma・sqrt・fmod）を呼ぶ。
 //!   hypot は CPython 3.12 の vector_norm と同じ手順、atan2 の特別な値は CPython の m_atan2 と同じ扱い。
-#![no_std]
-
 extern crate alloc;
 
+mod compact;
+mod convert_decode;
+mod convert_flow;
+mod convert_glb;
+mod convert_select;
+mod convert_stock;
+mod convert_wheel;
+mod doc;
+mod glb;
+mod glb_delta;
+mod glb_quantize;
+mod glb_texcoord_prune;
+mod glbcheck;
+mod json;
+mod material;
+mod material_resolve;
 mod mesh;
+mod project;
+mod stage;
+mod swatch;
+mod swatch_stats;
+mod tire_uv;
+mod wheel_stage;
 
 use alloc::vec::Vec;
 use core::alloc::{GlobalAlloc, Layout};
 use core::ffi::c_void;
-
-#[panic_handler]
-fn panic(_info: &core::panic::PanicInfo) -> ! {
-    // 入力の大きさと位置は先に確かめるので、ここへは来ない。来たら、止まったままにせず、すぐに落とす。
-    unsafe { core::arch::asm!("ud2", options(noreturn)) }
-}
 
 // ---- Windows（KERNEL32.dll）：プロセスのヒープと、ucrtbase.dll の関数の場所 ----
 
@@ -67,11 +88,15 @@ unsafe impl GlobalAlloc for ProcessHeap {
 #[global_allocator]
 static HEAP: ProcessHeap = ProcessHeap;
 
-/// 部品の版（1 は C の版、2 は Rust の BC4 だけの版、3 は解読を足した版、4 は車体の変換のメッシュの処理を足した版）。
+/// 部品の版（1 は C の版、2 は Rust の BC4 だけの版、3 は解読を足した版、4 は車体の変換のメッシュの処理を足した版、
+/// 5 は画像と材質の値の読み取りを足した版、6 は GLB の文書（JSON）の読み書きと、車体・ホイール・タイヤの段の
+/// GLB の処理を足した版、7 は標準タイヤの法線と複合を 1 回にまとめて組み立てた GLB の確かめ（lo4_doc_check の
+/// mode 3）を足した版、8 は準備の段の Python の処理をまとめて移した版（GLB の文書の取り出しなど。2026-11-23）、
+/// 12 は頂点を詰める段で読み手の無い UV の組を外す版（2026-11-29。9〜11 は native_kernels.py の注記））。
 /// Python 側の期待と違えば使わない。
 #[no_mangle]
 pub extern "C" fn lo4_native_version() -> i32 {
-    4
+    12
 }
 
 // ---- BC4 ----

@@ -65,6 +65,15 @@ export function sourceWheelGenericPrimaryFallbackResearch(options={}) {
 }
 
 
+// ホイールの記録で色が選ばれているか：色が有効、または仕上げが指定されていて仕上げの材質が色を持つ。
+export function wheelRecordHasSelectedColor(record) {
+  if (!record || typeof record !== 'object') return false;
+  if (record.primary_color_enabled === true
+      && /^#[0-9a-f]{8}$/i.test(String(record.primary_color_rgba_hex || ''))) return true;
+  return Number(record.finish_code_raw) > 0
+    && /^#[0-9a-f]{8}$/i.test(String(record.finish_material?.material_defined_rgba_hex || ''));
+}
+
 // 原本WheelStyle MatI/ModelBin/g_CarUserColor0の完全一致を判定済みの
 // evidenceRouteを受け取る単一標準グループ選択。研究用実行フラグ不要。
 export function sourceWheelGenericPrimaryStandardRoute({evidenceRoute=null,axle='',groups=null}={}) {
@@ -73,8 +82,11 @@ export function sourceWheelGenericPrimaryStandardRoute({evidenceRoute=null,axle=
       || !groups || typeof groups !== 'object' || Array.isArray(groups)) return null;
   const expected = evidenceRoute.token === 'lip' ? 'RimsLip'
     : GENERIC_PAINT_GROUPS[evidenceRoute.token];
-  if (!expected || evidenceRoute.group !== expected
-      || Object.prototype.hasOwnProperty.call(groups, expected)) return null;
+  // 記録が無いグループに加えて、記録はあるが色が選ばれていないグループ（色が無効で、仕上げの材質の色も無い）も
+  // 軸の 1 番の塗装へ寄せる（ゲームは「色が選ばれている最初の記録」を使う。記録の有無だけで止めると、
+  // 原本 MatI の既定色＝黄緑などで描かれていた）。
+  const own = Object.prototype.hasOwnProperty.call(groups, expected) ? groups[expected] : null;
+  if (!expected || evidenceRoute.group !== expected || wheelRecordHasSelectedColor(own)) return null;
   const group=AXLES[axle], record=groups[group];
   if (record?.primary_color_enabled !== true
       || !/^#[0-9a-f]{8}$/i.test(String(record.primary_color_rgba_hex || '')))

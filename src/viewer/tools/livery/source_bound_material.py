@@ -78,7 +78,8 @@ def verify(vehicle_zip: Path, gamedb: Path, content_root: Path, vehicle_glb: Pat
             match.append((rec,runtime,bindings))
         if len(match)!=1:raise ValueError(f'原本ModelBin内の装飾MatI一意性違反: {len(match)}')
         record,runtime,bindings=match[0]
-    meshes=glb_source_primitives(vehicle_glb.read_bytes(),proof['source_entry'],record['material_id'])
+    from .cache_gzip import read as read_cached  # gzip で置いた車体の GLB は展開する（2026-11-29）
+    meshes=glb_source_primitives(read_cached(vehicle_glb),proof['source_entry'],record['material_id'])
     if len({x['wheel'] for x in meshes if x['wheel']}) < 2:raise ValueError('前輪の左右双方が認証できません')
     uv=runtime.get('effective_focus',{}).get('UVChoice_OnCh1_OffCh2Bool',{}).get('value')
     if type(uv) is not bool:raise ValueError('UVチャンネル選択の原本Shader parameterが確認できません')

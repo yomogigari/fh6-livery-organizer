@@ -14,20 +14,31 @@ from pathlib import Path, PurePosixPath
 import stat
 import struct
 import sys
+import threading
 import zipfile
 
 from .carbin_reader import parse_carbin
 from .source_stock_scene import _highest_detail_lod, _source_entry
 from .source_static_preview_selection import select_part_option_overlay, select_static_stock_instances
-from .modelbin_geometry_decoder import parse_bundle, mesh_decode
 from .source_stock_glb import build_research_stock_geometry_glb
 from .source_scene_anchor_contract import audit_original_scene_anchors
 from .source_material_shader_reference import build_original_material_shader_reference
+# 同じ bytes のオブジェクトの SHA は、作った所（source_stock_glb）が求めた値を使う（Viewer の中だけ。2026-11-23）
+from .source_stock_glb import _memo_sha256_hex
+try:
+    # 原本の ZIP の項目の確かめを自前の Rust の部品で行う（2026-11-28）。Viewer の中（tools.livery）でだけ読み込める。
+    # 研究の写しや independent_chassis だけを読み込んだとき・部品が無い・通らない目録のときは、下の Python の処理。
+    from ..native_convert_flow import source_inventory as _native_source_inventory
+except ImportError:
+    _native_source_inventory = None
 
 MAX_REQUEST_BYTES = 128 * 1024
 MAX_OUTPUT_BYTES = 256 * 1024 * 1024
 MAX_SOURCE_FILES = 25000
 MAX_SHADER_REFERENCE_BYTES = 8 * 1024 * 1024
+# 出来上がりを書くときの 1 回分の大きさ。Windows は、1 回で数十 MB を書くと、数 MB ずつ書くより 10 倍ほど遅い
+# （30 MB の GLB で約 0.2〜0.3 秒 → 約 0.02 秒。書かれる中身は同じ。2026-11-28）
+WRITE_CHUNK_BYTES = 4 * 1024 * 1024
 
 
 class IndependentConverterNotReady(ValueError):
@@ -53,32 +64,16 @@ def _original_static_selection(archive: Path, scene: dict,
                                source_part_overlay_only: bool = False) -> list:
     """GLB段階（build_research_stock_geometry_glb）と同じ静止選択。
 
-    __slod版を通常版の補いとして使うかの判定に、通常版ModelBinのMeshのLODビットを
-    同じ原本ZIPから読む（source_lods_cohort_incomplete）。
+    車全体を 1 つの段階（車の Carbin の一番詳しい段階、_highest_detail_lod）にそろえて選ぶ（2026-11-22）。
     """
-    with zipfile.ZipFile(archive) as source:
-        members = {info.filename.casefold(): info for info in source.infolist() if not info.is_dir()}
-
-        def _source_mesh_lod_masks(path: str) -> list[int]:
-            raw = source.read(members[path.casefold()])
-            masks = []
-            for blob in parse_bundle(raw):
-                if blob.tag != "Mesh":
-                    continue
-                mesh = mesh_decode(raw, blob)
-                if mesh.index_count:
-                    masks.append(mesh.lod)
-            return masks
-
-        if source_part_overlay_only:
-            # 部品の選択肢の重ね合わせ：その選択肢で加わる部品だけ（GLBの作成と同じ選び方）。
-            (family, option_id), = source_part_selection.items()
-            return select_part_option_overlay(
-                scene, _source_entry, family=family, option_id=option_id,
-                modelbin_lod_masks=_source_mesh_lod_masks)[0]
-        return select_static_stock_instances(
-            scene, _source_entry, selected_part_ids=source_part_selection,
-            modelbin_lod_masks=_source_mesh_lod_masks)
+    lod = _highest_detail_lod(scene["lod"])
+    if source_part_overlay_only:
+        # 部品の選択肢の重ね合わせ：その選択肢で加わる部品だけ（GLBの作成と同じ選び方）。
+        (family, option_id), = source_part_selection.items()
+        return select_part_option_overlay(
+            scene, _source_entry, family=family, option_id=option_id, lod_stage=lod)[0]
+    return select_static_stock_instances(
+        scene, _source_entry, selected_part_ids=source_part_selection, lod_stage=lod)
 
 
 def _source_selection(archive: Path, *, source_original_static_selection: bool = False, source_part_selection: dict[str, int] | None = None, source_loose_entries: list[str] | None = None, source_part_overlay_only: bool = False) -> tuple[str, set[str]]:
@@ -88,20 +83,27 @@ def _source_selection(archive: Path, *, source_original_static_selection: bool =
         if not records or len(records) > MAX_SOURCE_FILES:
             raise ValueError("independent converter: invalid original archive inventory")
         names: dict[str, str] = {}
-        for member in records:
-            name = member.filename
-            path = PurePosixPath(name)
-            if (
-                not name or "\\" in name or name.startswith("/") or ":" in name
-                or "." in path.parts or ".." in path.parts or member.flag_bits & 1
-                or stat.S_IFMT(member.external_attr >> 16) == stat.S_IFLNK
-                or member.file_size > 512 * 1024 * 1024 or name.casefold() in names
-            ):
-                raise ValueError("independent converter: unsafe or duplicate FH6 source entry")
-            names[name.casefold()] = name
-        carbin_files = [name for name in names if name.endswith(".carbin") and "/" not in name]
-        if len(carbin_files) != 1:
-            raise ValueError("independent converter: expected exactly one root Carbin")
+        # 自前の部品が同じ確かめをして通った目録（根の Carbin が 1 つ）なら、名前の表を作るだけにする。
+        # 通らない・扱えない目録は、下の今までの確かめで同じ例外を出す
+        native_root = _native_source_inventory(records) if _native_source_inventory is not None else None
+        if native_root is not None:
+            names = {member.filename.casefold(): member.filename for member in records}
+            carbin_files = [native_root]
+        else:
+            for member in records:
+                name = member.filename
+                path = PurePosixPath(name)
+                if (
+                    not name or "\\" in name or name.startswith("/") or ":" in name
+                    or "." in path.parts or ".." in path.parts or member.flag_bits & 1
+                    or stat.S_IFMT(member.external_attr >> 16) == stat.S_IFLNK
+                    or member.file_size > 512 * 1024 * 1024 or name.casefold() in names
+                ):
+                    raise ValueError("independent converter: unsafe or duplicate FH6 source entry")
+                names[name.casefold()] = name
+            carbin_files = [name for name in names if name.endswith(".carbin") and "/" not in name]
+            if len(carbin_files) != 1:
+                raise ValueError("independent converter: expected exactly one root Carbin")
         scene = parse_carbin(source.read(names[carbin_files[0]]))
     lod = _highest_detail_lod(scene["lod"])
     if source_loose_entries is not None:
@@ -167,6 +169,105 @@ def _validate_glb_container(glb: bytes) -> None:
 
 
 
+# 自前の部品で書き換えて確かめた GLB（_validate_glb_container をもう一度しないための印。同じ bytes の物だけ）
+_NATIVE_CHECKED_CONTAINERS: list = []
+# この糸で書いたばかりの出来上がり（場所・バイト列・SHA-256）。portable_mesh_converter の出力の確かめが、ファイルから
+# 読んだバイト列と比べて、SHA-256 を求め直さないために使う（2026-11-23）
+_WRITTEN = threading.local()
+
+
+def take_written_output(path) -> tuple[bytes, str] | None:
+    """この糸で path に書いたばかりの (バイト列, SHA-256) を 1 回だけ返す。別の場所・覚えていなければ None。"""
+    found = peek_written_output(path)
+    _WRITTEN.value = None
+    return found
+
+
+def peek_written_output(path) -> tuple[bytes, str] | None:
+    """take_written_output と同じ物を、覚えを消さずに返す（書いたばかりの中身の検査を、読み直しと並べて始めるため）。"""
+    found = getattr(_WRITTEN, "value", None)
+    if found is None:
+        return None
+    try:
+        if found[0] != str(Path(path).resolve()):
+            return None
+    except OSError:
+        return None
+    return found[1], found[2]
+
+
+def _start_sha256(data: bytes):
+    """data の SHA-256 を別の糸で求め始め、結果（16 進）を返す関数を返す。
+
+    出来上がりの GLB（20〜45 MB）の SHA-256 を、ファイルへの書き込みと並べる（hashlib もファイルの書き込みも GIL を
+    外す。値は 1 つの糸で求めたときと同じ。2026-11-28）。糸を始められなければ、呼んだ所で求める。
+    """
+    box: list = []
+
+    def work() -> None:
+        box.append(sha256(data).hexdigest())
+
+    try:
+        thread = threading.Thread(target=work, name="lo4fh6-chassis-glb-sha256", daemon=True)
+        thread.start()
+    except RuntimeError:
+        thread = None
+
+    def result() -> str:
+        if thread is not None:
+            thread.join()
+        return box[0] if box else sha256(data).hexdigest()
+
+    return result
+
+
+def _forget_native_research() -> None:
+    try:
+        from ..native_convert_glb import forget
+    except (ImportError, ValueError):
+        return
+    forget()
+
+
+def _native_functional_preview(glb: bytes, *, mesh_count: int, source_paint_count: int, loose: bool,
+                               topology) -> bytes | None:
+    """自前の部品で _functional_static_preview_glb の書き換えと _validate_glb_container をする。使えなければ None。
+
+    Viewer の中（tools.livery）でだけ部品を読み込める。研究の写しや independent_chassis だけを読み込んだときは None。
+    """
+    try:
+        from ..native_glb import functional_preview
+        from ..native_convert_glb import functional_from_research
+    except (ImportError, ValueError):
+        return None
+    # 同じ糸で直前に部品が組み立てた GLB なら、組み立てたときの断片から書き換える（JSON を読み直さない。2026-11-23）
+    output = functional_from_research(glb, mesh_count=mesh_count, source_paint_count=source_paint_count, loose=loose,
+                                      topology=topology, limit=MAX_OUTPUT_BYTES)
+    if output is None:
+        output = functional_preview(glb, mesh_count=mesh_count, source_paint_count=source_paint_count, loose=loose,
+                                    topology=topology)
+    if output is None or len(output) > MAX_OUTPUT_BYTES:
+        return None
+    _NATIVE_CHECKED_CONTAINERS[:] = [output]
+    return output
+
+
+def _quantized_output(glb: bytes) -> bytes:
+    """頂点の法線・UV を詰めた GLB（tools/livery/glb_quantize.quantize_glb）。詰めない・使えないときは元の GLB。
+
+    Viewer の中（tools.livery）でだけ読み込める。研究の写しや independent_chassis だけを読み込んだときは元の GLB。
+    詰めても asset・BIN の入れ物の形は変わらない（_validate_glb_container は詰める前に済ませる）。
+    """
+    try:
+        from ..glb_quantize import quantize_glb
+    except (ImportError, ValueError):
+        return glb
+    output = quantize_glb(glb)
+    if output is None or len(output) > MAX_OUTPUT_BYTES:
+        return glb
+    return output
+
+
 def _functional_static_preview_glb(glb: bytes, proof: dict) -> bytes:
     """
     構造・機能を確認したStatic Viewer入力を作成するが、FH6／Xbox外観の公開受入とはみなさない。
@@ -198,6 +299,12 @@ def _functional_static_preview_glb(glb: bytes, proof: dict) -> bytes:
     if (len(glb) < 28 or glb[:4] != b"glTF"
             or struct.unpack_from("<I", glb, 8)[0] != len(glb)):
         raise ValueError("independent converter: invalid source GLB container")
+    # 自前の部品（Viewer の tools.livery.native_glb、部品の版 6、2026-11-22）があれば、下の書き換えと
+    # _validate_glb_container の確かめを同じ規則で行う（出来上がりのバイト列は同じ）。無ければ今までの処理
+    native = _native_functional_preview(glb, mesh_count=mesh_count, source_paint_count=source_paint_count,
+                                        loose=loose, topology=proof.get("wheel_topology"))
+    if native is not None:
+        return native
     json_len, json_tag = struct.unpack_from("<I4s", glb, 12)
     if json_tag != b"JSON" or 20 + json_len + 8 > len(glb):
         raise ValueError("independent converter: invalid source GLB metadata chunk")
@@ -347,25 +454,38 @@ def execute_request(request: dict, *, research_preview: bool = False,
     scene_anchor = None if source_original_static_selection else audit_original_scene_anchors(archive)
     # 原本ModelBin SHAとMatI/ShaderBin索引を既存アダプターで照合。
     # 元Shader証拠が無い場合、材料名からLivery/Glassを推測しない。
-    glb, proof = build_research_stock_geometry_glb(
-        archive, source_wheel_identity_trial=source_loose_entries is None,
-        source_shader_reference=source_shader_reference,
-        shader_role_trial=source_shader_reference is not None,
-        verified_deformation_inputs=verified_deformation_inputs,
-        source_original_static_selection=source_original_static_selection,
-        source_part_selection=source_part_selection,
-        source_loose_entries=source_loose_entries,
-        source_part_overlay_only=source_part_overlay_only,
-    )
-    if (
-        not 32 <= len(glb) <= MAX_OUTPUT_BYTES
-        or sha256(glb).hexdigest() != proof.get("glb_sha256")
-        or proof.get("GPU_Windows_Xbox") != "NOT_PERFORMED"
-    ):
-        raise ValueError("independent converter: generated GLB/proof mismatch")
+    try:
+        glb, proof = build_research_stock_geometry_glb(
+            archive, source_wheel_identity_trial=source_loose_entries is None,
+            source_shader_reference=source_shader_reference,
+            shader_role_trial=source_shader_reference is not None,
+            verified_deformation_inputs=verified_deformation_inputs,
+            source_original_static_selection=source_original_static_selection,
+            source_part_selection=source_part_selection,
+            source_loose_entries=source_loose_entries,
+            source_part_overlay_only=source_part_overlay_only,
+        )
+        if (
+            not 32 <= len(glb) <= MAX_OUTPUT_BYTES
+            # 同じ bytes のオブジェクトの SHA は覚えた値を使う（作った所が求めた値。2026-11-23）
+            or _memo_sha256_hex(glb) != proof.get("glb_sha256")
+            or proof.get("GPU_Windows_Xbox") != "NOT_PERFORMED"
+        ):
+            raise ValueError("independent converter: generated GLB/proof mismatch")
+        if not research_preview:
+            glb = _functional_static_preview_glb(glb, proof)
+    finally:
+        # 部品の書き手が覚えた組み立ての断片（BIN の区切りを含む）を、この糸に残さない
+        _forget_native_research()
+    # 自前の部品が書き換えと同時に同じ確かめをした GLB は、もう一度確かめない
+    if not any(glb is checked for checked in _NATIVE_CHECKED_CONTAINERS):
+        _validate_glb_container(glb)
+    _NATIVE_CHECKED_CONTAINERS.clear()
+    # 製品の道の出来上がりは、頂点の法線・UV を詰める（KHR_mesh_quantization。2026-11-28）
     if not research_preview:
-        glb = _functional_static_preview_glb(glb, proof)
-    _validate_glb_container(glb)
+        glb = _quantized_output(glb)
+    # 出来上がりが決まったので、SHA-256 を別の糸で求め始める（下の確かめ・書き込みと並べる）
+    glb_digest = _start_sha256(glb)
     if source_original_static_selection:
         with zipfile.ZipFile(archive) as native:
             root_members=[info for info in native.infolist() if info.filename.casefold()==root_carbin]
@@ -415,7 +535,11 @@ def execute_request(request: dict, *, research_preview: bool = False,
             raise ValueError("independent converter: incomplete or extra source deformation evidence")
     # 通常製品のCacheゲートは、この出力の原本SHA・受入状態を別途厳密に検証する。
     with output.open("xb") as stream:
-        stream.write(glb)
+        view = memoryview(glb)
+        for start in range(0, len(glb), WRITE_CHUNK_BYTES):
+            stream.write(view[start:start + WRITE_CHUNK_BYTES])
+    glb_sha256 = glb_digest()
+    _WRITTEN.value = (str(output), glb, glb_sha256)
     return {
         "schema": ("lo4fh6.firstparty-chassis-static-viewer-candidate.v1"
                    if not research_preview else "lo4fh6.firstparty-chassis-request-research.v1"),
@@ -431,7 +555,7 @@ def execute_request(request: dict, *, research_preview: bool = False,
         "release_approved": False,
         "xbox_visual_approved": False,
         "unresolved_instance_count": 0,
-        "glb_sha256": sha256(glb).hexdigest(),
+        "glb_sha256": glb_sha256,
         "unresolved": unresolved,
         "source_evidence": proof,
         "original_scene_anchor_evidence": scene_anchor,

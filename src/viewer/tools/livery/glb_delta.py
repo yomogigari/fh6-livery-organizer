@@ -31,11 +31,11 @@ import hashlib
 import json
 import os
 import struct
-import time
 import zlib
 from pathlib import Path
 
-from . import bytes_memo
+from .chunked_write import write_bytes_chunked
+from . import bytes_memo, native_glb_delta
 
 MAGIC = b"LO4GLBD1"
 FORMAT = "lo4fh6.glb-delta.v1"
@@ -75,7 +75,7 @@ def _put_shared(store: Path, data: bytes) -> str:
         pass
     store.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f"{path.name}.{os.getpid()}.partial")
-    partial.write_bytes(data)
+    write_bytes_chunked(partial, data)
     partial.replace(path)
     return digest
 
@@ -167,7 +167,10 @@ def _prefix_delta(target: bytes, base: bytes,
     # bytes に写して比べる（memoryview の比べは 1 バイトずつで、25 MB で約 3 倍遅かった）
     if target[bin_start:bin_start + base_length] != base[base_start:base_start + base_length]:
         return None
-    _, _, views, image_views = _views(target)
+    # 区画の一覧は、自前の部品（native_glb、部品の版 6）があれば JSON を Python の辞書にせずに読む（2026-11-22）
+    from .native_glb import glb_views
+    native_views = glb_views(target)
+    _, _, views, image_views = native_views if native_views is not None else _views(target)
     own = bytearray()
     segments: list[list] = []
 
@@ -204,7 +207,25 @@ def make_delta(target: bytes, base: bytes, shared_store: Path | None = None) -> 
     target の BIN が base の BIN をそのまま先頭に持つときは、近道（_prefix_delta）で作る。近道で作った差分は、
     ここでは組み立て直して確かめない（区画が target を隙間なく覆うことだけ確かめる。組み立てるときは、今までどおり
     出来上がりの SHA-256 で確かめる）。
+
+    区切りの計算（_chunks・_views・_prefix_delta・区画の照らし合わせ）は、自前の部品（native_glb_delta、glb_delta.rs）が
+    あればそちらで行う（2026-11-23）。部品が無い・扱わない形のときは、下の Python の処理で作る。
     """
+    planned = native_glb_delta.plan_delta(target, base, SHARED_MIN_BYTES if shared_store is not None else 0)
+    if planned is not None:
+        prefix, segments, own = planned
+        for segment in segments:
+            if segment[0] == "s":  # 部品は target の中の位置を書く。共有の置き場に置いて名前に差し替える
+                absolute = segment[1]
+                segment[1] = _put_shared(Path(shared_store), target[absolute:absolute + segment[2]])
+        if prefix:
+            if sum(int(segment[2]) for segment in segments) != len(target):
+                raise GlbDeltaError("GLB の差分の区画が出来上がりを覆っていない")
+            return _pack_delta(target, base, segments, own)
+        delta = _pack_delta(target, base, segments, own)
+        if apply_delta(delta, base, shared_store) != target:
+            raise GlbDeltaError("差分から組み立てた GLB が元と一致しない")
+        return delta
     fast = _prefix_delta(target, base, shared_store)
     if fast is not None:
         segments, own = fast
@@ -261,18 +282,48 @@ def make_delta(target: bytes, base: bytes, shared_store: Path | None = None) -> 
     return delta
 
 
-def _pack_delta(target: bytes, base: bytes, segments: list[list], own: bytearray) -> bytes:
-    """目録と自前のバイト列から、差分のバイト列を作る。"""
-    manifest = {
+def _pack_delta(target: bytes, base: bytes, segments: list[list], own, *, target_sha256: str | None = None,
+                base_sha256: str | None = None, level: int = 6, extra: dict | None = None) -> bytes:
+    """目録と自前のバイト列（bytearray か memoryview）から、差分のバイト列を作る。
+
+    target_sha256・base_sha256 を渡すと、その値を目録に書く（求め直さない。中身の SHA であること）。
+    level は自前のバイト列の圧縮の強さ。extra は目録に足す項目（読む側が使う。形の項目は上書きしない）。
+    """
+    manifest = dict(extra or {})
+    manifest.update({
         "format": SHARED_FORMAT if any(s[0] == "s" for s in segments) else FORMAT,
-        "target_sha256": bytes_memo.sha256_hex(target),
+        "target_sha256": target_sha256 or bytes_memo.sha256_hex(target),
         "target_length": len(target),
-        "base_sha256": bytes_memo.sha256_hex(base),
+        "base_sha256": base_sha256 or bytes_memo.sha256_hex(base),
         "base_length": len(base),
         "segments": segments,
-    }
+    })
     packed_manifest = zlib.compress(json.dumps(manifest, separators=(",", ":")).encode("utf-8"), 9)
-    return MAGIC + struct.pack("<I", len(packed_manifest)) + packed_manifest + zlib.compress(bytes(own), 6)
+    return MAGIC + struct.pack("<I", len(packed_manifest)) + packed_manifest + zlib.compress(own, level)
+
+
+def make_prefix_delta(target: bytes, base: bytes, *, target_sha256: str | None = None,
+                      base_sha256: str | None = None, level: int = 1, extra: dict | None = None) -> bytes | None:
+    """target の BIN が base の BIN をそのまま先頭に持つときだけ、差分を作る（当てはまらなければ None）。
+
+    タイヤの段の出来上がり（車体の形の GLB に原本のタイヤを足した物）を、車体の形の GLB との差分で保存するのに使う
+    （2026-11-28）。共有の置き場は使わない（差分だけで閉じる）。SHA は分かっていれば渡す（求め直さない）。
+    圧縮は既定で弱く（level 1）する（1 台 約 2 MB の自前のバイト列で、6 は約 35 ms、1 は約 17 ms。大きさは 1 割増し）。
+    """
+    planned = native_glb_delta.plan_delta(target, base, 0)
+    if planned is not None:
+        prefix, segments, own = planned
+        if not prefix:
+            return None
+    else:
+        fast = _prefix_delta(target, base, None)
+        if fast is None:
+            return None
+        segments, own = fast
+    if sum(int(segment[2]) for segment in segments) != len(target):
+        raise GlbDeltaError("GLB の差分の区画が出来上がりを覆っていない")
+    return _pack_delta(target, base, segments, own, target_sha256=target_sha256, base_sha256=base_sha256,
+                       level=level, extra=extra)
 
 
 def read_manifest(delta: bytes) -> dict:
@@ -286,29 +337,46 @@ def read_manifest(delta: bytes) -> dict:
     return manifest
 
 
-def apply_delta(delta: bytes, base: bytes, shared_store: Path | None = None) -> bytes:
+def apply_delta(delta: bytes, base: bytes, shared_store: Path | None = None, *, base_sha256: str | None = None,
+                verify_target: bool = True) -> bytes:
     """差分と土台から GLB を組み立てる。土台が違う・組み立てた結果の SHA-256 が記録と違えば例外。
 
     共有の区画（種類 "s"）は shared_store から読む。無い・壊れていれば GlbDeltaSharedMissing。
+    base_sha256 を渡すと、土台の SHA としてその値を使う（ファイルの識別で覚えた値。求め直さない）。
+    verify_target=False なら、組み立てた結果の SHA を確かめない（大きさだけ確かめる。土台の SHA が記録と同じで、
+    差分のファイルが壊れていないときに使う。2026-11-28）。
     """
     manifest = read_manifest(delta)
-    if len(base) != manifest["base_length"] or bytes_memo.sha256_hex(base) != manifest["base_sha256"]:
+    if len(base) != manifest["base_length"] or (
+            base_sha256 or bytes_memo.sha256_hex(base)) != manifest["base_sha256"]:
         raise GlbDeltaBaseMismatch("GLB の差分の土台が違う")
     (size,) = struct.unpack_from("<I", delta, len(MAGIC))
     own = zlib.decompress(delta[len(MAGIC) + 4 + size:])
-    out = bytearray()
+    # 区画の参照を順に確かめ、共有の区画を読む（例外は今までと同じ順・同じ文言）。組み立て直しは自前の部品
+    # （native_glb_delta、glb_delta.rs）があればそちらで行い、無ければ Python で行う（2026-11-23）
+    blobs: list[bytes] = []
+    segments: list[list] = []
     for kind, position, length in manifest["segments"]:
         if kind == "s":
-            out.extend(_get_shared(shared_store, position, length))
+            blobs.append(_get_shared(shared_store, position, length))
+            segments.append(["s", len(blobs) - 1, length])
             continue
         if kind not in ("b", "o"):
             raise GlbDeltaError("GLB の差分の区画の種類が不正")
         source = base if kind == "b" else own
         if position < 0 or position + length > len(source):
             raise GlbDeltaError("GLB の差分の参照が範囲の外")
-        out.extend(source[position:position + length])
-    data = bytes(out)
-    if len(data) != manifest["target_length"] or bytes_memo.sha256_hex(data) != manifest["target_sha256"]:
+        segments.append([kind, position, length])
+    total = sum(int(segment[2]) for segment in segments)
+    data = native_glb_delta.assemble(base, own, segments, blobs, total) if total == manifest["target_length"] else None
+    if data is None:
+        out = bytearray()
+        for kind, position, length in segments:
+            source = blobs[position] if kind == "s" else (base if kind == "b" else own)
+            out.extend(source if kind == "s" else source[position:position + length])
+        data = bytes(out)
+    if len(data) != manifest["target_length"] or (
+            verify_target and bytes_memo.sha256_hex(data) != manifest["target_sha256"]):
         raise GlbDeltaError("差分から組み立てた GLB の SHA が記録と違う")
     return data
 
@@ -321,7 +389,7 @@ def write_delta_file(path: Path, target: bytes, base: bytes, shared_store: Path 
     delta = make_delta(target, base, shared_store)
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(path.name + ".partial")
-    partial.write_bytes(delta)
+    write_bytes_chunked(partial, delta)
     partial.replace(path)
     return read_manifest(delta)
 
@@ -350,7 +418,7 @@ def _already_verified(path: Path, expected_sha: str) -> bool:
         return False
     if _verified_identity(path, stat) in _VERIFIED_MATERIALIZED:
         return True
-    if hashlib.sha256(path.read_bytes()).hexdigest() != expected_sha:
+    if bytes_memo.file_sha256_hex(path) != expected_sha:  # ファイルの識別で覚えた SHA（2026-11-23）
         return False
     _remember_verified(path)
     return True
@@ -363,11 +431,9 @@ def _mark_recently_used(path: Path) -> None:
     外れて毎回 SHA を計算し直し、同じ車の次のペイントの差し替え（サーバーが渡す GLB の識別が前と同じときだけ
     働く）も効かなくなる（2026-11-20 に確認）。最終アクセスの時刻は明示して書くので、OS の自動更新の設定に依らない。
     """
-    try:
-        stat = path.stat()
-        os.utime(path, ns=(time.time_ns(), stat.st_mtime_ns))
-    except OSError:
-        pass
+    # 時刻を書く間は GIL を外す（vehicle_analysis_cache.set_access_time_now。2026-11-23）
+    from .vehicle_analysis_cache import set_access_time_now
+    set_access_time_now(path)
 
 
 def _trim_store(store: Path, keep: Path) -> None:
@@ -395,9 +461,12 @@ def place_materialized(store: Path, data: bytes, expected_sha: str, base: Path |
     path = store / f"{expected_sha}.glb"
     if not _already_verified(path, expected_sha):
         partial = path.with_name(path.name + ".partial")
-        partial.write_bytes(data)
+        write_bytes_chunked(partial, data)
         partial.replace(path)
         _remember_verified(path)
+    # 置いた GLB の中身と SHA を同じプロセスで覚える（次の段と表示のサーバーが読み直さない・求め直さない。中身は
+    # SHA で確かめ済み。2026-11-23）
+    bytes_memo.remember_file(path, data, sha256_hex=expected_sha)
     _trim_store(store, path)
     if base is not None:
         register_delta_base(path.name, base)
@@ -420,7 +489,7 @@ def materialize(delta_path: Path, base_path: Path, store: Path, expected_sha: st
     delta = delta_path.read_bytes()
     if read_manifest(delta).get("target_sha256") != expected_sha:
         raise GlbDeltaError("GLB の差分の出来上がりの SHA が記録と違う")
-    data = apply_delta(delta, base_path.read_bytes(), shared_store_beside(store))
+    data = apply_delta(delta, bytes_memo.read_file(base_path), shared_store_beside(store))  # gzip の土台は展開した中身
     return place_materialized(store, data, expected_sha, base_path)
 
 

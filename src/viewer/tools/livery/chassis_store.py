@@ -34,6 +34,9 @@ import threading
 import time
 from pathlib import Path
 
+from .chunked_write import write_bytes_chunked
+from . import bytes_memo
+
 MAGIC = b"LO4GLBZ1"
 FORMAT = "lo4fh6.compressed-glb.v1"
 CODEC = "lzma2-raw-preset1-lc0-lp2-pb2"
@@ -79,8 +82,10 @@ def _mark_used(path: Path) -> None:
 
 
 def _sha256_file(path: Path) -> str:
+    """中身の SHA-256（gzip で置いた車体の GLB は展開した中身の値。bytes_memo.file_sha256_hex と同じ値。2026-11-29）。"""
+    from .cache_gzip import open_content
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
+    with open_content(path) as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
     return digest.hexdigest()
@@ -135,7 +140,7 @@ def write_compressed(glb: Path) -> Path:
     body = lzma.compress(data, format=lzma.FORMAT_RAW, filters=FILTERS)
     partial = target.with_name(target.name + f".{os.getpid()}.partial")
     try:
-        partial.write_bytes(MAGIC + struct.pack("<I", len(head)) + head + body)
+        write_bytes_chunked(partial, MAGIC + struct.pack("<I", len(head)) + head + body)
         partial.replace(target)
     finally:
         partial.unlink(missing_ok=True)
@@ -195,7 +200,7 @@ def adopt_evicted_identity(glb: Path) -> bool:
                 if stat.st_size == record["glb_size"]:
                     if stat.st_mtime_ns == record["glb_mtime_ns"]:
                         adopted = True
-                    elif _sha256_file(glb) == record["glb_sha256"]:
+                    elif bytes_memo.file_sha256_hex(glb) == record["glb_sha256"]:  # 作り直した直後の覚えた値を使う
                         os.utime(glb, ns=(time.time_ns(), record["glb_mtime_ns"]))
                         adopted = True
             except OSError:
@@ -229,7 +234,7 @@ def _restore_locked(glb: Path) -> bool:
     partial = glb.with_name(glb.name + f".{os.getpid()}.restore.partial")
     mtime_ns = int(header["glb_mtime_ns"])
     try:
-        partial.write_bytes(data)
+        write_bytes_chunked(partial, data)
         # 更新日時は元の GLB のまま（他のキャッシュの鍵が変わらない）。置き換えは名前の付け替えなので日時はそのまま。
         os.utime(partial, ns=(time.time_ns(), mtime_ns))
         partial.replace(glb)
@@ -365,17 +370,22 @@ def retire_legacy_copies(mesh_dir: Path, *, now_ns: int | None = None) -> list[P
     return retired
 
 
+# 段階に分けた表示の形の段だけに使う一時の車体の GLB（vehicle_preview の FIRST_STAGE_BASE_SUFFIX。2026-11-28）
+FIRST_STAGE_TEMPORARY_PATTERN = ".*.first-stage.glb"
+
+
 def _clean_partials(mesh_dir: Path, now_ns: int) -> None:
-    """途中で止まった書き出しの残り（PROTECT_SECONDS より前のもの）を消す。"""
-    try:
-        for path in mesh_dir.glob("*.partial"):
-            try:
-                if now_ns - path.stat().st_mtime_ns > PROTECT_SECONDS * 10**9:
-                    path.unlink()
-            except OSError:
-                continue
-    except OSError:
-        pass
+    """途中で止まった書き出しの残りと、消し損ねた形の段の一時の GLB（PROTECT_SECONDS より前のもの）を消す。"""
+    for pattern in ("*.partial", FIRST_STAGE_TEMPORARY_PATTERN):
+        try:
+            for path in mesh_dir.glob(pattern):
+                try:
+                    if now_ns - path.stat().st_mtime_ns > PROTECT_SECONDS * 10**9:
+                        path.unlink()
+                except OSError:
+                    continue
+        except OSError:
+            pass
 
 
 def schedule_maintenance(mesh_dir: Path, keep: Path | None = None) -> threading.Thread | None:

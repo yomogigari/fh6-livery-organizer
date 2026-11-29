@@ -34,8 +34,9 @@ def _read_result(path: Path) -> tuple[dict, str] | None:
 
     def compute() -> tuple[dict, str] | None:
         try:
-            saved = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            from .cache_gzip import read_text  # 大きな結果は gzip で置く（vehicle_analysis_cache。2026-11-29）
+            saved = json.loads(read_text(path))
+        except (OSError, ValueError, EOFError):
             return None
         result = saved.get("result") if isinstance(saved, dict) else None
         if not isinstance(result, dict):

@@ -18,17 +18,23 @@
 """
 from __future__ import annotations
 from .png_settings import PNG_COMPRESS_LEVEL
+from .fh6_swatch import decode_revision
 
 import hashlib
 import json
+import os
 import re
 import struct
+import threading
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
 
+from . import part_material_fields as pmf
 from . import wheel_morph_internal as wm
 from .material_runtime import (
     _zip_file,
+    current_scoped_memos,
     scoped_memo,
     shared_archive_reads,
     _material_source,
@@ -37,6 +43,7 @@ from .material_runtime import (
     _strict_scoped_zip_member,
     _strict_scoped_zip_member_path_only,
     inspect_embedded_material_instance_runtime,
+    remembered_shader_zip_value,
     material_defined_paint_color,
 )
 from .wheel_default_paint import _layer_overrides, _mtpr_blobs, _shader_parameter_names
@@ -67,15 +74,57 @@ def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _glb_json(path: Path) -> dict:
-    with path.open("rb") as handle:
-        header = handle.read(20)
+# 画像の書き出し先ごとの鍵（部品の色の解析を糸に分けたとき、2 つの糸が同じ画像を同時に書かない。2026-11-23）
+_TARGET_LOCKS: dict[str, threading.Lock] = {}
+_TARGET_LOCKS_GUARD = threading.Lock()
+
+
+def _target_lock(target: Path) -> threading.Lock:
+    key = os.path.normcase(os.path.abspath(str(target)))
+    with _TARGET_LOCKS_GUARD:
+        lock = _TARGET_LOCKS.get(key)
+        if lock is None:
+            if len(_TARGET_LOCKS) > 4096:
+                _TARGET_LOCKS.clear()  # 鍵は書き出しの間だけ要る（使い終えた物を持ち続けない）
+            lock = _TARGET_LOCKS[key] = threading.Lock()
+    return lock
+
+
+# 材質の一覧が GLB の文書から読む所（部品の extras の数個の鍵だけ。native_glb.project_json の型。2026-11-23）
+_NODES_SPEC = {"nodes": [{"extras": {key: True for key in (
+    "lo4fh6_role", "lo4fh6_material_name", "lo4fh6_original_material_sha256", "lo4fh6_source_entry",
+    "lo4fh6_original_matI_id", "lo4fh6_part_type", "lo4fh6_instance_identity", "lo4fh6_material_binding_hash")}}]}
+
+
+def _glb_json(path: Path, spec: dict | None = None) -> dict:
+    # 書いたばかりの GLB（変換の係の結果など）は、同じプロセスで覚えた中身から目次を取る（開き直さない。2026-11-23）
+    from .bytes_memo import peek_file
+    held = peek_file(path)
+    if held is not None:
+        header = held[:20]
         if len(header) < 20 or header[:4] != b"glTF":
             raise ValueError("車体GLBの形式が不正です")
         length, kind = struct.unpack_from("<I4s", header, 12)
         if kind != b"JSON":
             raise ValueError("車体GLBのJSONチャンクがありません")
-        return json.loads(handle.read(length))
+        chunk = held[20:20 + length]
+    else:
+        from .cache_gzip import open_content  # gzip で置いた車体の GLB は展開しながら読む（2026-11-29）
+        with open_content(path) as handle:
+            header = handle.read(20)
+            if len(header) < 20 or header[:4] != b"glTF":
+                raise ValueError("車体GLBの形式が不正です")
+            length, kind = struct.unpack_from("<I4s", header, 12)
+            if kind != b"JSON":
+                raise ValueError("車体GLBのJSONチャンクがありません")
+            chunk = handle.read(length)
+    # spec を渡すと、自前の部品で文書のその所だけを取り出す（使えないときは全部を読む。結果は同じ）
+    if spec is not None:
+        from .native_glb import project_json
+        projected = project_json(chunk, spec)
+        if projected is not None:
+            return projected
+    return json.loads(chunk)
 
 
 def _srgb_to_linear(value: float) -> float:
@@ -99,6 +148,99 @@ def _linear_to_srgb(value: float) -> float:
     return value * 12.92 if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
 
 
+_SRGB_TABLE_NATIVE = None
+
+
+def _srgb_to_linear_table_native():
+    """_srgb_to_linear_table と同じ値の表を、自前の部品へ渡す形にしたもの（1 回だけ作る）。"""
+    global _SRGB_TABLE_NATIVE
+    if _SRGB_TABLE_NATIVE is None:
+        from . import native_swatch
+        _SRGB_TABLE_NATIVE = native_swatch.linear_table(_srgb_to_linear(value / 255.0) for value in range(256))
+    return _SRGB_TABLE_NATIVE
+
+
+class _SharedTextureWork:
+    """糸に分けた解析で、糸ごとの読み手（_TextureReader）が分け合う覚え（2026-11-28）。
+
+    材質は SHA の順に糸へ分けるので、同じ画像（共通の樹脂・金属の画像など）を 2〜3 本の糸がそれぞれ ZIP から読み、
+    復号し、平均・SHA-256 を求めていた（実原本の 3 台で、読みの 3 割・復号の 3 割が重なっていた）。覚えを分け合い、
+    同じ画像の同じ計算は 1 本の糸だけが行う（ほかの糸は待って結果を使う）。値は画像だけで決まるので、結果は同じ。
+    開いた ZIP は糸ごとのまま（ここには入れない）。
+    """
+
+    def __init__(self, recent_limit_bytes: int) -> None:
+        self.guard = threading.Lock()
+        self.recent_limit_bytes = int(recent_limit_bytes)
+        self.recent: "OrderedDict[str, bytes | None]" = OrderedDict()
+        self.recent_bytes = 0
+        self.means: dict = {}
+        self.alpha_means: dict = {}
+        self.channels: dict = {}
+        self.channel_facts: dict = {}
+        self.histograms: dict = {}
+        self.shas: dict = {}
+        self.locations: dict = {}
+        self.resolved: dict = {}
+        self.exports: dict = {}
+        self._locks: dict = {}
+
+    def key_lock(self, kind: str, key) -> threading.Lock:
+        """同じ kind・key の計算を 1 本の糸だけにする鍵。"""
+        full = (kind, key)
+        with self.guard:
+            lock = self._locks.get(full)
+            if lock is None:
+                lock = self._locks[full] = threading.Lock()
+        return lock
+
+
+class _NoLock:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *_exc) -> bool:
+        return False
+
+
+_NO_LOCK = _NoLock()
+
+
+def _working(reader, kind: str, key):
+    """reader が覚えを分け合っているなら、同じ kind・key の計算を 1 本の糸だけにする鍵（with で使う）。"""
+    shared = getattr(reader, "shared", None)
+    return shared.key_lock(kind, key) if shared is not None else _NO_LOCK
+
+
+def _rgba_histogram(reader, game_ref: str, data: bytes):
+    """reader.read(game_ref) で読んだ data の、R・G・B・A の度数分布（native_swatch.rgba_histogram。扱わない画像は None）。
+
+    同じ参照の答えは覚える（色の平均と、切り抜きの有無の判定が、同じ画像を 1 回ずつ復号していた。2026-11-28）。
+    """
+    from . import native_swatch
+    histograms = getattr(reader, "histograms", None)
+    if histograms is None:
+        return native_swatch.rgba_histogram(data)
+    key = game_ref.replace("\\", "/").casefold()
+    with _working(reader, "histogram", key):
+        if key not in histograms:
+            histograms[key] = native_swatch.rgba_histogram(data)
+        return histograms[key]
+
+
+def _ref_sha(reader, game_ref: str, data: bytes) -> str:
+    """reader.read(game_ref) で読んだ data の SHA-256。同じ参照の値は覚える（1 枚の画像を、名前・記録・確かめの
+    ために 2〜3 回求めていた。2026-11-28）。"""
+    shas = getattr(reader, "shas", None)
+    if shas is None:
+        return _sha(data)
+    key = game_ref.replace("\\", "/").casefold()
+    found = shas.get(key)
+    if found is None:
+        found = shas[key] = _sha(data)
+    return found
+
+
 class _TextureReader:
     """車両用 cars/_library/Textures.zip だけを開いたまま読む（材質ごとに開き直さない）。
 
@@ -109,8 +251,14 @@ class _TextureReader:
     PREFIX = "media/cars/_library/textures/"
 
     def __init__(self, content_root: Path, vehicle_archive: zipfile.ZipFile | None = None,
-                 vehicle_stem: str = ""):
+                 vehicle_stem: str = "", *, recent_limit_bytes: int | None = None,
+                 shared: _SharedTextureWork | None = None):
         self.content_root = content_root
+        # 糸に分けた解析の、ほかの糸の読み手と分け合う覚え（無ければこの読み手だけの覚え）
+        self.shared = shared
+        if recent_limit_bytes is not None:
+            # 糸に分けた解析では、糸ごとに読み手を持つので、覚える量を分ける（結果は同じ。2026-11-23）
+            self.RECENT_LIMIT_BYTES = int(recent_limit_bytes)
         self.archive: zipfile.ZipFile | None = None
         self.means: dict[str, list[float] | None] = {}
         self.alpha_means: dict[str, tuple[list[float], float] | None] = {}
@@ -123,18 +271,54 @@ class _TextureReader:
         # 共有の部品（例：他の車の _library のペダル）は、別の車の車種固有 Texture を参照することがある
         # （Game:/Media/cars/<別の車>/textures/...）。参照の車名と同じ名前の原本ZIPがあれば、読み取り専用で開く。
         self.other_archives: dict[str, tuple[zipfile.ZipFile, dict[str, str]] | None] = {}
+        # 純正でないホイールは、車の ZIP でなく media/cars/_library/scene/wheels/<ホイール>.zip にある（ModelBin と
+        # その AO 等の画像）。名前ごとに 1 回だけ開き、close で閉じる。
+        self.wheel_archives: dict[str, tuple[zipfile.ZipFile, dict[str, str]] | None] = {}
+        # 切り抜き・織り目のマスクに使う、画像の 1 チャンネルの復号の結果（参照とチャンネルごと）
+        self.channels: dict[tuple[str, str], tuple[str, dict] | None] = {}
+        # 同じ画像を続けて読む（平均色 → 書き出し → 位置 など）ときに解凍し直さないよう、最近読んだ数枚を覚える
+        # （2026-11-22。大きすぎる物は覚えない）。位置（locate）と書き出しの名前（_export_texture_png）も覚える。
+        self._recent: "OrderedDict[str, bytes | None]" = OrderedDict()
+        self._recent_bytes = 0
+        self._locations: dict[str, dict | None] = {}
+        self._resolved: dict[str, str] = {}
+        self.exports: dict[tuple[str, str], str | None] = {}
+        # 画像の 1 チャンネルの (SHA-256, 最小の値)（切り抜きの有無の判定）と、読んだ画像の SHA-256
+        self.channel_facts: dict[tuple[str, str], tuple[str, int] | None] = {}
+        self.shas: dict[str, str] = {}
+        # 画像の R・G・B・A の度数分布（色の平均と、切り抜きの有無の判定に使う）
+        self.histograms: dict[str, tuple | None] = {}
+        if shared is not None:
+            self.histograms = shared.histograms
+            self.means, self.alpha_means, self.channels = shared.means, shared.alpha_means, shared.channels
+            self.channel_facts, self.shas, self.exports = shared.channel_facts, shared.shas, shared.exports
+            self._locations, self._resolved = shared.locations, shared.resolved
+
+    RECENT_LIMIT_BYTES = 96 * 1024 * 1024
+    RECENT_ITEM_BYTES = 32 * 1024 * 1024
 
     def _member(self, game_ref: str) -> tuple | None:
         """原本の参照を ("file", パス) か ("zip", ZipFile, 項目の名前) にする。無ければ None。"""
         relative = _safe_game_asset_relative(game_ref)
         direct = self.content_root / Path(relative)
-        if _scoped_is_file(direct):  # 準備の範囲の中では、同じ場所の有無を覚える（無いはずの直接のファイル）
+        # 準備の範囲の中では、同じ場所の有無を覚える（無いはずの直接のファイル）。先にフォルダーの有無を見る
+        # （フォルダーが無ければファイルも無い。画像ごとの stat が、フォルダーごとの 1 回になる。2026-11-28）
+        parent = direct.parent
+        if scoped_memo("is-dir", str(parent), parent.is_dir) and _scoped_is_file(direct):
             return ("file", direct)
         folded = relative.replace("\\", "/").casefold()
         if self.vehicle_prefix and folded.startswith(self.vehicle_prefix):
             member = self.vehicle_index.get(folded[len(self.vehicle_prefix):])
             return ("zip", self.vehicle_archive, member) if member else None
         parts = folded.split("/")
+        if len(parts) >= 7 and parts[:5] == ["media", "cars", "_library", "scene", "wheels"]:
+            # ホイールの ZIP の中の画像（Game:/Media/Cars/_library/scene/Wheels/<ホイール>/Textures/...）
+            wheel = self.wheel_archive(parts[5])
+            if wheel is None:
+                return None
+            archive, index = wheel
+            member = index.get("/".join(parts[6:]))
+            return ("zip", archive, member) if member else None
         if len(parts) >= 4 and parts[0] == "media" and parts[1] == "cars" and parts[2] != "_library":
             other = self._other_archive(parts[2])
             if other is None:
@@ -155,7 +339,7 @@ class _TextureReader:
         found = _strict_scoped_zip_member(self.archive, member)
         return ("zip", self.archive, found) if found else None
 
-    def read(self, game_ref: str) -> bytes | None:
+    def _load(self, game_ref: str) -> bytes | None:
         found = self._member(game_ref)
         if found is None:
             return None
@@ -163,19 +347,73 @@ class _TextureReader:
             return found[1].read_bytes()
         return found[1].read(found[2])
 
+    def _read_shared(self, game_ref: str, key: str) -> bytes | None:
+        """read の、覚えを糸どうしで分け合う形（同じ画像を読むのは 1 本の糸だけ。ほかの糸は待って同じ物を使う）。"""
+        shared = self.shared
+        with shared.guard:
+            if key in shared.recent:
+                shared.recent.move_to_end(key)
+                return shared.recent[key]
+        with shared.key_lock("read", key):
+            with shared.guard:
+                if key in shared.recent:
+                    shared.recent.move_to_end(key)
+                    return shared.recent[key]
+            data = self._load(game_ref)
+            size = len(data) if data is not None else 0
+            if size <= self.RECENT_ITEM_BYTES:
+                with shared.guard:
+                    shared.recent[key] = data
+                    shared.recent_bytes += size
+                    while shared.recent_bytes > shared.recent_limit_bytes and len(shared.recent) > 1:
+                        _old, dropped = shared.recent.popitem(last=False)
+                        shared.recent_bytes -= len(dropped) if dropped is not None else 0
+            return data
+
+    def read(self, game_ref: str) -> bytes | None:
+        key = game_ref.replace("\\", "/").casefold()
+        if self.shared is not None:
+            return self._read_shared(game_ref, key)
+        if key in self._recent:
+            self._recent.move_to_end(key)
+            return self._recent[key]
+        data = self._load(game_ref)
+        size = len(data) if data is not None else 0
+        if size <= self.RECENT_ITEM_BYTES:
+            self._recent[key] = data
+            self._recent_bytes += size
+            while self._recent_bytes > self.RECENT_LIMIT_BYTES and len(self._recent) > 1:
+                _old, dropped = self._recent.popitem(last=False)
+                self._recent_bytes -= len(dropped) if dropped is not None else 0
+        return data
+
+    def _resolved_path(self, path) -> str:
+        """str(Path(path).resolve())。同じ場所は 1 回だけ求める（Windows の resolve は 1 回 約 0.3 ミリ秒）。"""
+        text = str(path)
+        if text not in self._resolved:
+            self._resolved[text] = str(Path(path).resolve())
+        return self._resolved[text]
+
     def locate(self, game_ref: str) -> dict | None:
         """原本の参照の、ファイルか ZIP の中の位置（先頭からの位置・圧縮の方式・大きさ）。BC7 のまま渡す画像を、
-        Viewer のサーバーが ZIP を開かずに直接読むため（2026-11-20）。無ければ None。"""
-        found = self._member(game_ref)
-        if found is None:
-            return None
-        if found[0] == "file":
-            return {"file": str(Path(found[1]).resolve())}
-        archive, member = found[1], found[2]
-        info = archive.getinfo(member)
-        return {"archive": str(Path(archive.filename).resolve()), "offset": int(info.header_offset),
-                "method": int(info.compress_type), "compressed": int(info.compress_size),
-                "size": int(info.file_size)}
+        Viewer のサーバーが ZIP を開かずに直接読むため（2026-11-20）。無ければ None。
+        同じ参照の答えは覚えて写しを返す（2026-11-22）。"""
+        key = game_ref.replace("\\", "/").casefold()
+        if key not in self._locations:
+            found = self._member(game_ref)
+            if found is None:
+                location = None
+            elif found[0] == "file":
+                location = {"file": self._resolved_path(found[1])}
+            else:
+                archive, member = found[1], found[2]
+                info = archive.getinfo(member)
+                location = {"archive": self._resolved_path(archive.filename), "offset": int(info.header_offset),
+                            "method": int(info.compress_type), "compressed": int(info.compress_size),
+                            "size": int(info.file_size)}
+            self._locations[key] = location
+        location = self._locations[key]
+        return dict(location) if location is not None else None
 
     def _other_archive(self, car_folder: str) -> tuple[zipfile.ZipFile, dict[str, str]] | None:
         if car_folder in self.other_archives:
@@ -190,26 +428,60 @@ class _TextureReader:
         self.other_archives[car_folder] = found
         return found
 
+    def wheel_archive(self, wheel_folder: str) -> tuple[zipfile.ZipFile, dict[str, str]] | None:
+        """media/cars/_library/scene/wheels/<名前>.zip を読み取り専用で開く（名前は大文字・小文字を区別しない）。"""
+        key = wheel_folder.casefold()
+        if key in self.wheel_archives:
+            return self.wheel_archives[key]
+        found = None
+        folder = self.content_root / "media" / "cars" / "_library" / "scene" / "wheels"
+        if key and all(ch.isalnum() or ch in "_-" for ch in key) and folder.is_dir():
+            matches = [path for path in folder.glob("*.zip") if path.stem.casefold() == key]
+            if len(matches) == 1:
+                archive = _zip_file(matches[0])
+                found = (archive, {name.replace("\\", "/").casefold(): name for name in archive.namelist()})
+        self.wheel_archives[key] = found
+        return found
+
     def close(self) -> None:
-        for other in self.other_archives.values():
+        for other in list(self.other_archives.values()) + list(self.wheel_archives.values()):
             if other is not None:
                 other[0].close()
         self.other_archives.clear()
+        self.wheel_archives.clear()
         if self.archive is not None:
             self.archive.close()
             self.archive = None
 
 
 def _texture_mean_linear(reader: _TextureReader, game_ref: str) -> list[float] | None:
+    key = game_ref.replace("\\", "/").casefold()
+    if key in reader.means:
+        return reader.means[key]
+    with _working(reader, "mean", key):
+        return _texture_mean_linear_once(reader, game_ref, key)
+
+
+def _texture_mean_linear_once(reader: _TextureReader, game_ref: str, key: str) -> list[float] | None:
     from .fh6_swatch import decode_swatch_image
 
-    key = game_ref.replace("\\", "/").casefold()
     if key in reader.means:
         return reader.means[key]
     data = reader.read(game_ref)
     if data is None:
         reader.means[key] = None
         return None
+    # 自前の部品があれば、復号と R・G・B の度数分布を部品で求める（2026-11-22）。平均の計算（度数分布と線形の値の表の
+    # 積）は下と同じ numpy の式なので、値は同じ。部品が扱わない画像は下の処理（Pillow）。
+    histogram = _rgba_histogram(reader, game_ref, data)
+    if histogram is not None:
+        import numpy as np
+        counts, width, height, _bands = histogram
+        table = _srgb_to_linear_table()
+        count = width * height
+        reader.means[key] = [float(np.array(counts[256 * channel:256 * channel + 256], dtype=np.int64) @ table) / count
+                             for channel in range(3)]
+        return reader.means[key]
     image, meta = decode_swatch_image(data)
     if image is None:
         return None
@@ -238,19 +510,16 @@ def _shader_color_default(content_root: Path, family: str, parameter: str,
     if key in cache:
         return cache[key]
     cache[key] = None
-    shaders = content_root / "media" / "cars" / "_library" / "shaders" / (family + ".zip")
-    if not family or not shaders.is_file():
+    raw = _shader_dfpr_raw(content_root, family)
+    if raw is None:
         return None
-    with zipfile.ZipFile(shaders) as archive:
-        members = [n for n in archive.namelist() if n.casefold().endswith(".shaderbin")]
-        if len(members) != 1:
-            return None
-        shader = archive.read(members[0])
-    dfpr = [b for b in wm._parse_blobs(shader) if b.tag == 0x44465052 and (b.major, b.minor) == (2, 1)]
-    if len(dfpr) != 1:
-        return None
-    raw = bytes(dfpr[0].data)
     target = zlib.crc32(parameter.encode("ascii"))
+    # 自前の部品があれば、記録を部品で読む（同じ探し方。2026-11-22）。読めない記録があれば下の処理で読み直す。
+    from . import native_material
+    done, value = native_material.dfpr_color(raw, target)
+    if done:
+        cache[key] = value
+        return value
     try:
         count_bytes, pos = _take(raw, 0, 2)
         for _ in range(struct.unpack("<H", count_bytes)[0]):
@@ -286,6 +555,25 @@ def _shader_color_default(content_root: Path, family: str, parameter: str,
     return None
 
 
+# 読んだ MTPR の一覧（中身 → 一覧）。親の MaterialBin の MTPR は多くの材質で同じ（2026-11-23）
+_MTPR_MEMO: "OrderedDict[bytes, list[dict]]" = OrderedDict()
+_MTPR_MEMO_LIMIT = 256
+_MTPR_LOCK = threading.Lock()
+
+
+def _copy_mtpr_rows(rows: list[dict]) -> list[dict]:
+    """MTPR の一覧の写し（値の一覧・辞書も写す。呼び出し側が変えても覚えた物は変わらない）。"""
+    out = []
+    for row in rows:
+        value = row.get('value')
+        if isinstance(value, list):
+            value = list(value)
+        elif isinstance(value, dict):
+            value = dict(value)
+        out.append({**row, 'value': value})
+    return out
+
+
 def _read_parameters_tolerant(raw: bytes) -> list[dict]:
     """MTPRの値を読む。Texture2Dの参照は読み飛ばし、参照先の範囲は検査しない（値として使わない）。
 
@@ -293,7 +581,27 @@ def _read_parameters_tolerant(raw: bytes) -> list[dict]:
     cars/_library/textures 以外だと停止する。ランプの発光部（car_standard_emissive）は光り方の
     Textureを車種や汎用ライブラリから参照するため、色合い（BaseColor_TintColorParam）まで読めなかった。
     ここでは色・数値だけを使い、Textureの参照は使わない。未知の型は停止する（推測しない）。
+    自前の部品があれば部品で読む（同じ一覧。2026-11-22）。形式の誤りは下の処理がエラーを出す。
     """
+    from . import native_material
+    if isinstance(raw, (bytes, bytearray)):
+        # 同じ MTPR（親の MaterialBin は多くの材質で同じ）は読んだ一覧を覚え、写しを返す（1 台で 739 回呼んで
+        # いた部品の呼び出しをまとめる。2026-11-23）
+        key = bytes(raw)
+        with _MTPR_LOCK:
+            found = _MTPR_MEMO.get(key)
+            if found is not None:
+                _MTPR_MEMO.move_to_end(key)
+        if found is not None:
+            return _copy_mtpr_rows(found)
+        fast = native_material.mtpr_records(raw, strict=False)
+        if fast is not None:
+            with _MTPR_LOCK:
+                _MTPR_MEMO[key] = _copy_mtpr_rows(fast)
+                _MTPR_MEMO.move_to_end(key)
+                while len(_MTPR_MEMO) > _MTPR_MEMO_LIMIT:
+                    _MTPR_MEMO.popitem(last=False)
+            return fast
     from .source_tire_shader_binding import _length7, _take
 
     count = raw[0] if raw else 0
@@ -364,28 +672,57 @@ def _layer_overrides_tolerant(effective: dict, names: dict[str, str], blobs: lis
 
 def _texture_rgba_means(reader: _TextureReader, game_ref: str) -> tuple[list[float], float] | None:
     """Textureの平均（線形RGB、透明度で重み付け）と平均の不透明度。"""
-    import io
-    from .fh6_swatch import read_swatch_surface, _dx10_dds
-
     key = game_ref.replace("\\", "/").casefold()
+    # 覚えを見るのも鍵の中で行う（求めている途中の「まだ無い」の印を、ほかの糸が答えとして読まないように）
+    with _working(reader, "alpha-mean", key):
+        return _texture_rgba_means_once(reader, game_ref, key)
+
+
+def _texture_rgba_means_once(reader: _TextureReader, game_ref: str, key: str) -> tuple[list[float], float] | None:
+    from .fh6_swatch import read_swatch_surface
+
     if key in reader.alpha_means:
         return reader.alpha_means[key]
-    reader.alpha_means[key] = None
     data = reader.read(game_ref)
     if data is None:
+        reader.alpha_means[key] = None
         return None
-    from PIL import Image
+    from . import native_swatch
+    # 自前の部品があれば、復号しながら部品で平均を求める（2026-11-28。画素を Python のバイト列・numpy の配列に
+    # しない）。式は下の _alpha_weighted_means と同じで、足す順だけが違う（値の違いは浮動小数の最後の桁の程度）。
+    found = native_swatch.alpha_weighted_means(data, _srgb_to_linear_table_native())
+    if found is not native_swatch.UNHANDLED:
+        reader.alpha_means[key] = found
+        return found
+    reader.alpha_means[key] = None
+    # 部品が扱わない画像：復号（法線にしない RGBA。下の DDS の対応と同じ形式だけ）を部品で行い（2026-11-22）、
+    # 平均は numpy の式。
+    decoded = native_swatch.decode_pixels(data, "RGBA", normals=False, encodings=_RGBA_MEAN_ENCODINGS)
+    if decoded is not None:
+        import numpy as np
+        rgba = np.frombuffer(decoded[3], dtype=np.uint8).reshape(-1, 4)
+        return _alpha_weighted_means(reader, key, rgba)
     surface = read_swatch_surface(data)
-    pixels = surface.pop("pixels", None)
-    dxgi = {0: 80, 3: 80, 4: 81, 9: 98, 13: 28}.get(int(surface.get("encoding") or -1))
-    if not surface.get("supported_bundle") or not pixels or dxgi is None or int(surface.get("tiled_flag") or 0):
+    if (not surface.get("supported_bundle") or not surface.get("pixels") or int(surface.get("tiled_flag") or 0)
+            or int(surface.get("encoding") if surface.get("encoding") is not None else -1) not in _RGBA_MEAN_ENCODINGS):
         return None
-    try:
-        with Image.open(io.BytesIO(_dx10_dds(int(surface["width"]), int(surface["height"]), pixels, dxgi))) as opened:
-            import numpy as np
-            rgba = np.asarray(opened.convert("RGBA"), dtype=np.uint8).reshape(-1, 4)
-    except Exception:  # noqa: BLE001
+    # 部品が無いとき：fh6_swatch の復号（形式の表は 1 つ。0 は BC1。Pillow が開けない R8・符号つきの BC4 も読む）
+    from .fh6_swatch import decode_swatch_image
+    image, _meta = decode_swatch_image(data, mode="RGBA")
+    if image is None:
         return None
+    import numpy as np
+    rgba = np.asarray(image.convert("RGBA"), dtype=np.uint8).reshape(-1, 4)
+    return _alpha_weighted_means(reader, key, rgba)
+
+
+# 透明度で重みを付けた平均を求める形式（法線の BC5 を除く全部。2026-11-29 に 0 を BC1 に直し、2・4・19 を足した）
+_RGBA_MEAN_ENCODINGS = frozenset({0, 2, 3, 4, 9, 13, 19})
+
+
+def _alpha_weighted_means(reader: _TextureReader, key: str, rgba) -> tuple[list[float], float] | None:
+    """RGBA の画素（numpy の 画素数 × 4）の、透明度で重み付けした線形の平均と、平均の不透明度。"""
+    import numpy as np
     if not len(rgba):
         return None
     weight = int(rgba[:, 3].sum(dtype=np.int64)) / 255.0
@@ -407,11 +744,15 @@ TEXTURE_MAX_SIZE = 512
 # 以前は縮めた PNG にしていた）。
 BC7_PASSTHROUGH_SUFFIX = ".bc7"
 _BC7_ENCODING = 9
-# ゲームの画像の形（swatch の encoding）と、Viewer へそのまま渡すときの名前・4×4 の塊のバイト数（RGBA8 は塊なし）。
-# encoding 3 は BC4（1 チャンネル。fh6_swatch の DXGI 80）。
+# ゲームの画像の形（swatch の encoding）と、Viewer へそのまま渡すときの名前・4×4 の塊のバイト数（塊でない形は None）。
+# encoding 3 は BC4（1 チャンネル。DXGI 80）、0 は BC1（71。2026-11-29 まで BC4 と取り違えていた）、2 は BC3（77）、
+# 19 は非圧縮の R8（61）。符号つきの BC4（4）は渡さない（今までどおり PNG）。
 _BC4_ENCODING = 3
 _RGBA8_ENCODING = 13
-_PASSTHROUGH_FORMATS = {_BC7_ENCODING: ("bc7", 16), _BC4_ENCODING: ("bc4", 8), _RGBA8_ENCODING: ("rgba8", None)}
+_PASSTHROUGH_FORMATS = {_BC7_ENCODING: ("bc7", 16), _BC4_ENCODING: ("bc4", 8), _RGBA8_ENCODING: ("rgba8", None),
+                        0: ("bc1", 8), 2: ("bc3", 16), 19: ("r8", None)}
+# 塊でない形の 1 画素のバイト数（一番上の段だけを渡す）
+_PASSTHROUGH_PIXEL_BYTES = {"rgba8": 4, "r8": 1}
 # ラベルの元の画像の大きさの上限（Viewer の GPU の画像の大きさの上限より小さく）
 LABEL_PART_MAX_SIZE = 4096
 
@@ -459,7 +800,8 @@ def bc7_passthrough_surface(data: bytes) -> tuple[int, int, bytes] | None:
 
 def passthrough_part_surface(data: bytes) -> dict | None:
     """ラベルの元の画像 1 枚を、ゲームの形のまま Viewer へ渡せるなら {format, width, height, pixels}。
-    BC7・BC4 は 1×1 までの全段、RGBA8 は一番上の段。ほかの形・並べ替えあり・段が欠けている・大きすぎれば None。"""
+    BC7・BC4・BC1・BC3 は 1×1 までの全段、RGBA8・R8 は一番上の段。ほかの形・並べ替えあり・段が欠けている・
+    大きすぎれば None。"""
     from .fh6_swatch import read_swatch_surface
     surface = read_swatch_surface(data)
     pixels = surface.get("pixels")
@@ -475,7 +817,7 @@ def passthrough_part_surface(data: bytes) -> dict | None:
         if len(pixels) != chain_bytes(width, height, block_bytes):
             return None
         return {"format": name, "width": width, "height": height, "pixels": bytes(pixels)}
-    size = width * height * 4
+    size = width * height * _PASSTHROUGH_PIXEL_BYTES[name]
     if len(pixels) < size:
         return None
     return {"format": name, "width": width, "height": height, "pixels": bytes(pixels[:size])}
@@ -485,41 +827,56 @@ def _export_texture_png(reader: _TextureReader, game_ref: str, output_dir: Path 
     """原本のベースカラーTextureをPNG（最大512px、sRGBのまま）で書き出し、ファイル名（原本SHA256）を返す。"""
     if output_dir is None:
         return None
+    # 同じ読み手・同じ参照の答えは覚える（2026-11-22。材質ごとに同じ画像を解凍して SHA-256 を求め直していた）
+    exports = getattr(reader, "exports", None)
+    memo_key = (game_ref.replace("\\", "/").casefold(), str(output_dir))
+    if exports is not None and memo_key in exports:
+        return exports[memo_key]
+    name = _export_texture_png_uncached(reader, game_ref, output_dir)
+    if exports is not None:
+        exports[memo_key] = name
+    return name
+
+
+def _export_texture_png_uncached(reader: _TextureReader, game_ref: str, output_dir: Path) -> str | None:
     from .fh6_swatch import decode_swatch_image
 
     data = reader.read(game_ref)
     if data is None:
         return None
-    digest = hashlib.sha256(data).hexdigest()
-    name = digest + ".png"
+    digest = _ref_sha(reader, game_ref, data)
+    # 形式 0（BC1）の画像の PNG は、BC4 と取り違えていた頃の PNG と名前を分ける（fh6_swatch.decode_revision）
+    revision = decode_revision(data)
+    name = (hashlib.sha256(revision + digest.encode("ascii")).hexdigest() if revision else digest) + ".png"
     target = output_dir / name
-    if bc7_passthrough_surface(data) is not None:
-        # 透明度は見ない：この画像（ベースカラー）を貼る材質は、Viewer では常に不透明で描く（透明にするのは
-        # ラベルの記録だけで、ラベルは下の PNG の書き出し）。不透明の材質では、画像の透明度は描く色に効かない
-        # （Three.js は不透明の材質の透明度を 1 にする。PNG も透明度を捨てていた）。
-        # 以前の版が書いた同じ画像の PNG は、もう使わないので消す（参照する古い解析は作り直される）
-        try:
-            if target.is_file() and not target.is_symlink():
-                target.unlink()
-        except OSError:
-            pass
-        return digest + BC7_PASSTHROUGH_SUFFIX
-    if target.is_file():
+    with _target_lock(target):
+        if bc7_passthrough_surface(data) is not None:
+            # 透明度は見ない：この画像（ベースカラー）を貼る材質は、Viewer では常に不透明で描く（透明にするのは
+            # ラベルの記録だけで、ラベルは下の PNG の書き出し）。不透明の材質では、画像の透明度は描く色に効かない
+            # （Three.js は不透明の材質の透明度を 1 にする。PNG も透明度を捨てていた）。
+            # 以前の版が書いた同じ画像の PNG は、もう使わないので消す（参照する古い解析は作り直される）
+            try:
+                if target.is_file() and not target.is_symlink():
+                    target.unlink()
+            except OSError:
+                pass
+            return digest + BC7_PASSTHROUGH_SUFFIX
+        if target.is_file():
+            return name
+        image, _meta = decode_swatch_image(data)
+        if image is None:
+            return None
+        image = image.convert("RGB")
+        if max(image.size) > TEXTURE_MAX_SIZE:
+            from PIL import Image
+            scale = TEXTURE_MAX_SIZE / max(image.size)
+            image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                                 Image.LANCZOS)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(".png.tmp")
+        image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
+        temporary.replace(target)
         return name
-    image, _meta = decode_swatch_image(data)
-    if image is None:
-        return None
-    image = image.convert("RGB")
-    if max(image.size) > TEXTURE_MAX_SIZE:
-        from PIL import Image
-        scale = TEXTURE_MAX_SIZE / max(image.size)
-        image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
-                             Image.LANCZOS)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".png.tmp")
-    image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
-    temporary.replace(target)
-    return name
 
 
 # 純正の模様の板（工場のステッカー、原本の材質 livery_sticker.materialbin・シェーダー car_livery）の画像。
@@ -542,23 +899,24 @@ def _export_factory_livery_png(reader: _TextureReader, game_ref: str, output_dir
     data = reader.read(game_ref)
     if data is None:
         return None
-    name = hashlib.sha256(b"lo4fh6-factory-livery-rgba\0" + data).hexdigest() + ".png"
+    name = hashlib.sha256(b"lo4fh6-factory-livery-rgba\0" + decode_revision(data) + data).hexdigest() + ".png"
     target = output_dir / name
-    if target.is_file():
+    with _target_lock(target):
+        if target.is_file():
+            return name
+        image, _meta = decode_swatch_image(data, mode="RGBA")
+        if image is None:
+            return None
+        if max(image.size) > FACTORY_LIVERY_TEXTURE_MAX_SIZE:
+            from PIL import Image
+            scale = FACTORY_LIVERY_TEXTURE_MAX_SIZE / max(image.size)
+            image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                                 Image.LANCZOS)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(".png.tmp")
+        image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
+        temporary.replace(target)
         return name
-    image, _meta = decode_swatch_image(data, mode="RGBA")
-    if image is None:
-        return None
-    if max(image.size) > FACTORY_LIVERY_TEXTURE_MAX_SIZE:
-        from PIL import Image
-        scale = FACTORY_LIVERY_TEXTURE_MAX_SIZE / max(image.size)
-        image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
-                             Image.LANCZOS)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".png.tmp")
-    image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
-    temporary.replace(target)
-    return name
 
 
 def _factory_livery_record(runtime: dict, reader: _TextureReader, entry: str, material_id: int, mati_sha: str,
@@ -601,7 +959,7 @@ LABEL_PASSTHROUGH_SUFFIX = ".label"
 
 
 def _label_key(base_data: bytes | None, alpha_data: bytes | None, override_linear: list[float] | None) -> str:
-    key = hashlib.sha256()
+    key = hashlib.sha256(decode_revision(base_data, alpha_data))
     for part in (base_data or b"", b"|", alpha_data or b"", b"|", repr(override_linear).encode("ascii")):
         key.update(part)
     return key.hexdigest()
@@ -662,16 +1020,17 @@ def _export_label_texture_png(reader: _TextureReader, base_ref: str | None, alph
         return None
     name = _label_key(base_data, alpha_data, override_linear) + ".png"
     target = output_dir / name
-    if target.is_file():
+    with _target_lock(target):
+        if target.is_file():
+            return name
+        image = compose_label_image(base_data, alpha_data, label_override_srgb8(override_linear))
+        if image is None:
+            return None
+        output_dir.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(".png.tmp")
+        image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
+        temporary.replace(target)
         return name
-    image = compose_label_image(base_data, alpha_data, label_override_srgb8(override_linear))
-    if image is None:
-        return None
-    output_dir.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(".png.tmp")
-    image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
-    temporary.replace(target)
-    return name
 
 
 def _label_passthrough(reader: _TextureReader, base_ref: str | None, alpha_ref: str | None,
@@ -693,11 +1052,11 @@ def _label_passthrough(reader: _TextureReader, base_ref: str | None, alpha_ref: 
         if data is None:
             continue
         surface = passthrough_part_surface(data)
-        # 色の画像は BC7 か RGBA8 だけ（1 チャンネルの BC4 の色の画像は、灰色の sRGB の扱いを PNG と合わせられないので
-        # PNG にする。実原本の 40 台では無かった）
-        if surface is None or (part == "base" and surface["format"] == "bc4"):
+        # 色の画像は BC7・BC1・BC3・RGBA8 だけ（1 チャンネルの BC4・R8 の色の画像は、灰色の sRGB の扱いを PNG と
+        # 合わせられないので PNG にする。実原本の 40 台では無かった）
+        if surface is None or (part == "base" and surface["format"] in ("bc4", "r8")):
             return None
-        entry = {"ref": ref, "sha256": _sha(data), "format": surface["format"],
+        entry = {"ref": ref, "sha256": _ref_sha(reader, ref, data), "format": surface["format"],
                  "width": surface["width"], "height": surface["height"]}
         location = reader.locate(ref)
         if location is not None:
@@ -715,6 +1074,61 @@ def _label_passthrough(reader: _TextureReader, base_ref: str | None, alpha_ref: 
     return {"file": key + LABEL_PASSTHROUGH_SUFFIX,
             "label": {"width": width, "height": height,
                       "override_srgb8": label_override_srgb8(override_linear), "parts": parts}}
+
+
+def _license_plate_fields(reader: _TextureReader, content_root: Path, family: str, runtime: dict, mati_data: bytes,
+                          vehicle_archive: Path, effective: dict, output_dir: Path | None) -> dict:
+    """ナンバーの板の原本の画像（license_plate の説明）。地の板は DiffuseATexture を UV0 で、字の板はさらに
+    NormalTexture と、CH1MaskTexture の R で形を抜く切り抜き、下の段の字の升の並び（plate_characters）を足す。
+
+    参照は MatI → 親の MaterialBin（_material_source）の MTPR、名前は ShaderBin の名前の表。字の画像が日本の並びで
+    ない字の板は、字を選べない（UV0 がどの欄も升 0 を指す）ので画像を貼らない。書き出せなければ空。
+    """
+    from . import license_plate as lp
+    from .material_runtime import decode_material_texture_override
+    if output_dir is None:
+        return {}
+    try:
+        names = _shader_parameter_names(content_root, family)
+        base_data, _ = _material_source(content_root, str(runtime.get("resolved_material_path") or ""),
+                                        vehicle_archive)
+        refs = lp.texture_refs(names, [base_data, mati_data], decode_material_texture_override)
+    except Exception:  # noqa: BLE001  参照を読めなければ地の色だけ（推測しない）
+        return {}
+    diffuse = refs.get(lp.DIFFUSE_PARAMETER)
+    characters = lp.plate_characters(diffuse) if family == lp.ATLAS_FAMILY else None
+    if family == lp.ATLAS_FAMILY and characters is None:
+        return {}
+    entry = _texture_entry(reader, diffuse, output_dir)
+    if entry is None:
+        return {}
+    fields: dict = {
+        "texture": {**entry, "uv_channel": 0, "repeat": [1.0, 1.0], "tint_rgba_hex": "#ffffffff",
+                    "source_texture": diffuse, "source_parameter": lp.DIFFUSE_PARAMETER},
+        # サーバーが BC7 のまま渡す画像の原本を引く参照（_body_trim_bc7_refs）
+        "base_color_texture": diffuse,
+        "method": "license-plate-original-textures", "approximation": None,
+    }
+    # 凹凸（NormalTexture）は字の板だけ。地の板の plate_jpn_base_nrml は平らな所の値が (195,195,212)（XY が 0.53 ずつ
+    # 傾いた向き）で、そのまま法線にすると地が暗い灰色になった（2026-11-29、Car 3359 の後ろ）。値の意味（符号付きの
+    # 形式か、別の用途か）が分かるまで使わない。字の板の plate_jpn_atlas_nrml は平らな所が (127,127,255)。
+    normal = (_part_png_entry(reader, refs.get(lp.NORMAL_PARAMETER), output_dir, "normal")
+              if family == lp.ATLAS_FAMILY else None)
+    if normal is not None:
+        fields["normal_texture"] = {**normal, "uv_channel": 0, "repeat": [1.0, 1.0], "intensity": 1.0}
+    if family == lp.ATLAS_FAMILY:
+        mask = None
+        if (effective.get(lp.MASK_SWITCH) or {}).get("value") is True:
+            mask = _mask_entry(reader, refs.get(lp.MASK_PARAMETER), "R", output_dir, require_alpha=True)
+        if mask is None:
+            # 形を抜けなければ、字の升の地（白）が四角く写るので貼らない
+            return {}
+        fields.update({
+            "alpha_texture": {**mask, "uv_channel": 0, "repeat": [1.0, 1.0], "source_parameter": lp.MASK_PARAMETER},
+            "alpha_mode": "cutout", "alpha_mode_parameter": lp.MASK_SWITCH, "alpha_cutoff": 0.5,
+            "plate_characters": characters,
+        })
+    return fields
 
 
 def _parameter_rgb(effective: dict, name: str) -> list[float] | None:
@@ -749,25 +1163,132 @@ def _member_blobs(archive: zipfile.ZipFile, member: str) -> list:
     filename = getattr(archive, "filename", None)
     if not (isinstance(filename, str) and filename):
         return wm._parse_blobs(archive.read(member))
+    # 展開した中身は、同じ範囲で車体の変換が展開した物を使う（shared_member_bytes。2026-11-23）
+    from .material_runtime import shared_member_bytes
     return scoped_memo("modelbin_blobs", (str(Path(filename).absolute()), member),
-                       lambda: wm._parse_blobs(archive.read(member)))
+                       lambda: wm._parse_blobs(shared_member_bytes(filename, member, lambda: archive.read(member))))
+
+
+_WHEEL_MODELBIN = re.compile(r"(?:.*/)?scene/wheels/(?:[^/]+/)?([a-z0-9_-]+?)_wheel[a-z]{0,2}\.modelbin")
+
+
+def _wheel_modelbin(reader: _TextureReader, entry: str) -> tuple[zipfile.ZipFile, str] | None:
+    """車の ZIP に無いホイールの ModelBin を、ホイールの ZIP（media/cars/_library/scene/wheels/<名前>.zip）から探す。
+
+    名前は ModelBin の名前の _Wheel の前（例：5ZI_5ZRCopse_WheelLF.modelbin → 5ZI_5ZRCopse.zip）。ZIP の中で
+    同じ名前の ModelBin が 1 つだけのときに使う。
+    """
+    folded = entry.replace("\\", "/").casefold()
+    match = _WHEEL_MODELBIN.fullmatch(folded)
+    if match is None:
+        return None
+    wheel = reader.wheel_archive(match.group(1))
+    if wheel is None:
+        return None
+    archive, index = wheel
+    name = folded.rsplit("/", 1)[-1]
+    members = [member for key, member in index.items() if key.rsplit("/", 1)[-1] == name]
+    return (archive, members[0]) if len(members) == 1 else None
 
 
 def _resolve(archive: zipfile.ZipFile, index: dict[str, str], entry: str, material_id: int,
              mati_sha: str, content_root: Path, vehicle_archive: Path,
              reader: _TextureReader,
              shader_defaults: dict | None = None,
-             texture_output_dir: Path | None = None) -> tuple[dict | None, str]:
+             texture_output_dir: Path | None = None,
+             override_data: bytes | None = None) -> tuple[dict | None, str]:
+    """材質 1 つの記録（_resolve_base）に、部品の材質の値（part_material_fields）を足す。
+
+    override_data は、その材質を Carbin の置き場所で差し替える MaterialBin の Bundle（carbin_overrides_for_glb）。
+    """
+    shader_defaults = shader_defaults if shader_defaults is not None else {}
+    context: dict = {"entry": entry, "material_id": material_id, "mati_sha": mati_sha}
+    record, reason = _resolve_base(archive, index, entry, material_id, mati_sha, content_root, vehicle_archive,
+                                   reader, shader_defaults, texture_output_dir, context, override_data=override_data)
+    if record is not None and override_data is not None:
+        record = dict(record, carbin_material_override_sha256=_sha(override_data))
+    try:
+        return _add_part_material_fields(dict(record) if record is not None else None, reason, context, reader,
+                                         content_root, shader_defaults, texture_output_dir)
+    except Exception:  # noqa: BLE001  足す値を決められなくても、今までの記録はそのまま使う
+        return record, reason
+
+
+def _label_shader_default_color(content_root: Path, effective: dict, textures: dict, reader: _TextureReader,
+                                shader_defaults: dict) -> tuple[list[float], list[float] | None, str | None] | None:
+    """色を決められなかったラベルの色を、ShaderBin の既定で決める。(色, 上書きの色, ベースカラーの画像の参照) か None。
+
+    上書きの印・上書きの色・ベースカラーの画像は、MatI・MaterialBin にあればその値、無ければ ShaderBin の既定。
+    """
+    defaults, default_textures = _shader_defaults_all(content_root, "car_label", shader_defaults)
+    switch = (effective.get("BaseColorOverrideSwitchBool") or {}).get("value")
+    if not isinstance(switch, bool):
+        switch = defaults.get("BaseColorOverrideSwitchBool")
+    if switch is True:
+        color = _parameter_rgb(effective, "BaseColor_OverrideColorParam")
+        if color is None:
+            value = defaults.get("BaseColor_OverrideColorParam")
+            color = ([float(v) for v in value[:3]] if isinstance(value, list) and len(value) >= 3
+                     and all(isinstance(v, (int, float)) for v in value[:3]) else None)
+        return (color, color, None) if color is not None else None
+    if switch is False:
+        base_ref = textures.get("BaseColorAlpha_Texture") or default_textures.get("BaseColorAlpha_Texture")
+        means = _texture_rgba_means(reader, base_ref) if base_ref else None
+        return (means[0], None, base_ref) if means is not None else None
+    return None
+
+
+# 色を塗る板（car_tinthack。specialcase/tintplanehack。ボンネットの裏の板等）の色の引数（2026-11-29）。
+# 画像を持たない材質で、色は ColorColorParam（線形）。ColorListSwitchBool が真なら色の一覧（ColorListColorParam）を掛ける。
+TINT_PLANE_FAMILY = "car_tinthack"
+
+
+def _tint_plane_color(content_root: Path, effective: dict, shader_defaults: dict) -> list[float] | None:
+    defaults, _textures = _shader_defaults_all(content_root, TINT_PLANE_FAMILY, shader_defaults)
+
+    def value(name: str):
+        found = (effective.get(name) or {}).get("value")
+        return found if found is not None else defaults.get(name)
+
+    color = value("ColorColorParam")
+    if not (isinstance(color, list) and len(color) >= 3 and all(isinstance(v, (int, float)) for v in color[:3])):
+        return None
+    rgb = [max(0.0, float(v)) for v in color[:3]]
+    tint = value("ColorListColorParam")
+    if value("ColorListSwitchBool") is True and isinstance(tint, list) and len(tint) >= 3:
+        rgb = [rgb[i] * max(0.0, float(tint[i])) for i in range(3)]
+    return rgb
+
+
+def _resolve_base(archive: zipfile.ZipFile, index: dict[str, str], entry: str, material_id: int,
+                  mati_sha: str, content_root: Path, vehicle_archive: Path,
+                  reader: _TextureReader,
+                  shader_defaults: dict | None = None,
+                  texture_output_dir: Path | None = None,
+                  context: dict | None = None,
+                  override_data: bytes | None = None) -> tuple[dict | None, str]:
+    context = context if context is not None else {}
     member = index.get(entry.replace("\\", "/").casefold())
+    source_archive = archive
     if member is None:
-        return None, "source-modelbin-not-in-vehicle-archive"
-    blobs = [b for b in _member_blobs(archive, member)
+        wheel = _wheel_modelbin(reader, entry)
+        if wheel is None:
+            return None, "source-modelbin-not-in-vehicle-archive"
+        source_archive, member = wheel
+    blobs = [b for b in _member_blobs(source_archive, member)
              if b.tag == 0x4D617449 and b.identifier == material_id]
     if len(blobs) != 1:
         return None, "source-mati-missing-or-ambiguous"
     data = bytes(blobs[0].data)
     if _sha(data) != mati_sha:
         return None, "source-mati-sha-mismatch"
+    # Carbin の置き場所の上書き：ModelBin の MatI の値の上に上書きの値を重ねる（親の MaterialBin が同じとき）。
+    # 親が違えば上書きの材質だけを使う。外部製品（参照のみ）：参照製品の部品の材質の上書きの重ね方。
+    under: list = []
+    if override_data is not None:
+        if _carbin_override_parent(override_data) == _carbin_override_parent(data):
+            under = _mtpr_blobs(data)
+        data = override_data
     runtime = inspect_embedded_material_instance_runtime(
         content_root, data, material_label=str(material_id), vehicle_archive=vehicle_archive,
         include_texture_assets=False)
@@ -777,11 +1298,12 @@ def _resolve(archive: zipfile.ZipFile, index: dict[str, str], entry: str, materi
     if family == FACTORY_LIVERY_FAMILY:
         return _factory_livery_record(runtime, reader, entry, material_id, mati_sha, texture_output_dir)
     effective = dict(runtime.get("effective_focus") or {})
+    context.update({"runtime": runtime, "family": family, "effective": effective, "layered": False})
     try:
         names = _shader_parameter_names(content_root, family)
         base_data, _ = _material_source(
             content_root, str(runtime.get("resolved_material_path") or ""), vehicle_archive)
-        blobs = _mtpr_blobs(base_data) + _mtpr_blobs(data)
+        blobs = _mtpr_blobs(base_data) + under + _mtpr_blobs(data)
         layered = dict(effective)
         try:
             _layer_overrides(layered, names, blobs)
@@ -792,6 +1314,7 @@ def _resolve(archive: zipfile.ZipFile, index: dict[str, str], entry: str, materi
             layered = dict(effective)
             _layer_overrides_tolerant(layered, names, blobs)
         effective = layered
+        context.update({"effective": effective, "layered": True})
     except Exception:  # noqa: BLE001  原本の読取に失敗したら補わない（推測しない）
         if not family.startswith(GLASS_FAMILY_PREFIX):
             return None, "material-parameter-layering-failed"
@@ -848,7 +1371,19 @@ def _resolve(archive: zipfile.ZipFile, index: dict[str, str], entry: str, materi
         if color is None and base is not None:
             color = base[0]
         if color is None:
-            return None, "label-color-unavailable"
+            # MatI・MaterialBin に色も色の画像も無いラベル（全件で 147 材質。多くはエンジン等の浮き彫りの金属の記号
+            # label_metallic_ch1）は、ShaderBin の既定で決める（2026-11-29）。上書きの印（BaseColorOverrideSwitchBool、
+            # 既定は真）が真なら上書きの色（BaseColor_OverrideColorParam、既定は線形 0.578 の灰色）、偽ならベースカラーの
+            # 画像の既定（flat_texture_white。白一色）。形は割り当てられた Alpha_Texture（記号の形）で抜く。
+            fallback = _label_shader_default_color(content_root, effective, textures, reader,
+                                                   shader_defaults if shader_defaults is not None else {})
+            if fallback is None:
+                return None, "label-color-unavailable"
+            color, override_color, base_ref = fallback
+            if base_ref:
+                textures = {**textures, "BaseColorAlpha_Texture": base_ref}
+                base = _texture_rgba_means(reader, base_ref)
+            record["label_color_source"] = "shaderbin-dfpr-default"
         # 不透明度：Alpha_Textureの輝度の平均（白一色なら1）× ベースカラーTextureのα平均。
         opacity = 1.0
         if alpha is not None:
@@ -894,6 +1429,11 @@ def _resolve(archive: zipfile.ZipFile, index: dict[str, str], entry: str, materi
         record.update({"rgba_hex": _hex_from_linear(mean), "method": "carbon-weave-tint-mean",
                        "approximation": "carbon-weave-not-drawn"})
         return record, ""
+    if family == TINT_PLANE_FAMILY:
+        color = _tint_plane_color(content_root, effective, shader_defaults if shader_defaults is not None else {})
+        if color is not None:
+            record.update({"rgba_hex": _hex_from_linear(color), "method": "tint-plane-color"})
+            return record, ""
     if family == "car_reflector":
         color = _parameter_rgb(effective, "BaseColorColorParam") or _shader_color_default(
             content_root, family, "BaseColorColorParam", shader_defaults if shader_defaults is not None else {})
@@ -912,6 +1452,9 @@ def _resolve(archive: zipfile.ZipFile, index: dict[str, str], entry: str, materi
             rgb = "".join(f"{round(_linear_to_srgb(max(0.0, float(v))) * 255):02x}" for v in retro[:3])
             record.update({"rgba_hex": f"#{rgb}ff", "method": "license-plate-retro-diffuse",
                            "approximation": "plate-characters-not-drawn"})
+            # 原本の画像（地の「日本301」・下の段の字）を貼る（2026-11-29）。画像を出せなければ地の色だけのまま。
+            record.update(_license_plate_fields(reader, content_root, family, runtime, data, vehicle_archive,
+                                                effective, texture_output_dir))
             return record, ""
         return None, "license-plate-color-unavailable"
     paint = material_defined_paint_color(effective, family)
@@ -927,6 +1470,15 @@ def _resolve(archive: zipfile.ZipFile, index: dict[str, str], entry: str, materi
         tint_source = "shaderbin-dfpr-default"
     if not isinstance(tint, list) or len(tint) < 3 or not all(isinstance(v, (int, float)) for v in tint[:3]):
         return None, "no-base-color-tint"
+    # 材質の値（ShaderBin の既定 → MatI・MaterialBin の上書き）。色の明るさの倍率・画像の繰り返し・向きに使う
+    defaults, _default_textures = _shader_defaults_all(
+        content_root, family, shader_defaults if shader_defaults is not None else {})
+    part_values = {**defaults, **{name: item.get("value") for name, item in effective.items()
+                                  if isinstance(item, dict)}}
+    # 色の明るさ（BaseColor_TintMultiplier_floatVal。car_standard 系。2026-11-29）：色合いに掛ける
+    multiplier = pmf.tint_multiplier(part_values, family)
+    tint_raw = [float(v) for v in tint[:3]]
+    tint = [v * multiplier for v in tint_raw]
     texture_ref = _base_color_texture(runtime)
     mean = None
     if texture_ref:
@@ -941,25 +1493,22 @@ def _resolve(archive: zipfile.ZipFile, index: dict[str, str], entry: str, materi
     # 原本のベースカラーTextureそのものを貼るための情報。UVは材質の UVChoice_OnCh1_OffCh2Bool
     # （CH1＝GLBのTEXCOORD_0、CH2＝TEXCOORD_1。実原本で _ch1 材質のTEXCOORD_0が0〜1の固有UV、
     # 繰り返し材質のTEXCOORD_1がメートル単位の広い範囲であることを確認）。繰り返し回数は
-    # OverrideBaseColorTiling_Value が真なら BaseColorTilingOverrideVector2、無ければ1。
+    # OverrideBaseColorTiling_Value が真なら BaseColorTilingOverrideVector2、無ければ car_standard 系は材質の
+    # U_Tiling・V_Tiling（MatI→MaterialBin→ShaderBin の既定。2026-11-23）、ほかは 1（pmf.texture_tiling）。
     # 平均色（rgba_hex）は従来どおり残し、Textureを読めない場合はViewerが平均色で描く。
     choice = (effective.get("UVChoice_OnCh1_OffCh2Bool") or {}).get("value")
     texture_file = (_export_texture_png(reader, texture_ref, texture_output_dir)
                     if isinstance(choice, bool) and texture_ref else None)
     if texture_file:
-        repeat = [1.0, 1.0]
-        if (effective.get("OverrideBaseColorTiling_Value") or {}).get("value") is True:
-            tiling = (effective.get("BaseColorTilingOverrideVector2") or {}).get("value")
-            if (isinstance(tiling, list) and len(tiling) >= 2
-                    and all(isinstance(v, (int, float)) and 1e-4 <= abs(v) <= 1024 for v in tiling[:2])):
-                repeat = [float(tiling[0]), float(tiling[1])]
-        record["texture"] = {
+        # car_standard の上書きの値は BaseColorAlphaTilingOverrideVector2（pmf.base_color_tiling。2026-11-29）
+        repeat = pmf.base_color_tiling(part_values, family)
+        record["texture"] = pmf.with_rotation({
             "file": texture_file,
             "uv_channel": 0 if choice else 1,
             "repeat": repeat,
             "tint_rgba_hex": "#" + "".join(
                 f"{round(_linear_to_srgb(min(1.0, max(0.0, float(tint[i])))) * 255):02x}" for i in range(3)) + "ff",
-        }
+        }, pmf.uv_rotation_degrees(part_values, family))
         if texture_file.endswith(BC7_PASSTHROUGH_SUFFIX):
             # BC7 のまま渡す画像の、ゲームの ZIP の中の位置（サーバーが直接読む。名前の SHA-256 で確かめる）
             location = reader.locate(texture_ref)
@@ -970,29 +1519,599 @@ def _resolve(archive: zipfile.ZipFile, index: dict[str, str], entry: str, materi
         "method": "tint-times-base-color-texture-mean",
         "tint_linear": [float(v) for v in tint[:3]],
         "tint_source": tint_source,
+        **({"tint_multiplier": multiplier, "tint_linear_before_multiplier": tint_raw} if multiplier != 1.0 else {}),
         "base_color_texture": texture_ref,
         "base_color_texture_mean_linear": [round(v, 6) for v in mean],
     })
     return record, ""
 
 
+def _shader_defaults_all(content_root: Path, family: str, cache: dict) -> tuple[dict, dict]:
+    """原本 ShaderBin の DFPR の既定値を、引数の名前ごとに（数値・色・真偽, 画像の参照）の 2 つの辞書で返す。
+
+    名前は ShaderBin の XML の parametername（CRC32 で引く）。読めなければ空。cache は解析 1 回分の辞書。
+    """
+    key = ("dfpr-all", family, "")
+    if key in cache:
+        return cache[key]
+    cache[key] = ({}, {})
+    # 準備の範囲（shared_archive_reads）の中では、同じ系統の結果を糸どうしで分け合う（糸ごとに ShaderBin の ZIP を
+    # 開いて読み直していた。2026-11-28）。受け取った辞書は、呼び出し側が写してから使う（書き換えない）。
+    cache[key] = scoped_memo("body-trim-shader-defaults", (str(content_root), family),
+                             lambda: _shader_defaults_all_uncached(content_root, family))
+    return cache[key]
+
+
+def _shader_dfpr_raw(content_root: Path, family: str) -> bytes | None:
+    """原本 ShaderBin（cars/_library/shaders/<系統>.zip）の DFPR（2.1）の中身。無い・1 つに決まらなければ None。
+
+    準備の範囲（shared_archive_reads）の中では、同じ系統の答えを覚えて糸どうしで分け合う（引数の名前ごと・糸ごとに
+    ZIP を開いて読み直していた。2026-11-28）。
+    """
+    def read() -> bytes | None:
+        shaders = content_root / "media" / "cars" / "_library" / "shaders" / (family + ".zip")
+        if not family or not _scoped_is_file(shaders):
+            return None
+
+        def from_archive() -> bytes | None:
+            with zipfile.ZipFile(shaders) as archive:
+                members = [n for n in archive.namelist() if n.casefold().endswith(".shaderbin")]
+                if len(members) != 1:
+                    return None
+                shader = archive.read(members[0])
+            dfpr = [b for b in wm._parse_blobs(shader) if b.tag == 0x44465052 and (b.major, b.minor) == (2, 1)]
+            return bytes(dfpr[0].data) if len(dfpr) == 1 else None
+        # 同じ ZIP（場所・大きさ・更新日時）の答えは、プロセスの中で車をまたいで使い回す（2026-11-28）
+        return remembered_shader_zip_value(shaders, "dfpr-2.1", from_archive)
+
+    return scoped_memo("body-trim-shader-dfpr", (str(content_root), family), read)
+
+
+def _shader_defaults_all_uncached(content_root: Path, family: str) -> tuple[dict, dict]:
+    raw = _shader_dfpr_raw(content_root, family)
+    if raw is None:
+        return {}, {}
+    try:
+        rows = pmf.decode_dfpr_records(raw)
+    except ValueError:
+        return {}, {}
+    names = _shader_parameter_names(content_root, family)
+    parameters: dict = {}
+    textures: dict = {}
+    for row in rows:
+        name = names.get(row["parameter_crc32"])
+        if not name or row["value"] is None:
+            continue
+        if row["type"] == 6:
+            if row["value"]:
+                textures[name] = row["value"]
+        else:
+            parameters[name] = row["value"]
+    return parameters, textures
+
+
+MASK_TEXTURE_MAX_SIZE = 1024
+# 部品の材質の画像（法線・光り方の模様・切り抜き・織り目）を、PNG に書き出さず BC のまま Viewer の GPU へ渡す
+# （2026-11-23。swatch_passthrough）。記録の file は「名前.swatch」（ディスクには無い）、swatch に原本の記録。
+# 渡せない形（符号つき等）の画像は今までどおり PNG を書き出す。
+PART_SWATCH_PASSTHROUGH = True
+SWATCH_SUFFIX = ".swatch"
+
+
+def _swatch_part_entry(reader: _TextureReader, refs: list[tuple[str, bytes]], kind: str, name: str,
+                       max_size: int) -> dict | None:
+    """BC のまま渡せるなら {file: 名前.swatch, swatch: 記録}。渡せなければ None。refs は (参照, 原本) の 1〜2 個。"""
+    from . import swatch_passthrough
+    if not PART_SWATCH_PASSTHROUGH:
+        return None
+    sources = []
+    for game_ref, data in refs:
+        entry = swatch_passthrough.source_entry(data, game_ref, reader.locate(game_ref),
+                                                _ref_sha(reader, game_ref, data))
+        if entry is None:
+            return None
+        sources.append(entry)
+    return {"file": name + SWATCH_SUFFIX, "swatch": swatch_passthrough.descriptor(kind, sources, max_size)}
+
+
+def _decoded_channel(reader: _TextureReader, game_ref: str, channel: str) -> tuple[str, dict] | None:
+    """画像の 1 チャンネルの復号（pmf.decode_texture_channel）。(元のバイト列の SHA-256, 結果) か None。読む度に覚える。"""
+    key = (game_ref.replace("\\", "/").casefold(), channel)
+    # 覚えを見るのも鍵の中で行う（求めている途中の「まだ無い」の印を、ほかの糸が答えとして読まないように）
+    with _working(reader, "channel", key):
+        if key in reader.channels:
+            return reader.channels[key]
+        reader.channels[key] = None
+        data = reader.read(game_ref)
+        if data is None:
+            return None
+        decoded = pmf.decode_texture_channel(data, channel)
+        if decoded is not None:
+            reader.channels[key] = (_ref_sha(reader, game_ref, data), decoded)
+        return reader.channels[key]
+
+
+def _channel_facts(reader: _TextureReader, game_ref: str, channel: str) -> tuple[str, int | None] | None:
+    """画像の 1 チャンネルの (元のバイト列の SHA-256, 最小の値)。読めない・そのチャンネルが無ければ None。
+
+    _decoded_channel と channel_summary を合わせたもの（2026-11-28）。自前の部品があれば、復号しながら部品で数える
+    （画素を Python に渡さず、覚えもしない。整数の値なので同じ）。部品が扱わない画像は今までの処理で求める。
+    """
+    facts = getattr(reader, "channel_facts", None)
+    key = (game_ref.replace("\\", "/").casefold(), channel)
+    if facts is not None and key in facts:
+        return facts[key]
+    with _working(reader, "channel-facts", key):
+        if facts is not None and key in facts:
+            return facts[key]
+        value = _channel_facts_uncached(reader, game_ref, channel)
+        if facts is not None:
+            facts[key] = value
+        return value
+
+
+def _channel_facts_uncached(reader: _TextureReader, game_ref: str, channel: str) -> tuple[str, int | None] | None:
+    data = reader.read(game_ref)
+    if data is None:
+        return None
+    histogram = _rgba_histogram(reader, game_ref, data) if len(channel) == 1 and channel in "RGBA" else None
+    if histogram is None:
+        found = _decoded_channel(reader, game_ref, channel)
+        if found is None:
+            return None
+        summary = pmf.channel_summary(found[1]["pixels"])
+        return found[0], (int(summary["min"]) if summary else None)
+    counts, _width, _height, bands = histogram
+    if channel not in bands:
+        return None
+    start = 256 * bands.index(channel)
+    lowest = next((value for value in range(256) if counts[start + value]), None)
+    return _ref_sha(reader, game_ref, data), lowest
+
+
+def _mask_entry(reader: _TextureReader, game_ref: str | None, channel: str, output_dir: Path | None,
+                require_alpha: bool) -> dict | None:
+    """画像の 1 チャンネル（"R" か "A"）を、灰色の PNG（最大 MASK_TEXTURE_MAX_SIZE）で書き出し {file, channel} を返す。
+
+    名前は元の画像の SHA-256 とチャンネルから作る（ほかの画像と重ならない）。ページはこの PNG の r をマスクとして読む。
+    require_alpha なら、透明の部分（pmf.alpha_present）が無い画像は書かずに None。
+    """
+    if not game_ref or output_dir is None:
+        return None
+    facts = _channel_facts(reader, game_ref, channel)
+    if facts is None:
+        return None
+    data_sha, lowest = facts
+    if require_alpha and not pmf.alpha_present({"min": lowest} if lowest is not None else None):
+        return None
+    stem = hashlib.sha256(f"lo4fh6-part-mask-{channel}\0{data_sha}".encode("ascii")).hexdigest()
+    data = reader.read(game_ref)
+    passthrough = _swatch_part_entry(reader, [(game_ref, data)], "mask-" + channel.lower(), stem,
+                                     MASK_TEXTURE_MAX_SIZE) if data is not None else None
+    if passthrough is not None:
+        return dict(passthrough, channel="r", source_channel=channel.lower(), source_texture=game_ref)
+    # BC のまま渡せない画像だけ、画素を復号して PNG を書く
+    found = _decoded_channel(reader, game_ref, channel)
+    if found is None:
+        return None
+    decoded = found[1]
+    name = stem + ".png"
+    target = output_dir / name
+    with _target_lock(target):
+        if not target.is_file():
+            output_dir.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_suffix(".png.tmp")
+            temporary.write_bytes(pmf.mask_png_bytes(decoded["width"], decoded["height"], decoded["pixels"],
+                                                     MASK_TEXTURE_MAX_SIZE))
+            temporary.replace(target)
+    return {"file": name, "channel": "r", "source_channel": channel.lower(), "source_texture": game_ref}
+
+
+PART_TEXTURE_MAX_SIZE = 256
+
+
+def _part_png_entry(reader: _TextureReader, game_ref: str | None, output_dir: Path | None, kind: str,
+                    mask_ref: str | None = None, min_size: int = 0) -> dict | None:
+    """ランプの画像（kind＝normal：レンズの溝の法線、emission：光り方の模様）を RGB の PNG（最大 256px）で書き出す。
+
+    名前は元の画像（と形の画像）の SHA-256 と kind から作る（ベースカラーの書き出しと重ならない）。法線は BC5 の XY から
+    Z を作り直した RGB（decode_swatch_image）。mask_ref を渡すと、その画像の R を模様の色に掛けた 1 枚にする。
+    一様の画像（flat_texture 等）・読めない画像・長い辺が min_size 未満の画像は None。部品の凹凸の法線
+    （kind＝normal、2026-11-23）にも使う。
+    """
+    if not game_ref or output_dir is None or pmf.is_flat_texture(game_ref):
+        return None
+    from .fh6_swatch import decode_swatch_image, read_swatch_surface
+    data = reader.read(game_ref)
+    if data is None:
+        return None
+    if min_size:
+        # 幅・高さだけが要る。自前の部品があれば見出しだけを読む（read_swatch_surface は画素も写す。2026-11-28）
+        from . import native_swatch
+        size = native_swatch.size(data)
+        if size is None:
+            try:
+                surface = read_swatch_surface(data)
+            except (ValueError, KeyError, struct.error):
+                return None
+            size = (int(surface.get("width") or 0), int(surface.get("height") or 0))
+        if max(size) < min_size:
+            return None
+    mask_data = reader.read(mask_ref) if mask_ref and not pmf.is_flat_texture(mask_ref) else None
+    key = (f"lo4fh6-part-{kind}\0{_ref_sha(reader, game_ref, data)}"
+           + (f"\0{_ref_sha(reader, mask_ref, mask_data)}" if mask_data else ""))
+    stem = hashlib.sha256(decode_revision(data, mask_data) + key.encode("ascii")).hexdigest()
+    swatch_kind = "normal" if kind == "normal" else ("emission" if mask_data else "rgb")
+    passthrough = _swatch_part_entry(reader, [(game_ref, data)] + ([(mask_ref, mask_data)] if mask_data else []),
+                                     swatch_kind, stem, PART_TEXTURE_MAX_SIZE)
+    if passthrough is not None:
+        entry = dict(passthrough, source_texture=game_ref)
+        if mask_data:
+            entry["source_mask"] = mask_ref
+        return entry
+    name = stem + ".png"
+    target = output_dir / name
+    entry = {"file": name, "source_texture": game_ref}
+    if mask_data:
+        entry["source_mask"] = mask_ref
+    if target.is_file():
+        return entry
+    image, _meta = decode_swatch_image(data)
+    if image is None:
+        return None
+    from PIL import Image, ImageChops
+    image = image.convert("RGB")
+    if mask_data:
+        mask, _mask_meta = decode_swatch_image(mask_data)
+        if mask is not None:
+            channel = mask.convert("RGB").getchannel("R").resize(image.size, Image.BILINEAR)
+            image = ImageChops.multiply(image, Image.merge("RGB", (channel, channel, channel)))
+    if max(image.size) > PART_TEXTURE_MAX_SIZE:
+        scale = PART_TEXTURE_MAX_SIZE / max(image.size)
+        image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                             Image.LANCZOS)
+    # 部品の色の解析は糸に分けて求めるので、同じ書き出し先の一時ファイルへ 2 つの糸が同時に書かないよう、
+    # ほかの書き出しと同じく書き出し先ごとの鍵の中で書く（先に済んでいれば書かない）
+    with _target_lock(target):
+        if not target.is_file():
+            output_dir.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_suffix(".png.tmp")
+            image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
+            temporary.replace(target)
+    return entry
+
+
+# 部品の光り方の画像（RoughMetalAO_Texture）の長い辺の上限（BC のまま渡す。2026-11-29）
+PART_RMAO_MAX_SIZE = 512
+# 全面が同じ値かを数で確かめる画像の長い辺の上限。一様の画像（smooth・metal_painted・mirror_finish・flat_texture の
+# 既定等）はほとんどが 16〜32px で、これより大きい画像は数えずに画像を渡す（256px の画像を 1 枚ずつ復号して数えると、
+# 1 台で 0.1〜0.2 秒かかった。2026-11-29）。
+PART_RMAO_UNIFORM_CHECK_MAX = 64
+
+
+def _rmao_summary(reader: _TextureReader, game_ref: str, data: bytes) -> dict | None:
+    """光り方の画像の R・G・B の {min, max, mean}（0〜255）。読めなければ None。
+
+    度数分布は自前の部品（native_swatch.rgba_histogram）で求め、無ければ画素を復号して数える。
+    """
+    histogram = _rgba_histogram(reader, game_ref, data)
+    summary: dict = {}
+    if histogram is not None:
+        counts, width, height, bands = histogram
+        total = max(1, width * height)
+        for name in "RGB":
+            if name not in bands:
+                return None
+            start = 256 * bands.index(name)
+            row = counts[start:start + 256]
+            used = [value for value in range(256) if row[value]]
+            if not used:
+                return None
+            summary[name] = {"min": used[0], "max": used[-1],
+                             "mean": round(sum(value * row[value] for value in used) / total, 2)}
+        return summary
+    for name in "RGB":
+        found = _decoded_channel(reader, game_ref, name)
+        stats = pmf.channel_summary(found[1]["pixels"]) if found is not None else None
+        if stats is None:
+            return None
+        summary[name] = stats
+    return summary
+
+
+def _rmao_fields(reader: _TextureReader, values: dict, family: str, game_ref: str | None) -> dict:
+    """car_standard 系の部品の光り方（pmf.part_rmao_fields）。全面ほぼ同じ小さい画像は値だけ（画像を渡さない）、
+    ほかは BC のまま渡す画像の記録（file は「名前.swatch」。PNG は書かない。キャッシュの画像は増えない）。"""
+    if not game_ref:
+        return {}
+    data = reader.read(game_ref)
+    if data is None:
+        return {}
+    from . import native_swatch
+    size = native_swatch.size(data)
+    if size is None:
+        from .fh6_swatch import read_swatch_surface
+        try:
+            surface = read_swatch_surface(data)
+        except (ValueError, KeyError, struct.error):
+            return {}
+        size = (int(surface.get("width") or 0), int(surface.get("height") or 0))
+    if max(size) <= PART_RMAO_UNIFORM_CHECK_MAX:
+        summary = _rmao_summary(reader, game_ref, data)
+        if summary is None:
+            return {}
+        if pmf.rmao_uniform_values(summary) is not None:
+            return pmf.part_rmao_fields(values, family, summary, None)
+    stem = hashlib.sha256(f"lo4fh6-part-rmao\0{_ref_sha(reader, game_ref, data)}".encode("ascii")).hexdigest()
+    passthrough = _swatch_part_entry(reader, [(game_ref, data)], "rgba", stem, PART_RMAO_MAX_SIZE)
+    # 渡せない形の画像（符号つき等）は使わない（今までどおり役割の光り方）
+    return pmf.part_rmao_fields(values, family, None, passthrough) if passthrough is not None else {}
+
+
+def _texture_entry(reader: _TextureReader, game_ref: str | None, output_dir: Path | None) -> dict | None:
+    """ベースカラーの画像を、今の書き出し（_export_texture_png。BC7 はそのまま）で {file[, source_location]} にする。"""
+    if not game_ref:
+        return None
+    texture_file = _export_texture_png(reader, game_ref, output_dir)
+    if not texture_file:
+        return None
+    entry = {"file": texture_file}
+    if texture_file.endswith(BC7_PASSTHROUGH_SUFFIX):
+        location = reader.locate(game_ref)
+        if location is not None:
+            entry["source_location"] = location
+    return entry
+
+
+def _add_part_material_fields(record: dict | None, reason: str, context: dict, reader: _TextureReader,
+                              content_root: Path, shader_defaults: dict,
+                              texture_output_dir: Path | None) -> tuple[dict | None, str]:
+    """今までの記録に、部品の材質の値を足す（値・形は変えない）。色を解けなかった材質は、種類の既定値の記録を作る。
+
+    使う値：MatI→親 MaterialBin の上書き（_resolve_base の effective）、無ければ ShaderBin の DFPR の既定値。
+    画像：MatI・MaterialBin の割当、無ければ ShaderBin の既定の画像（例：カーボンの WeaveMask_Texture）。
+    引数の重ね（MTPR）が読めなかった材質には足さない（既定値だけで決めると上書きを見落とすため）。
+    """
+    runtime = context.get("runtime")
+    if runtime is None or not context.get("layered"):
+        return record, reason
+    family = str(context.get("family") or "")
+    default_values, default_textures = _shader_defaults_all(content_root, family, shader_defaults)
+    values = dict(default_values)
+    values.update({name: item.get("value") for name, item in (context.get("effective") or {}).items()
+                   if isinstance(item, dict)})
+    bindings = {str(row.get("parameter_name")): str(row.get("path"))
+                for row in runtime.get("material_texture_bindings") or [] if row.get("path")}
+    textures = {**default_textures, **bindings}
+    material_path = str(runtime.get("resolved_material_path") or "")
+    if record is None:
+        if reason not in pmf.FAMILY_DEFAULT_REASONS:
+            return record, reason
+        material_class = pmf.classify_material(family, material_path)
+        fields = pmf.family_default_fields(material_class, family, values) if material_class else None
+        if fields is None:
+            return record, reason
+        if family == pmf.PROJECTOR_LENS_FAMILY and fields.get("emission_rgba_hex"):
+            # プロジェクターのレンズの光り方の模様（EmissiveCH1_Texture に形 EmissiveMaskCH1_Texture を掛けた 1 枚。
+            # 発光部と同じ作り。2026-11-29）
+            pattern, mask = textures.get(pmf.EMISSION_TEXTURE_PARAMETER), textures.get(pmf.EMISSION_MASK_PARAMETER)
+            if pmf.is_flat_texture(pattern):
+                pattern, mask = mask, None
+            fields.update(pmf.emission_texture_fields(values, _part_png_entry(
+                reader, pattern, texture_output_dir, "emission",
+                mask_ref=mask if pmf.emission_mask_usable(values) else None)))
+        return {
+            **fields,
+            "emissive": family.endswith("_emissive"),
+            "shader_family": family,
+            "material_path": material_path,
+            "source_material_instance_sha256": context["mati_sha"],
+            "source_modelbin": context["entry"],
+            "source_material_id": context["material_id"],
+            "method": "material-class-default",
+            "unresolved_reason": reason,
+        }, ""
+    if record.get("surface") == "glass":
+        record.update(pmf.glass_fields(values, frozenset(bindings)))
+        # レンズの溝（car_glass_detailed の BackNormal_Texture。2026-11-23）
+        record.update(pmf.lens_normal_fields(values, _part_png_entry(
+            reader, textures.get(pmf.LENS_NORMAL_PARAMETER), texture_output_dir, "normal")))
+        return record, reason
+    if record.get("surface"):
+        return record, reason
+    if record.get("emissive") is True:
+        record.update(pmf.emission_fields(values))
+        # 光り方の模様（EmissiveCH1_Texture に形 EmissiveMaskCH1_Texture の R を掛けた 1 枚。2026-11-23）。
+        # 模様の画像が一様なら形の画像を模様として使う。
+        pattern, mask = textures.get(pmf.EMISSION_TEXTURE_PARAMETER), textures.get(pmf.EMISSION_MASK_PARAMETER)
+        if pmf.is_flat_texture(pattern):
+            pattern, mask = mask, None
+        record.update(pmf.emission_texture_fields(values, _part_png_entry(
+            reader, pattern, texture_output_dir, "emission",
+            mask_ref=mask if pmf.emission_mask_usable(values) else None)))
+    switch = pmf.alpha_mode_for(values)
+    if family == "car_label":
+        # ラベルは texture（.label か PNG）が色と透明度を持つ。切り抜きか半透明かの印だけを足す。
+        if switch is not None and isinstance(record.get("texture"), dict) and record["texture"].get("alpha"):
+            fields = {"alpha_mode": switch[0], "alpha_mode_parameter": switch[1]}
+            if switch[0] == "cutout":
+                fields["alpha_cutoff"] = pmf.DEFAULT_ALPHA_CUTOFF
+            record.update(fields)
+    elif switch is not None:
+        # 切り抜きの画像：Alpha_Texture（1 チャンネル。R が形。例：TOY_StarletGlanza_96 の横の文字）と、
+        # ベースカラーの画像のアルファ（BaseColorAlpha_Texture の A）。透明の部分がある物だけを使う。
+        choice = values.get(pmf.UV_CHOICE_PARAMETER)
+        uv_channel = 1 if choice is False else 0
+        base_repeat = (record.get("texture") or {}).get("repeat") or [1.0, 1.0]
+        sources = []
+        for parameter, channel, repeat in ((pmf.OPACITY_TEXTURE_PARAMETER, "R", pmf.alpha_tiling(values, family)),
+                                           (pmf.BASE_COLOR_ALPHA_PARAMETER, "A", base_repeat)):
+            entry = _mask_entry(reader, textures.get(parameter), channel, texture_output_dir, require_alpha=True)
+            if entry is not None:
+                sources.append({"parameter": parameter, "entry": pmf.with_rotation(
+                    dict(entry, uv_channel=uv_channel, repeat=list(repeat)), pmf.uv_rotation_degrees(values, family))})
+        record.update(pmf.alpha_fields(values, switch, sources))
+    if family.startswith(pmf.CARBON_FAMILY):
+        mask = _mask_entry(reader, textures.get(pmf.CARBON_MASK_PARAMETER), "R", texture_output_dir,
+                           require_alpha=False)
+        # 織り目の法線（模様の凹凸と、糸の向きの光り方の元。2026-11-27）
+        normal = _part_png_entry(reader, textures.get(pmf.CARBON_NORMAL_PARAMETER), texture_output_dir, "normal",
+                                 min_size=pmf.PART_NORMAL_MIN_SIZE) if mask is not None else None
+        record.update(pmf.carbon_weave_fields(values, mask, normal))
+    # ペイントのステッカーを重ねる材質の印（MaskedLiveryBool。2026-11-27）
+    record.update(pmf.masked_livery_fields(values))
+    if family == pmf.BRAKE_ROTOR_FAMILY and "texture" not in record:
+        tint = record.get("tint_linear")
+        entry = _texture_entry(reader, record.get("base_color_texture"), texture_output_dir)
+        if isinstance(tint, list) and len(tint) >= 3:
+            record.update(pmf.brake_rotor_texture(values, entry, pmf.linear_to_hex(tint)))
+    if family in pmf.STANDARD_UV_FAMILIES:
+        # 部品の凹凸（Normal_Texture。網・ハニカムのへこみ、エンブレムの浮き彫り等。2026-11-23）
+        record.update(pmf.part_normal_fields(values, family, _part_png_entry(
+            reader, textures.get(pmf.PART_NORMAL_PARAMETER), texture_output_dir, "normal",
+            min_size=pmf.part_normal_min_size(textures.get(pmf.PART_NORMAL_PARAMETER)))))
+        # 部品の光り方の画像（RoughMetalAO_Texture：R＝粗さ・G＝金属度・B＝陰。2026-11-29）
+        record.update(_rmao_fields(reader, values, family, textures.get(pmf.PART_RMAO_PARAMETER)))
+    return record, reason
+
+
+def _glb_wanted_materials(document: dict, wanted: dict[str, tuple[str, int]], part_type: str | None = None) -> None:
+    """GLB の部品（part_type を渡せばその種類だけ）の原本 MatI の出典を wanted に足す（無い SHA だけ）。"""
+    for node in document.get("nodes") or []:
+        extras = node.get("extras") or {}
+        if part_type is not None and extras.get("lo4fh6_part_type") != part_type:
+            continue
+        if extras.get("lo4fh6_role") not in TRIM_ROLES:
+            continue
+        entry = extras.get("lo4fh6_source_entry")
+        material_id = extras.get("lo4fh6_original_matI_id")
+        sha = extras.get("lo4fh6_original_material_sha256")
+        if (isinstance(entry, str) and type(material_id) is int and isinstance(sha, str) and len(sha) == 64):
+            wanted.setdefault(sha.lower(), (entry, material_id))
+
+
+# 塗る場所に結び付かない部品の結び付けの値（16 桁の 0）
+UNBOUND_BINDING = re.compile(r"0{16}")
+
+
+# 部品の色の解析の糸の数と、糸に分ける材質の数の下限（少ない車は 1 つの糸で順に行う。2026-11-23）
+BODY_TRIM_WORKERS = 3
+BODY_TRIM_PARALLEL_MIN = 24
+
+
+def _resolve_materials(items: list, content_root: Path, vehicle_archive: Path, output: Path | None,
+                       *, workers: int) -> dict[str, tuple[dict | None, str]]:
+    """材質ごとの記録（_resolve）を求め、SHA → (記録, 理由) を返す。workers が 2 以上なら、材質を続きの区切りに
+    分けて糸ごとに求める。
+
+    - 糸ごとに車の ZIP・読み手（_TextureReader）・シェーダーの既定値の覚えを持ち、範囲の覚え（shared_archive_reads
+      の、原本から読んだバイト列・解読の結果）は呼び出し元の範囲と共有する。画像の書き出しは書き出し先ごとの鍵
+      （_target_lock）で守る。
+    - 1 つの糸で順に行ったときは、最初の例外で止まる。ここでも各糸は自分の区切りの最初の例外で止まり、すべての糸の後、
+      元の順で最初の例外を出す（その前の材質はすべて求めてある）。
+    """
+    if workers <= 1 or len(items) < 2:
+        return _resolve_chunk(items, content_root, vehicle_archive, output, None, raise_first=True)
+    memos = current_scoped_memos()
+    size = (len(items) + workers - 1) // workers
+    chunks = [items[i:i + size] for i in range(0, len(items), size)]
+    results: list[dict | None] = [None] * len(chunks)
+    errors: list[BaseException | None] = [None] * len(chunks)
+    shared_memos = memos if memos is not None else {}
+    # 読んだ画像・平均・SHA-256 などの覚えは、糸どうしで分け合う（覚える量の上限は全部の糸で 1 つ。2026-11-28）
+    shared_work = _SharedTextureWork(_TextureReader.RECENT_LIMIT_BYTES)
+
+    def run(position: int) -> None:
+        try:
+            results[position] = _resolve_chunk(chunks[position], content_root, vehicle_archive, output, shared_memos,
+                                               raise_first=False, shared_work=shared_work)
+        except BaseException as exc:  # noqa: BLE001  ZIP が開けないなど。下で同じ例外を出す
+            errors[position] = exc
+
+    threads = [threading.Thread(target=run, args=(position,), name=f"lo4fh6-body-trim-{position}", daemon=True)
+               for position in range(1, len(chunks))]
+    for thread in threads:
+        thread.start()
+    run(0)
+    for thread in threads:
+        thread.join()
+    merged: dict[str, tuple[dict | None, str]] = {}
+    for position, chunk in enumerate(chunks):
+        if errors[position] is not None:
+            raise errors[position]
+        found = results[position] or {}
+        for sha, _value in chunk:
+            outcome = found.get(sha)
+            if outcome is None:
+                break  # この区切りは前の材質の例外で止まった（その例外は下で出る）
+            if isinstance(outcome, BaseException):
+                raise outcome
+            merged[sha] = outcome
+    return merged
+
+
+def _resolve_chunk(items: list, content_root: Path, vehicle_archive: Path, output: Path | None, memos: dict | None,
+                   *, raise_first: bool, recent_limit_bytes: int | None = None,
+                   shared_work: _SharedTextureWork | None = None) -> dict:
+    """items の材質の記録を、この糸で順に求める。raise_first が偽なら、最初の例外を値として入れて止まる。"""
+    found: dict = {}
+    shader_defaults: dict = {}
+    reader = None
+    try:
+        # 材質ごとに Materials.zip 等を開き直さないよう、解析の間は ZIP を使い回す。
+        with zipfile.ZipFile(vehicle_archive) as archive, shared_archive_reads(memos=memos):
+            reader = _TextureReader(content_root, archive, vehicle_archive.stem,
+                                    recent_limit_bytes=recent_limit_bytes, shared=shared_work)
+            index = {name.replace("\\", "/").casefold(): name for name in archive.namelist()}
+            for sha, value in items:
+                entry, material_id = value[0], value[1]
+                try:
+                    # Carbin の上書きがある材質だけ、上書きのバイト列を渡す
+                    extra = {"override_data": value[2]} if len(value) > 2 else {}
+                    found[sha] = _resolve(archive, index, entry, material_id, sha, content_root, vehicle_archive,
+                                          reader, shader_defaults, output, **extra)
+                except Exception as exc:  # noqa: BLE001  1 つの糸で順に行ったときと同じ例外を、元の順で出す
+                    if raise_first:
+                        raise
+                    found[sha] = exc
+                    break
+    finally:
+        if reader is not None:
+            reader.close()
+    return found
+
+
 def build_body_trim_colors(mesh_path: Path | str, *, content_root: Path | str,
-                           vehicle_archive: Path | str, texture_output_dir: Path | str | None = None) -> dict:
-    """車体GLBの中立色の部品について、原本MatIの色をMatIのSHAごとに返す。"""
+                           vehicle_archive: Path | str, texture_output_dir: Path | str | None = None,
+                           wheel_mesh_paths: tuple[Path | str, ...] | list[Path | str] = ()) -> dict:
+    """車体GLBの中立色の部品について、原本MatIの色をMatIのSHAごとに返す。
+
+    純正のホイールは車体 GLB の中（lo4fh6_part_type＝WheelStyle、役割 trim）にあり、ほかの部品と同じく解析する。
+    wheel_mesh_paths に別のホイールの GLB を渡すと、その WheelStyle の部品の材質も同じ groups に入れる。
+    ModelBin が車の ZIP に無ければ、ホイールの ZIP（media/cars/_library/scene/wheels）から読む。
+    """
     mesh_path, content_root, vehicle_archive = Path(mesh_path), Path(content_root), Path(vehicle_archive)
-    document = _glb_json(mesh_path)
+    document = _glb_json(mesh_path, _NODES_SPEC)
     wanted: dict[str, tuple[str, int]] = {}
     # 塗装の役割の部品は、純正の模様の板（材質名に livery・sticker を含む）だけを調べ、原本の材質が car_livery の
     # 記録だけを残す（2026-11-22。Car 1477 の carPaint_livery）。ほかの塗装の部品の記録は作らない。
     factory_only: set[str] = set()
+    # 塗装の役割でも、ペイントの塗る場所に結び付かない（結び付けの値が 0）部品は、原本の材質がカーボンなら記録を残す
+    # （2026-11-29。ULT_EvolutionCoupe_15 のミラー carPaint_1 は原本が car_carbonfiber で、名前で塗装にされていた）。
+    carbon_only: set[str] = set()
     for node in document.get("nodes") or []:
         extras = node.get("extras") or {}
         if extras.get("lo4fh6_role") not in TRIM_ROLES:
             material_name = str(extras.get("lo4fh6_material_name") or "").lower()
-            if extras.get("lo4fh6_role") != "paint" or not ("livery" in material_name or "sticker" in material_name):
-                continue
             sha = extras.get("lo4fh6_original_material_sha256")
-            if isinstance(sha, str) and len(sha) == 64 and sha.lower() not in wanted:
+            unbound = UNBOUND_BINDING.fullmatch(str(extras.get("lo4fh6_material_binding_hash") or "")) is not None
+            if extras.get("lo4fh6_role") == "paint" and unbound and not (
+                    "livery" in material_name or "sticker" in material_name):
+                if isinstance(sha, str) and len(sha) == 64 and sha.lower() not in wanted:
+                    carbon_only.add(sha.lower())
+            elif extras.get("lo4fh6_role") != "paint" or not ("livery" in material_name or "sticker" in material_name):
+                continue
+            elif isinstance(sha, str) and len(sha) == 64 and sha.lower() not in wanted:
                 factory_only.add(sha.lower())
         entry = extras.get("lo4fh6_source_entry")
         material_id = extras.get("lo4fh6_original_matI_id")
@@ -1001,39 +2120,115 @@ def build_body_trim_colors(mesh_path: Path | str, *, content_root: Path | str,
                 or not isinstance(sha, str) or len(sha) != 64):
             continue
         wanted.setdefault(sha.lower(), (entry, material_id))
+    for wheel_mesh in wheel_mesh_paths:
+        _glb_wanted_materials(_glb_json(Path(wheel_mesh), _NODES_SPEC), wanted, part_type="WheelStyle")
     groups: dict[str, dict] = {}
     unresolved: dict[str, int] = {}
-    shader_defaults: dict = {}
-    reader = None
-    try:
-        # 材質ごとに Materials.zip 等を開き直さないよう、解析の間は ZIP を使い回す。
-        with zipfile.ZipFile(vehicle_archive) as archive, shared_archive_reads():
-            reader = _TextureReader(content_root, archive, vehicle_archive.stem)
-            index = {name.replace("\\", "/").casefold(): name for name in archive.namelist()}
-            for sha, (entry, material_id) in sorted(wanted.items()):
-                record, reason = _resolve(archive, index, entry, material_id, sha, content_root,
-                                          vehicle_archive, reader, shader_defaults,
-                                          Path(texture_output_dir) if texture_output_dir else None)
-                if record is not None and sha in factory_only and record.get("surface") != "factory_livery":
-                    record, reason = None, "paint-role-not-factory-livery"
-                if record is None:
-                    unresolved[reason] = unresolved.get(reason, 0) + 1
-                    continue
-                groups[sha] = record
-    finally:
-        if reader is not None:
-            reader.close()
+    output = Path(texture_output_dir) if texture_output_dir else None
+    overrides = carbin_overrides_for_glb(document, vehicle_archive)
+    items = sorted((sha, value + (overrides[sha],) if sha in overrides else value) for sha, value in wanted.items())
+    # 材質ごとの記録（_resolve）は互いに独立で、半分ほどは GIL を外す（画像の復号・ZIP の展開・PNG の圧縮）。
+    # 多いときは糸に分けて並べ、元の順で組み立てる（結果と例外は 1 つの糸で順に行ったときと同じ。2026-11-23）
+    resolved = _resolve_materials(items, content_root, vehicle_archive, output,
+                                  workers=BODY_TRIM_WORKERS if len(items) >= BODY_TRIM_PARALLEL_MIN else 1)
+    for sha, _value in items:
+        record, reason = resolved[sha]
+        if record is not None and sha in factory_only and record.get("surface") != "factory_livery":
+            record, reason = None, "paint-role-not-factory-livery"
+        if sha in carbon_only:
+            if record is None or not str(record.get("shader_family") or "").startswith(pmf.CARBON_FAMILY):
+                continue  # 塗装の部品の多くは塗装の材質（解けない数には入れない）
+            record = {**record, "paint_role_unbound_carbon": True}
+        if record is None:
+            unresolved[reason] = unresolved.get(reason, 0) + 1
+            continue
+        groups[sha] = record
+    # 車体の GLB の SHA は、ファイルの識別で覚えた値を使う（変換の係・段の検査・材質の証拠と 1 か所。2026-11-23）
+    from .bytes_memo import file_sha256_hex
     return {
         "schema": SCHEMA,
-        "source_glb_sha256": _sha(mesh_path.read_bytes()),
+        "source_glb_sha256": file_sha256_hex(mesh_path),
         "groups": groups,
-        "counts": {"materials": len(wanted), "resolved": len(groups), "unresolved": unresolved},
+        "counts": {"materials": len(wanted), "resolved": len(groups), "unresolved": unresolved,
+                   **({"carbin_material_overrides": len(overrides)} if overrides else {})},
         "game_shader_gpu_verified": False,
     }
 
 
+_CARBIN_OVERRIDE_PARENT = re.compile(rb"(?i)game:\\[^\x00\r\n]*?\.materialbin")
+
+
+def _carbin_override_parent(payload: bytes) -> str:
+    """材質の Bundle が参照する親の MaterialBin（区切りを / にそろえ、大小を区別しない形）。無ければ空。"""
+    found = _CARBIN_OVERRIDE_PARENT.search(payload)
+    return found.group(0).decode("ascii", "replace").replace("\\", "/").casefold() if found else ""
+
+
+def carbin_overrides_for_glb(document: dict, vehicle_archive: Path) -> dict[str, bytes]:
+    """車体 GLB の部品の材質（MatI の SHA）のうち、Carbin の置き場所の材質の上書きで中身が変わる物の、上書きのバイト列。
+
+    原本：Carbin の CarRenderModel の MaterialOverrides（材質名 → MaterialBin の Bundle）。ゲームはその置き場所で、
+    ModelBin の同じ名前の MatI を差し替える。部品の記録は MatI の SHA ごとに 1 つなので、同じ SHA のすべての部品
+    （置き場所）が同じ上書きを持つときだけ当てる（上書きの無い置き場所と混ざる・上書きが違うときは当てない）。
+    全車で 34 台・420 件。中身が ModelBin の MatI と違うのは 7 台・18 件で、違いは UV_Orientation_floatVal（0 に戻す）。
+    """
+    from .independent_chassis.carbin_reader import carbin_material_overrides
+    from .independent_chassis.source_static_preview_selection import original_static_instance_identity
+    by_identity: dict[str, dict[str, bytes]] = {}
+    try:
+        with zipfile.ZipFile(vehicle_archive) as archive:
+            carbins = [name for name in archive.namelist() if name.casefold().endswith(".carbin")]
+            if len(carbins) != 1:
+                return {}
+            for model, entries in carbin_material_overrides(archive.read(carbins[0])):
+                try:
+                    identity = original_static_instance_identity(model)
+                except Exception:  # noqa: BLE001  識別を作れない置き場所は当てない
+                    continue
+                slot = by_identity.setdefault(identity, {})
+                for name, payload in entries:
+                    slot.setdefault(name.casefold(), payload)
+    except Exception:  # noqa: BLE001  Carbin を読めなければ上書きを当てない（今までどおり）
+        return {}
+    if not by_identity:
+        return {}
+    chosen: dict[str, bytes | None] = {}
+    for node in document.get("nodes") or []:
+        extras = node.get("extras") or {}
+        if extras.get("lo4fh6_role") not in TRIM_ROLES:
+            continue
+        sha = extras.get("lo4fh6_original_material_sha256")
+        if not isinstance(sha, str) or len(sha) != 64:
+            continue
+        sha = sha.lower()
+        slot = by_identity.get(str(extras.get("lo4fh6_instance_identity") or ""))
+        payload = slot.get(str(extras.get("lo4fh6_material_name") or "").casefold()) if slot else None
+        if payload is not None and _sha(payload) == sha:
+            payload = None  # 中身が同じ上書き（420 件の多く）は当てる物が無い
+        if sha in chosen and chosen[sha] != payload:
+            chosen[sha] = None  # 置き場所ごとに違う。SHA ごとの記録では分けられないので当てない
+        else:
+            chosen.setdefault(sha, payload)
+    return {sha: payload for sha, payload in chosen.items() if payload is not None}
+
+
 # 車種ごとのキャッシュの版。結果の形や意味を変えたら上げる（ソースの変更はキーに自動で入る）。
-BODY_TRIM_CACHE_REVISION = "r2-20261122-factory-livery"
+# r3：部品の材質の値（ガラスの不透明度・発光の色・切り抜き・鏡・種類の既定値・カーボン・ディスクの画像）を足した。
+# r4：発光のきっかけ（emission_trigger。どのライトで光るか）を足した。
+# r5：ランプのレンズの溝の法線の画像（normal_texture）と、光り方の模様の画像（emission_texture）を足した。
+# r6：car_standard 系の画像の繰り返しを材質の U_Tiling・V_Tiling にし、部品の凹凸の法線（normal_texture）を足した。
+# r7：部品の材質の画像（法線・光り方の模様・切り抜き・織り目）を PNG に書き出さず、BC のまま渡す記録（file は
+#     名前.swatch、swatch に原本の記録）にした（2026-11-23）。
+# r8：カーボンの織り目の法線・光り方の向き・上塗り（carbon_weave.normal 等）と、ペイントのステッカーを重ねる材質の印
+#     （masked_livery）を足し、幾何の模様（網のジグザグ等）の 64px 未満の法線も使うようにした（2026-11-27）。
+# r9：car_standard 系の部品の光り方（part_rmao：RoughMetalAO の画像か値・Roughness_Shift・AoScale）、色の明るさの倍率
+#     （BaseColor_TintMultiplier）、car_standard のベースカラーの繰り返しの上書き、画像の向き（UV_Orientation）を足した
+#     （2026-11-29）。
+# r10：Carbin の置き場所の材質の上書き（MaterialOverrides）を、部品の材質の値に重ねるようにした（2026-11-29）。
+# r11：プロジェクターのレンズの見た目と光り方、半透明の樹脂の粗さ、色の無いラベルの ShaderBin の既定の色、色を塗る板
+#     （car_tinthack）の色、塗る場所に結び付かない塗装の部品のカーボンの記録を足した（2026-11-29）。
+# r12：ナンバーの板に原本の画像（地の「日本301」・下の段の字の升の並び plate_characters）を足した（2026-11-29）。
+BODY_TRIM_CACHE_REVISION = "r12-20261129-license-plate"
 BODY_TRIM_CACHE_KIND = "body-trim-colors"
 _TEXTURE_FILE = re.compile(r"[0-9a-f]{64}\.png")
 
@@ -1059,34 +2254,26 @@ def _texture_files(value: object) -> set[str]:
 
 def cached_body_trim_colors(mesh_path: Path | str, *, content_root: Path | str, vehicle_archive: Path | str,
                             cache_root: Path | str, texture_dir: Path | str,
-                            location: dict | None = None) -> tuple[dict, bool]:
+                            location: dict | None = None,
+                            wheel_mesh_paths: tuple[Path | str, ...] | list[Path | str] = ()) -> tuple[dict, bool]:
     """build_body_trim_colors の結果を車種ごとにキャッシュする（無ければ作る）。戻り値は (結果, 再利用したか)。
 
     入力はペイントに依存しない（車体のGLB・車両ZIP・`_library` のZIP）。Textureは原本SHA256の名前で
     texture_dir（車種をまたいで共有）に書き出す。参照するTextureが消えていれば作り直す。
     location に辞書を渡すと、結果を保存したキャッシュのファイルの場所を location["path"] に入れる
     （ペイントごとの描画の目録が、結果を写さずにこのファイルを指すため。2026-11-20）。
+    wheel_mesh_paths（別のホイールの GLB）を渡したときは、その識別もキーに入れる。
     """
-    from .vehicle_analysis_cache import (
-        analysis_cache_key, cached_analysis, file_identity, installed_library_identity, mark_used,
-        module_sources_sha256,
-    )
-    here = Path(__file__).resolve().parent
+    from .vehicle_analysis_cache import analysis_cache_key, cached_analysis, mark_used
     texture_dir = Path(texture_dir)
 
     def build() -> dict:
+        extra = {"wheel_mesh_paths": tuple(wheel_mesh_paths)} if wheel_mesh_paths else {}
         return build_body_trim_colors(mesh_path, content_root=content_root, vehicle_archive=vehicle_archive,
-                                      texture_output_dir=texture_dir)
+                                      texture_output_dir=texture_dir, **extra)
 
-    inputs = {
-        "mesh": file_identity(mesh_path),
-        "vehicle_archive": file_identity(vehicle_archive),
-        "content_root": str(Path(content_root).resolve()),
-        "library": installed_library_identity(content_root),
-        "code": module_sources_sha256([
-            here / "body_trim_default_color.py", here / "material_runtime.py", here / "wheel_default_paint.py",
-            here / "wheel_morph_internal.py", here / "fh6_swatch.py"]),
-    }
+    inputs = _body_trim_cache_inputs(mesh_path, content_root=content_root, vehicle_archive=vehicle_archive,
+                                     wheel_mesh_paths=wheel_mesh_paths)
     if inputs["mesh"] is None or inputs["vehicle_archive"] is None:
         return build(), False
 
@@ -1107,3 +2294,39 @@ def cached_body_trim_colors(mesh_path: Path | str, *, content_root: Path | str, 
     if location is not None:
         location["path"] = Path(cache_root) / BODY_TRIM_CACHE_KIND / f"{key}.json"
     return found
+
+
+def _body_trim_cache_inputs(mesh_path: Path | str, *, content_root: Path | str, vehicle_archive: Path | str,
+                            wheel_mesh_paths: tuple[Path | str, ...] | list[Path | str] = ()) -> dict:
+    """cached_body_trim_colors のキャッシュの鍵の入力（ペイントに依存しない：車体の GLB・車両 ZIP・`_library`・コード）。"""
+    from .vehicle_analysis_cache import file_identity, installed_library_identity, module_sources_sha256
+    here = Path(__file__).resolve().parent
+    inputs = {
+        "mesh": file_identity(mesh_path),
+        "vehicle_archive": file_identity(vehicle_archive),
+        "content_root": str(Path(content_root).resolve()),
+        "library": installed_library_identity(content_root),
+        "code": module_sources_sha256([
+            here / "body_trim_default_color.py", here / "material_runtime.py", here / "wheel_default_paint.py",
+            here / "wheel_morph_internal.py", here / "fh6_swatch.py", here / "part_material_fields.py",
+            # 自前の部品の読み取り（2026-11-22。DLL の SHA-256 は native_kernels.py に書いてある）
+            here / "native_kernels.py", here / "native_swatch.py", here / "native_material.py"]),
+    }
+    if wheel_mesh_paths:
+        inputs["wheel_meshes"] = [file_identity(path) for path in wheel_mesh_paths]
+    return inputs
+
+
+def body_trim_colors_cached(mesh_path: Path | str, *, content_root: Path | str, vehicle_archive: Path | str,
+                            cache_root: Path | str) -> bool:
+    """cached_body_trim_colors が計算せずに保存済みの結果を使えそうか（結果のファイルがあるか）だけを調べる。
+
+    段階に分けた表示（2026-11-22）で、残りの準備が長くなるか（初めての車か）を決めるのに使う。読み込みも計算もしない
+    （中身の確かめは、本当に使うときの cached_body_trim_colors が行う）。
+    """
+    from .vehicle_analysis_cache import analysis_cache_key
+    inputs = _body_trim_cache_inputs(mesh_path, content_root=content_root, vehicle_archive=vehicle_archive)
+    if inputs["mesh"] is None or inputs["vehicle_archive"] is None:
+        return False
+    key = analysis_cache_key(BODY_TRIM_CACHE_KIND, BODY_TRIM_CACHE_REVISION, inputs)
+    return (Path(cache_root) / BODY_TRIM_CACHE_KIND / f"{key}.json").is_file()

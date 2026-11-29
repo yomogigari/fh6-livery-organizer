@@ -116,7 +116,7 @@ fn bytes4(raw: &[u8], at: usize) -> [u8; 4] {
     [raw[at], raw[at + 1], raw[at + 2], raw[at + 3]]
 }
 
-fn format_bytes(format: u32) -> Option<usize> {
+pub(crate) fn format_bytes(format: u32) -> Option<usize> {
     // modelbin_geometry_decoder.FORMAT_BYTES
     match format {
         2 => Some(16),
@@ -560,7 +560,7 @@ pub unsafe extern "C" fn lo4_mesh_geometry(
     }
 }
 
-fn mesh_geometry(raw: &[u8], params: &MeshParams, elements: &[MeshElement], out: &mut [u8]) -> Result<(), i32> {
+pub(crate) fn mesh_geometry(raw: &[u8], params: &MeshParams, elements: &[MeshElement], out: &mut [u8]) -> Result<(), i32> {
     if params.flags != FLAG_STATIC_CLEAN || !(params.index_width == 2 || params.index_width == 4) {
         return Err(1);
     }

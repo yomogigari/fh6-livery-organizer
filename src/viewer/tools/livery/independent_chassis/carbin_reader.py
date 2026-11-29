@@ -8,6 +8,13 @@ from dataclasses import dataclass
 import math
 import struct
 
+try:
+    # Carbin の読み取りを自前の Rust の部品で行う（2026-11-28）。Viewer の中（tools.livery）でだけ読み込める。研究の写しや
+    # independent_chassis だけを読み込んだとき・部品が無い・扱えない入力のときは、下の Python の処理で読む（結果は同じ）。
+    from ..native_convert_flow import parse_carbin as _native_parse_carbin
+except ImportError:
+    _native_parse_carbin = None
+
 class CarbinFormatError(ValueError): pass
 
 @dataclass(frozen=True)
@@ -28,6 +35,10 @@ class ModelRef:
     # Horizon v15+のCarRenderModel.IsInteriorWindshield (元bool)。
     # 参照製品 ClassifyRole の WindowHint に接続する静止プレビュー情報。
     window_hint: bool = False
+    # 部品の陰の画像（Carbin の AOMapInfo の Path）。既定（IsDefault）の物、無ければ最初の物。項目が無ければ空。
+    # 全車の調べ（2026-11-29）で PartType は 1 件を除き -1（ほかの部品に依らない）、壊れた部品の GUID は全部 0。
+    # 2 件ある物（87 件）は既定と遠景用（LodTest=2）なので、一番詳細な LOD だけを描く Viewer は既定を使う。
+    ao_map: str = ''
 
 class _Reader:
     def __init__(self, raw: bytes): self.raw=raw; self.pos=0
@@ -54,7 +65,7 @@ class _Reader:
         return n
     def bounds(self):return tuple(self.f() for _ in range(8))
 
-def _model(r:_Reader,group:int,stock:bool,option_ids:tuple[int,...], part_type:int)->ModelRef:
+def _model(r:_Reader,group:int,stock:bool,option_ids:tuple[int,...], part_type:int, sink:list|None=None)->ModelRef:
     version=r.h()
     if version<15 or version>21:raise CarbinFormatError(f'unsupported FH6 render model version {version}')
     path=r.text()
@@ -63,8 +74,11 @@ def _model(r:_Reader,group:int,stock:bool,option_ids:tuple[int,...], part_type:i
     lod=r.h() if version>=5 else r.u()
     bone=r.text();bone_id=r.val('h');snap=r.boolean();draw_groups=r.i()
     if version<9:r.text()
+    # 置き場所ごとの材質の上書き（材質名 → MaterialBin の Bundle のバイト列）。sink を渡したときだけ控える。
+    overrides=[]
     for _ in range(r.count(10000) if version>=2 else 0):
-        r.text();r.take(r.count(1024*1024))
+        name=r.text();payload=r.take(r.count(1024*1024))
+        if sink is not None:overrides.append((name,bytes(payload)))
     material=[]
     if version>=3:
         for _ in range(r.count(10000)):
@@ -72,13 +86,15 @@ def _model(r:_Reader,group:int,stock:bool,option_ids:tuple[int,...], part_type:i
             material.append((name,val))
     if version>=6 and r.boolean():r.f();r.i()
     if version>=8:r.f()
+    ao_map='';ao_default=False
     if version>=9:
-        for _ in range(r.count(10000)):
-            ao_ver=r.h();r.text();r.u();r.i()
+        for at in range(r.count(10000)):
+            ao_ver=r.h();ao_path=r.text();r.u();r.i()
             if ao_ver>=2:r.take(16)
             else:r.take(3)
-            r.boolean()
+            is_default=r.boolean()
             if ao_ver>=3:r.take(2)
+            if at==0 or (is_default and not ao_default):ao_map=ao_path;ao_default=is_default
     window_hint = r.boolean() if version>=10 else False
     if version>=11:r.take(2+16)
     if version>=12:r.text()
@@ -91,10 +107,31 @@ def _model(r:_Reader,group:int,stock:bool,option_ids:tuple[int,...], part_type:i
     if version>=18:r.u()
     if version>=21:r.u();r.text()
     if not path or not path.lower().endswith('.modelbin'):raise CarbinFormatError('model entry is invalid')
-    return ModelRef(path,transform,bone,bone_id,lod,draw_groups,tuple(material),group,stock,option_ids,snap,version,part_type,window_hint)
+    model=ModelRef(path,transform,bone,bone_id,lod,draw_groups,tuple(material),group,stock,option_ids,snap,version,part_type,window_hint,ao_map)
+    if overrides:sink.append((model,tuple(overrides)))
+    return model
 
 def parse_carbin(raw:bytes)->dict:
     if not isinstance(raw,bytes) or len(raw)>16*1024*1024:raise CarbinFormatError('bad Carbin bytes')
+    if _native_parse_carbin is not None:
+        native_scene=_native_parse_carbin(raw,ModelRef)
+        if native_scene is not None:return native_scene
+    return _parse_python(raw)
+
+
+def carbin_material_overrides(raw:bytes)->list[tuple[ModelRef,tuple[tuple[str,bytes],...]]]:
+    """Carbin の置き場所ごとの材質の上書き（CarRenderModel の MaterialOverrides）を、置き場所と組で返す。
+
+    上書きは ModelBin の MatI と同じ名前の材質を、その置き場所でだけ差し替える MaterialBin の Bundle（burG）。
+    上書きを持つ置き場所だけを、Carbin の順に返す（共有の置き場所で、選択肢が当たらない物も含む）。
+    """
+    if not isinstance(raw,bytes) or len(raw)>16*1024*1024:raise CarbinFormatError('bad Carbin bytes')
+    sink:list=[]
+    _parse_python(raw,sink)
+    return sink
+
+
+def _parse_python(raw:bytes,sink:list|None=None)->dict:
     r=_Reader(raw);scene_version=r.h()
     if scene_version!=7:raise CarbinFormatError(f'unsupported FH6 Carbin version {scene_version}')
     r.take(16);r.boolean();ordinal=r.u();media=r.text();skeleton=r.text();lod=r.h()
@@ -104,7 +141,7 @@ def parse_carbin(raw:bytes)->dict:
         part_marker=r.b();part_version=r.h();part_type=r.u()
         if not 1<=part_version<=3:raise CarbinFormatError(f'unsupported base part {part_version}')
         count=r.count(300)
-        for _ in range(count):models.append(_model(r,index,True,(),part_type))
+        for _ in range(count):models.append(_model(r,index,True,(),part_type,sink))
         if part_version>=2:r.bounds()
         parts.append({'kind':'base','group':index,'marker':part_marker,'part_type_raw':part_type,'models':count})
     upgrade_count=r.count(100)
@@ -116,7 +153,7 @@ def parse_carbin(raw:bytes)->dict:
             up_ver=r.h();level=r.b();stock=r.boolean();option_id=r.i();body_id=r.i();parent_stock=r.boolean()
             if not 1<=up_ver<=4:raise CarbinFormatError('unsupported upgrade version')
             if up_ver<3:
-                for _ in range(r.count(200)):models.append(_model(r,group,stock,(option_id,),part_type))
+                for _ in range(r.count(200)):models.append(_model(r,group,stock,(option_id,),part_type,sink))
             if up_ver>=2:r.bounds()
             ids.append(option_id)
             option={'part_type_raw':part_type,'group':group,'level':level,'stock':stock,'id':option_id,'body_id':body_id,'parent_stock':parent_stock}
@@ -130,7 +167,7 @@ def parse_carbin(raw:bytes)->dict:
                 known=set(ids)
                 valid=tuple(dict.fromkeys(x for x in chosen if x in known))
                 unknown=tuple(dict.fromkeys(x for x in chosen if x not in known))
-                shared=_model(r,group,any(o['stock'] and o['id'] in valid for o in group_options),valid,part_type)
+                shared=_model(r,group,any(o['stock'] and o['id'] in valid for o in group_options),valid,part_type,sink)
                 if unknown:
                     option_reference_issues.append({
                         'group':group,'part_type_raw':part_type,

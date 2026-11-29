@@ -39,7 +39,12 @@ RENDER_CONTRACT_FORMAT = "lo4fh6_section_render_contract_v3"
 # 47: ホイールの記録で色が無効・仕上げだけの場合に、仕上げの材質の色（金・スチール等）を渡す。
 # 48: 車体の部品ごとの色にメーカー指定色の部品を含め、カーボン・色の無い仕上げの部品に描画用の色を付ける。
 # 49: 純正の模様の板（原本の材質 livery_sticker）の画像（部品の色の記録）と、見せるか（factory_livery_stickers）を渡す。
-RENDER_CONTRACT_REVISION = 49
+# 50: 塗る場所に結び付いた部品の描き方に使う、結び付けの値ごとのペイントの記録の状態（named_paint_groups.records_by_binding）。
+# 51: 仕上げの番号ごとの材質の値と画像（finish_materials。部品ごとの仕上げ・模様・筋目の凹凸）。
+# 52: 灯火の光（Lights.bin・LightPresets.bin）と接地の陰（ground_AO）の記録（car_lights）。
+# 53: 仕上げの表に塗装のゆず肌（orange_peel：OrangePeelNormal_Texture・OrangePeelStrength）を足す。
+# 54: 塗装の材質の値にカメレオン塗装の切り替えと角度の色（color_flop_switch・glancing_flop_color）を足す。
+RENDER_CONTRACT_REVISION = 54
 MASK_PAGE_COUNT = 3
 MASK_CHANNELS = 4
 PROJECTION_MASK_CACHE_FORMAT = "lo4fh6_projection_mask_cache_v2"
@@ -487,12 +492,20 @@ def _write_or_reuse_projection_mask_cache(
     if current and projection_metadata is None:
         return cache_dir, names, hashes, True, signature
     if not current:
-        names = []
-        for page_index, page in enumerate(mask_pages):
-            filename = f"section-masks-{page_index}.png"
-            _save_png(Image.fromarray(page), cache_dir / filename)
-            names.append(filename)
-        hashes = {name: file_sha256(cache_dir / name) for name in names}
+        names = [f"section-masks-{page_index}.png" for page_index in range(len(mask_pages))]
+        # 覆いの面（3 枚）は別々のファイルなので、並べて書く（Pillow は PNG の圧縮の間 GIL を外す。書く中身は同じ。
+        # 初めての車の第 0 段の準備で、3 枚を順に書いて約 0.13 秒掛かっていた。2026-11-28）
+        def _write_page(index: int) -> str:
+            _save_png(Image.fromarray(mask_pages[index]), cache_dir / names[index])
+            return file_sha256(cache_dir / names[index])
+
+        if len(mask_pages) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=len(mask_pages), thread_name_prefix="lo4fh6-mask-png") as pool:
+                digests = list(pool.map(_write_page, range(len(mask_pages))))
+        else:
+            digests = [_write_page(index) for index in range(len(mask_pages))]
+        hashes = dict(zip(names, digests))
 
     manifest = {
         "format": PROJECTION_MASK_CACHE_FORMAT,
@@ -557,6 +570,47 @@ def _read_reusable_projection_mask_cache(
     except (OSError, ValueError, TypeError, KeyError, IndexError):
         return None
     return cache_dir, names, hashes, signature, masks, pages
+
+# 共有の覆いのキャッシュから読んだ覆い（_read_reusable_projection_mask_cache の結果）を、同じプロセスでキャッシュの
+# ファイルが同じ間だけ覚える（2026-11-22）。段階に分けた表示では、車体の形を作る前（ペイントの合成の段）と後（投影を
+# 車体に合わせる段）で同じ車の覆いを 2 回使うので、PNG 3 枚の復号（約 0.07 秒）を 1 回にする。覚えた値は読むだけに使う
+# （_compute_car_atlas_parts は、共有のキャッシュから読んだ覆いを変えない）。覚えるのは最後の 1 台分の、面ごとの覆い
+# （2048×1024 の L 画像 11 枚、約 22 MB）だけ。3 枚の面の画素（約 25 MB）は、キャッシュから読んだときには使わないので
+# 覚えない。
+PROJECTION_MASK_MEMORY_KIND = "projection-mask-cache-read"
+PROJECTION_MASK_MEMORY_LIMIT = 1
+
+
+def _without_pages(value):
+    """覚える形：面の画素（最後の要素）を空にした _read_reusable_projection_mask_cache の結果。"""
+    return value if value is None else (*value[:5], [])
+
+
+def _projection_mask_cache_files(cache_dir: Path) -> list[Path] | None:
+    try:
+        return sorted(cache_dir / name for name in os.listdir(cache_dir))
+    except OSError:
+        return None
+
+
+def _remembered_projection_mask_cache(root: Path, asset: VehicleAsset):
+    cache_dir = _projection_mask_cache_directory(root.resolve(), asset)
+    files = _projection_mask_cache_files(cache_dir)
+    if not files:
+        return _read_reusable_projection_mask_cache(root, asset)
+    return remembered(PROJECTION_MASK_MEMORY_KIND, files, (str(cache_dir), asset),
+                      lambda: _without_pages(_read_reusable_projection_mask_cache(root, asset)), copy="none",
+                      limit=PROJECTION_MASK_MEMORY_LIMIT, keep=lambda value: value is not None)
+
+
+def _remember_written_projection_mask_cache(root: Path, asset: VehicleAsset, value: tuple) -> None:
+    """覆いを書いた直後に、読み直したときと同じ形で覚える（次の読み込みで PNG を復号し直さない）。"""
+    cache_dir = _projection_mask_cache_directory(root.resolve(), asset)
+    files = _projection_mask_cache_files(cache_dir)
+    if files:
+        remembered(PROJECTION_MASK_MEMORY_KIND, files, (str(cache_dir), asset), lambda: value, copy="none",
+                   limit=PROJECTION_MASK_MEMORY_LIMIT)
+
 
 def _pack_paint_layout_only(tiles: list[dict[str, Any]], *, width: int = PAINT_ATLAS_WIDTH):
     """再現可能なGPU Atlas配置だけを決め、CPU上にペイント画像を生成しない。
@@ -732,7 +786,7 @@ def _compute_car_atlas_parts(
     （初めて覆いを解いた回は、キャッシュの当たり・外れの印が次の回と違うため）。
     """
     shared_mask_reuse = (
-        _read_reusable_projection_mask_cache(Path(shared_mask_cache_root), asset)
+        _remembered_projection_mask_cache(Path(shared_mask_cache_root), asset)
         if shared_mask_cache_root is not None else None
     )
     if shared_mask_reuse is not None:
@@ -832,6 +886,14 @@ def _compute_car_atlas_parts(
                     root, asset, pages, projection_metadata=metadata
                 )
             )
+            # 読み直したときと同じ値（面ごとの覆いは面の画素から作った L の画像、投影は書いた付き物の文字列）で覚える
+            _remember_written_projection_mask_cache(root, asset, (
+                mask_root, list(mask_names), dict(mask_hashes), mask_signature,
+                {slot: (Image.fromarray(
+                    pages[SECTION_SLOT_INDEX[section] // MASK_CHANNELS][..., SECTION_SLOT_INDEX[section] % MASK_CHANNELS].copy()),
+                    dict(metadata['slots'][slot]['projection']), str(metadata['slots'][slot]['mask_sha256']))
+                 for section, slot in SECTION_TO_SLOT.items() if slot in metadata['slots']},
+                []))
         mask_cache = {
             "scope": "shared-by-model-archive",
             "format": PROJECTION_MASK_CACHE_FORMAT,

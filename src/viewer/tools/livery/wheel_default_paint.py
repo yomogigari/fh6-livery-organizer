@@ -48,7 +48,9 @@ ORIGIN = "original-wheel-mati-default"
 WHEEL_DEFAULT_CACHE_KIND = "wheel-default-paint"
 WHEEL_DEFAULT_CACHE_REVISION = "r1-20261119"
 _WHEEL_DEFAULT_CODE = ("wheel_default_paint.py", "material_runtime.py", "wheel_morph_internal.py",
-                       "source_tire_shader_binding.py", "body_trim_default_color.py", "fh6_swatch.py")
+                       "source_tire_shader_binding.py", "body_trim_default_color.py", "fh6_swatch.py",
+                       # 自前の部品の読み取り（2026-11-22。DLL の SHA-256 は native_kernels.py に書いてある）
+                       "native_kernels.py", "native_swatch.py", "native_material.py")
 # ホイール塗装グループの割当が無い塗装材質（valve_stem等、経路判定unresolved）用のグループ名。
 # ペイントのどのグループの色を使うべきか根拠が無いため、その材質自身の原本MatIの既定色を使う。
 MATI_GROUP_PREFIX = "OriginalWheelMati:"
@@ -124,11 +126,17 @@ def _shader_parameter_names_by_file(content_root: Path, family: str) -> dict[str
 def _read_shader_parameter_names(shaders: Path) -> dict[str, str]:
     from xml.etree import ElementTree as ET
     import zlib
+    from . import native_material
     with zipfile.ZipFile(shaders) as archive:
         xml = [n for n in archive.namelist() if n.casefold().endswith(".shaderbin.xml")]
         if len(xml) != 1:
             return {}
-        root = ET.fromstring(archive.read(xml[0]))
+        xml_data = archive.read(xml[0])
+    # 自前の部品があれば、XML の要素を部品で読む（同じ対応。2026-11-22）。今の原本と違う形なら下の ElementTree。
+    fast = native_material.parameter_name_crc32(xml_data)
+    if fast is not None:
+        return fast
+    root = ET.fromstring(xml_data)
     names: dict[str, str] = {}
     for element in root.iter():
         name = element.get("parametername")
@@ -139,10 +147,10 @@ def _read_shader_parameter_names(shaders: Path) -> dict[str, str]:
 
 def _layer_overrides(effective: dict, names: dict[str, str], blobs: list[bytes]) -> int:
     """FH6のMTPR（親MaterialBin→MatIの順）の値をShader既定値へ重ねる。重ねた件数を返す。"""
-    from .source_tire_shader_binding import _read_parameters
+    from .source_tire_shader_binding import read_parameters
     count = 0
     for blob in blobs:
-        for row in _read_parameters(blob):
+        for row in read_parameters(blob):
             name = names.get(row.get("parameter_crc32"))
             kind, value = row.get("type"), row.get("value")
             if not name or kind == 6:
@@ -157,6 +165,10 @@ def _layer_overrides(effective: dict, names: dict[str, str], blobs: list[bytes])
 
 
 def _mtpr_blobs(data: bytes) -> list[bytes]:
+    from . import native_material
+    fast = native_material.mtpr_blobs(data)  # 自前の部品（同じ検査。2026-11-22）
+    if fast is not None:
+        return fast
     return [bytes(b.data) for b in wm._parse_blobs(data) if b.tag == 0x4D545052]
 
 

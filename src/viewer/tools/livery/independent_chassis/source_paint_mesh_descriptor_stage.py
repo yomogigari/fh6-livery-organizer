@@ -14,10 +14,24 @@ import os
 import re
 import struct
 
+try:  # 文書の一部だけを取り出す自前の部品（研究の写しには無いので、今までの json.loads で読む）
+    from ..native_glb import project_json as _project_json
+except ImportError:
+    _project_json = None
+try:  # 書いたばかりの GLB の中身とファイルの SHA の覚え（研究の写しには無いので、読んで求める。2026-11-23）
+    from ..bytes_memo import file_sha256_hex as _file_sha256_hex, read_file as _read_file
+except ImportError:
+    _file_sha256_hex = None
+    _read_file = None
+
+
 class OriginalPaintMeshBindingError(ValueError):
     pass
 
 _HASH = re.compile(r'[0-9a-fA-F]{16}\Z')
+# 仕上げ 0 で色だけを持つ記録のうち、ページが記録の色で描く塗る場所（窓ガラス WindowGlass・トウフック TowHook。
+# 値は塗る場所の名前の FNV-1a 64。ページは named_paint_groups.records_by_binding の record_rgba_hex を使う。2026-11-29）
+_PAGE_RECORD_COLOR_BINDINGS = frozenset(('9582FD1BA2FFF9A4', '471A5FA481625396'))
 _COLOR = re.compile(r'#[0-9a-fA-F]{8}\Z')
 
 def binding_hash_to_yrvl_id(binding_hash: str) -> str | None:
@@ -27,7 +41,9 @@ def binding_hash_to_yrvl_id(binding_hash: str) -> str | None:
     numeric = int(binding_hash, 16)
     return numeric.to_bytes(8, 'little').hex() if numeric else None
 
-def _glb_json(raw: bytes):
+def _glb_json(raw: bytes, spec=None):
+    """GLB の文書と、形の区画の SHA-256。spec を渡すと、自前の部品で文書のその所だけを取り出す（2026-11-23。
+    使えないときは文書の全部を読む。取り出した値を読む処理は、全部を読んだときと同じ結果になる）。"""
     if len(raw) < 40 or len(raw) > 256 * 1024 * 1024:
         raise OriginalPaintMeshBindingError('source GLB size invalid')
     if raw[:4] != b'glTF' or struct.unpack_from('<II', raw, 4) != (2, len(raw)):
@@ -38,7 +54,11 @@ def _glb_json(raw: bytes):
     length, kind = struct.unpack_from('<I4s', raw, 20 + size)
     if kind != b'BIN\x00' or 28 + size + length != len(raw):
         raise OriginalPaintMeshBindingError('source GLB geometry boundary mismatch')
-    return json.loads(raw[20:20 + size]), sha256(raw[28 + size:]).hexdigest()
+    chunk = raw[20:20 + size]
+    document = _project_json(chunk, spec) if spec is not None and _project_json is not None else None
+    if document is None:
+        document = json.loads(chunk)
+    return document, sha256(raw[28 + size:]).hexdigest()
 
 # 照合が GLB の部品から使うのは、extras のこの 4 つ（材質の名前と結び付けの番号）だけ。
 _FINISH_EXTRAS_KEYS = ('lo4_material_name', 'lo4fh6_material_name',
@@ -55,20 +75,29 @@ def _finish_mesh_facts(mesh):
     return {'extras': {name: extras[name] for name in _FINISH_EXTRAS_KEYS if name in extras}}
 
 
-def _glb_finish_facts(raw: bytes) -> tuple:
-    """照合が GLB から使う事実：部品の一覧（照合に使う部分だけ）・形の区画の SHA-256・GLB 全体の SHA-256。"""
-    doc, bin_sha = _glb_json(raw)
+# 照合が GLB の文書から読む所（部品の extras の _FINISH_EXTRAS_KEYS だけ。native_glb.project_json の型）
+_FINISH_SPEC = {'meshes': [{'extras': {name: True for name in _FINISH_EXTRAS_KEYS}}]}
+
+
+def _glb_finish_facts(raw: bytes, glb_sha: str | None = None) -> tuple:
+    """照合が GLB から使う事実：部品の一覧（照合に使う部分だけ）・形の区画の SHA-256・GLB 全体の SHA-256。
+
+    glb_sha を渡すと GLB 全体の SHA として使う（ファイルの識別で覚えた値。求め直さない。2026-11-23）。
+    """
+    doc, bin_sha = _glb_json(raw, _FINISH_SPEC)
     meshes = doc.get('meshes')
     if isinstance(meshes, list):
         meshes = [_finish_mesh_facts(mesh) for mesh in meshes]
-    return meshes, bin_sha, sha256(raw).hexdigest()
+    return meshes, bin_sha, glb_sha if glb_sha is not None else sha256(raw).hexdigest()
 
 
 # 同じプロセスの中で、同じ GLB のファイル（場所・大きさ・更新日時が同じ）の事実を覚える（2026-11-20）。
 # 同じ車のペイントを続けて開くたびに、約 35 MB の GLB を読み、目次を解析し、SHA-256 を 2 回計算していた
 # （前半の車体と後半の組み立て後の 2 つで約 0.15 秒）。ファイルが変われば大きさか更新日時が変わるので計算し直す。
 _FILE_FACTS: dict = {}
-_FILE_FACTS_LIMIT = 4
+# 1 台 数十 KB。同じ窓で何台も入れ替えると 4 件では回るたびに外れて、結合後の GLB を組み立て直して目次を解析して
+# いた（1 台 約 0.03 秒）。1 台で車体・結合後の 2〜3 つを覚えるので 32 件にした（2026-11-28）。窓を隠したら forget_file_facts で捨てる。
+_FILE_FACTS_LIMIT = 32
 
 
 def _file_facts(path) -> tuple:
@@ -80,11 +109,21 @@ def _file_facts(path) -> tuple:
                 stat.st_mtime_ns)
     facts = _FILE_FACTS.get(identity)
     if facts is None:
-        facts = _glb_finish_facts(target.read_bytes())
+        if _read_file is not None:
+            # 書いたばかりの GLB は覚えた中身を使い、GLB 全体の SHA はファイルの識別で覚えた値を使う（2026-11-23）
+            raw = _read_file(target)
+            facts = _glb_finish_facts(raw, _file_sha256_hex(target, raw))
+        else:
+            facts = _glb_finish_facts(target.read_bytes())
         while len(_FILE_FACTS) >= _FILE_FACTS_LIMIT:
             _FILE_FACTS.pop(next(iter(_FILE_FACTS)))
         _FILE_FACTS[identity] = facts
     return facts
+
+
+def forget_file_facts() -> None:
+    """覚えた GLB の事実を捨てる（Viewer の窓を隠したとき。2026-11-28）。"""
+    _FILE_FACTS.clear()
 
 
 def glb_finish_facts_for_file(path) -> tuple:
@@ -216,7 +255,11 @@ def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> d
                 record.get('primary_color_enabled') is True
                 or record.get('secondary_color_enabled') is True):
             # 原本RGBはあるが元Shader finish=0をGameDBの別仕上げへ置換しない。
-            count['mesh_explicit_rgb_with_unresolved_zero_finish'] += 1
+            # 窓ガラス・トウフックは、ページが記録の色で描く（仕上げは使わない）ので、別に数える。
+            if str(binding).upper() in _PAGE_RECORD_COLOR_BINDINGS:
+                count['mesh_record_color_drawn_by_page'] += 1
+            else:
+                count['mesh_explicit_rgb_with_unresolved_zero_finish'] += 1
             continue
         if code == 0 and record.get('primary_color_enabled') is False and record.get('secondary_color_enabled') is False:
             count['mesh_no_explicit_color_or_finish'] += 1

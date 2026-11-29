@@ -17,8 +17,8 @@ export function setLanguage(value) {
   language = value;
   document.documentElement.lang = value;
   const url = new URL(window.location.href);
-  if (value === 'ja') url.searchParams.delete('lang');
-  else url.searchParams.set('lang', value);
+  // 選んだ言語は日本語も URL に付ける（保存した言語で開くページの URL と同じ形。同じ窓での入れ替えで URL を比べる。2026-11-29）
+  url.searchParams.set('lang', value);
   window.history.replaceState(null, '', url.toString());
 }
 

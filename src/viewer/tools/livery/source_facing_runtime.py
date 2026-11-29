@@ -43,8 +43,9 @@ def _verify_original_uv3_viewer_identity(mesh: Path) -> int:
     重ねるとGPU-only実アトラスで二重拡大になる。車種・ペイント固有補正なし。
     PRIVATE研究用の安全ゲートのみ。Shader/Xboxの画質受入は別途必要。
     """
-    size = mesh.stat().st_size
-    with mesh.open('rb') as src:
+    from .cache_gzip import content_length, open_content  # gzip で置いた GLB は中身で確かめる（2026-11-29）
+    size = content_length(mesh)
+    with open_content(mesh) as src:
         header = src.read(20)
         if (len(header) != 20 or header[:4] != b'glTF' or
             struct.unpack_from('<I', header, 4)[0] != 2 or

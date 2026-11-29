@@ -17,9 +17,11 @@ import stat
 import struct
 import sys
 import zipfile
+from array import array
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from .carbin_reader import parse_carbin
-from .modelbin_geometry_decoder import parse_bundle,mesh_decode,extract_raw_geometry,DecodeError
+from .modelbin_geometry_decoder import parse_bundle,mesh_decode,mesh_lod,extract_raw_geometry,DecodeError
 from .source_skeleton_pose import read_bones,world_bone_matrices,transform_source_geometry,original_modelbin_attachment_matrix,presentation_brake_matrices,presentation_control_arm_matrices
 from .source_surface_stage import read_source_masks,source_uv_affine,original_shadow_only,native_uv3_side_allowance
 from .source_material_stage import original_materials,resolve_mesh_material
@@ -41,31 +43,228 @@ try:
     from ..native_mesh_geometry import NativeMeshPlanner, available as native_mesh_available
 except ImportError:
     NativeMeshPlanner = None
+try:
+    # ModelBin の塊の一覧・Mesh の見出し・骨の姿勢を自前の部品で 1 回で読む（2026-11-23。Viewer の中だけ）
+    from ..native_modelbin_scan import scan_modelbin as _scan_modelbin
+except ImportError:
+    _scan_modelbin = None
 
     def native_mesh_available():
         return False
+try:
+    # 出来上がりの SHA（同じ bytes のオブジェクトなら、変換の確かめが求め直さない）と、展開した ModelBin の中身の
+    # 覚え（準備の間、部品の色の解析が使い回す）。Viewer の中（tools.livery）でだけ読み込める（2026-11-23）。
+    # 研究の写しや independent_chassis だけを読み込んだときは、毎回求める・毎回展開する。
+    from ..bytes_memo import sha256_hex as _memo_sha256_hex
+    from ..material_runtime import shared_member_bytes as _shared_member_bytes
+except ImportError:
+    def _memo_sha256_hex(data):
+        return sha256(data).hexdigest()
+
+    def _shared_member_bytes(archive_path, member, read):
+        return read()
+try:
+    # 自前の Rust の部品で GLB の文書（JSON）を組み立てる書き手（2026-11-23）。Viewer の中（tools.livery）でだけ読み込める。
+    from ..native_convert_glb import make_writer as _make_native_writer
+except ImportError:
+    _make_native_writer = None
+try:
+    # 置き場所 1 つ分の Mesh の役割・隠す面・材質と覆い・記録（extras）を、自前の Rust の部品でまとめて求める
+    # （2026-11-23）。Viewer の中（tools.livery）でだけ読み込める。無ければ、下の Mesh ごとの Python の処理で求める。
+    from ..native_convert_select import NativeSelectPlanner as _NativeSelectPlanner
+except ImportError:
+    _NativeSelectPlanner = None
+try:
+    # 置き場所ごとの Mesh の繰り返し（見出しの解読・形・役割と記録・BIN と accessor の記録・数え上げ）と GLB の組み立てを、
+    # 自前の Rust の部品の「変換の場」でまとめて行う（2026-11-28）。Viewer の中（tools.livery）でだけ読み込める。
+    # 無い・扱えない車は、今までの処理（上の部品、無ければ Python）で作る。
+    from ..native_convert_stock import open_session as _open_native_stock, available as _native_stock_available
+except ImportError:
+    _open_native_stock = None
 
 MAX_RESEARCH_GLB_BYTES=256*1024*1024
 
+
+# ---- 部品の陰の画像（Carbin の AOMapInfo。2026-11-29） ----
+# 根拠（2026-11-29 の調べ。道具は E:/Source/Python/work/LO4FH6-PARTAO-claude）：
+# - 置き場所（CarRenderModel）ごとに AOMapInfo の一覧がある。全車 690 台・67,616 項目で、PartType は 1 件を除き
+#   -1（ほかの部品の選択に依らない）、壊れた部品の GUID は全部 0。2 件ある置き場所（87 件）は既定（IsDefault、
+#   LodTest=0・LodValue=31）と遠景用（LodTest=2）で、一番詳細な LOD だけを描く Viewer は既定の 1 枚を使う
+#   （carbin_reader.ModelRef.ao_map）。
+# - 画像は車の ZIP の Textures/AO（R8 か BC4 が主）。メッシュの UV の 3 番目（TEXCOORD_2）が [0, 1] に収まり、
+#   三角形がほぼ重ならず（面積の和÷覆う面積 0.8〜1.0）、画像の島の形と一致する（ほかの UV は繰り返し・重なりあり）。
+#   上下はほかの部品の画像と同じ（反転なし）。シェーダーの頂点の入力にも TEXCOORD2 がある。
+# - 材質（ShaderBin）には部品の陰の画像の枠が無い（ゲームの側が置き場所ごとに渡す）。
+# 記録の形（場面の extras の lo4fh6_part_ao）：
+#   {'version': 1, 'uv_channel': 2, 'maps': [BC のまま渡す画像の記録（swatch_passthrough.descriptor、作り方 mask-r）
+#    ＋陰のチャンネル channel（'r' か 'b'）],
+#    'models': {ModelBin のファイル名（小文字、拡張子なし）: maps の番号}, 'skipped': {理由: 数}}
+# 同じ ModelBin のファイル名で陰の画像が違う置き場所（全車で 7 件）は、取り違えないよう陰を付けない。
+# 車の ZIP に無い画像（ブレーキの共有の画像など、ほかのフォルダーの参照）は、今は渡さない（skipped に数える）。
+PART_AO_KEY='lo4fh6_part_ao'
+# BC7（形式 9）の陰の画像は 4 チャンネルで、陰は B に入っている（2026-11-29 の調べ。全車の Textures/AO/Swatches の
+# 陰の画像は BC7 が 9,199 枚・550 台、BC4 が 7,841 枚・459 台、符号つきの BC4 が 15 枚）。BC7 の R・G は 0.5 を
+# 中心にした向きの値（中央値 127、外板の中は平ら）、B は外板の中が白・隙間が黒で BC4 の陰と同じ形、A は B より
+# なだらかな別の遮り。R を陰に使うと外板が一様に半分の暗さになる（HYU_VelosterN_19 のドア・JAG_XJSFE_90 の側面で
+# R の中央値 127、B の中央値 213〜234）。
+PART_AO_BC7_CHANNEL='b'
+PART_AO_UV_CHANNEL=2
+# 1 枚の大きさの上限（ページが 1 枚の大きな画像にまとめる。陰はなだらかなので縮めても見え方は変わりにくい）
+PART_AO_MAX_SIZE=512
+
+
+def _part_ao_basename(game_path:str)->str:
+    """ModelBin のファイル名（小文字、.modelbin を除く。GLB の記録の lo4fh6_original_modelbin_basename と同じ形）。"""
+    name=game_path.replace('\\','/').rsplit('/',1)[-1].casefold()
+    return name[:-len('.modelbin')] if name.endswith('.modelbin') else name
+
+
+def _part_ao_member(game_path:str,media:str)->str|None:
+    source=game_path.replace('\\','/').casefold()
+    prefix='game:/media/cars/'+media.casefold()+'/'
+    if not source.startswith(prefix):return None
+    part=source[len(prefix):]
+    if '/../' in '/'+part or not part.endswith('.swatchbin'):return None
+    return part
+
+
+# 陰の画像の開けた面を白にそろえる倍率：陰の島の画素（値が 8 より大きい画素）の中央の値を 1 とみなす（上限 3・下限 1）。
+# 陰の画像は本来、開けた面では白に近い。HON_CivicTypeR_15 などは外板の平らな所まで灰色（ドアの中央値 96〜110/255）で
+# 焼かれていて、そのまま掛けると外板がペイントの色ごと一様に暗くなった。2026-11-29 に 2 つの案を撮って比べた：
+# 上位 5% の値を 1 とする案は外板の下半分の暗さが残り（2163 で明るさが 3 以上下がった画素 13〜15%）、中央の値で割る案は
+# 外板が戻り（同 4〜5%）、ホイールハウス・隙間・下回りの陰は残った。Xbox の見本（4354・3960）の外板の ΔE はどちらも
+# 陰なしと差 0.1 以内。中央の値の案にした。上限は、ほとんど真っ黒な画像を持ち上げすぎないため。
+PART_AO_SCALE_RANGE=(1.0,3.0)
+PART_AO_REFERENCE_PERCENTILE=50  # 中央の値
+PART_AO_SCALE_WORKERS=4  # 倍率を並べて求める糸の数
+
+
+def _part_ao_scale(data:bytes,channel:str)->float:
+    """陰の画像の開けた面（陰の島の中央の値）を 1 にそろえる倍率（1〜3。読めなければ 1）。"""
+    try:
+        from ..fh6_swatch import decode_swatch_image
+        image,_meta=decode_swatch_image(data,mode='RGBA')
+        if image is None:return 1.0
+        if max(image.size)>256:image=image.resize((256,256))
+        values=np.asarray(image)[:,:,2 if channel=='b' else 0].astype(np.float32)
+        values=values[values>8]
+        if values.size<64:return 1.0
+        top=float(np.percentile(values,PART_AO_REFERENCE_PERCENTILE))
+    except Exception:  # noqa: BLE001  倍率が求められない画像はそのまま使う
+        return 1.0
+    low,high=PART_AO_SCALE_RANGE
+    return round(min(high,max(low,255.0/max(top,1.0))),3)
+
+
+def part_ao_record(archive_path,archive,names:dict,media:str,instances)->dict|None:
+    """描く置き場所（ModelRef の並び）の陰の画像の記録。渡せる物が 1 つも無い・部品が無いときは None。
+
+    names は ZIP の項目の名前（小文字）→ ZipInfo。"""
+    try:
+        from .. import swatch_passthrough as passthrough
+    except ImportError:  # 研究の写しだけを読み込んだとき
+        return None
+    wanted:dict[str,str|None]={}
+    for instance in instances:
+        ref=getattr(instance,'ao_map','') or ''
+        base=_part_ao_basename(instance.path)
+        if base not in wanted:wanted[base]=ref
+        elif (wanted[base] or '').casefold()!=ref.casefold():wanted[base]=None  # 同じファイル名で違う画像：付けない
+    maps:list[dict]=[];by_member:dict[str,int]={};models:dict[str,int]={};skipped:Counter=Counter()
+    scale_jobs:list[tuple[dict,bytes]]=[]
+    for base,ref in sorted(wanted.items()):
+        if ref is None:skipped['ambiguous_modelbin_name']+=1;continue
+        if not ref:skipped['no_ao_map']+=1;continue
+        member=_part_ao_member(ref,media)
+        info=names.get(member) if member else None
+        if info is None:skipped['not_in_vehicle_archive']+=1;continue
+        index=by_member.get(member)
+        if index is None:
+            data=archive.read(info)
+            entry=passthrough.source_entry(data,ref,passthrough.zip_location(archive_path,info),sha256(data).hexdigest())
+            if entry is None:
+                index=-1
+            else:
+                desc=passthrough.descriptor('mask-r',[entry],PART_AO_MAX_SIZE)
+                # 陰の値のチャンネル：BC7（形式 9）は B、BC4・R8 などの 1 チャンネルの物は R（PART_AO_BC7_CHANNEL の説明）
+                desc['channel']=PART_AO_BC7_CHANNEL if entry['encoding']==9 else 'r'
+                # 開けた面を白にそろえる倍率（_part_ao_scale）は、あとで糸に並べて求める
+                scale_jobs.append((desc,data))
+                index=len(maps);maps.append(desc)
+            by_member[member]=index
+        if index<0:skipped['unsupported_texture']+=1;continue
+        models[base]=index
+    if not maps:return None
+    # 倍率（ページは min(1, 値×倍率) で陰にする）。復号（Rust）と縮小（Pillow）は GIL を放すので、糸に並べる
+    # （1 台 20〜50 枚で約 0.15 秒かかっていた。2026-11-29）。値は 1 枚ずつ求めるのと同じ。
+    if len(scale_jobs)>1:
+        with ThreadPoolExecutor(max_workers=min(PART_AO_SCALE_WORKERS,len(scale_jobs)),
+                                thread_name_prefix='lo4fh6-part-ao') as pool:
+            scales=list(pool.map(lambda job:_part_ao_scale(job[1],job[0]['channel']),scale_jobs))
+    else:
+        scales=[_part_ao_scale(data,desc['channel']) for desc,data in scale_jobs]
+    for (desc,_data),scale in zip(scale_jobs,scales):desc['scale']=scale
+    return {'version':1,'uv_channel':PART_AO_UV_CHANNEL,'maps':maps,'models':models,'skipped':dict(skipped)}
+
+
 class StockGlbResearchError(ValueError):pass
+
+class _NativeStockUnsupported(Exception):
+    """変換の場（自前の部品）が扱えない入力。車 1 台を今までの処理でやり直す（外には出さない）。"""
+
+def _near_identity4(matrix) -> bool:
+    """np.allclose(matrix, np.eye(4), atol=1e-7, rtol=0.) と同じ判定（4×4 の小さな行列で numpy を呼ばない。
+    2026-11-23。差の絶対値が 1e-7 以下か。NaN・無限大は近くない）。"""
+    values=np.asarray(matrix)
+    if values.shape!=(4,4) or values.dtype.kind not in 'fiu':
+        return bool(np.allclose(values,np.eye(4),atol=1e-7,rtol=0.))
+    rows=values.tolist()
+    for i in range(4):
+        row=rows[i]
+        for j in range(4):
+            if not abs(row[j]-(1.0 if i==j else 0.0))<=1e-7:
+                return False
+    return True
+
+
+def _loose_has_slod_partner(names, entry: str) -> bool:
+    """ばらの部品のファイルに、一番詳しい段階を持つ __SLOD の相方（同じ名前＋__SLOD）が原本の ZIP にあるか。"""
+    key = str(entry).casefold()
+    if not key.endswith('.modelbin') or key.endswith('__slod.modelbin'):
+        return False
+    return key[:-len('.modelbin')] + '__slod.modelbin' in names
+
 
 class _Writer:
     def __init__(self):
-        self.binary=bytearray()
+        # BIN は区切りの一覧で持ち、詰める（pack）ときに 1 回で並べる（2026-11-23。以前は bytearray に書き足していて、
+        # 伸ばすたびに全部を写し直していた。出来上がりのバイト列は同じ）
+        self._chunks=[]
+        self._length=0
         self.views=[]
         self.accessors=[]
         self.nodes=[]
         self.meshes=[]
 
+    @property
+    def binary(self):
+        """これまでに詰めた BIN（写し）。"""
+        return bytearray(b''.join(self._chunks))
+
+    def _pad4(self):
+        pad=-self._length%4
+        if pad:
+            self._chunks.append(bytes(pad));self._length+=pad
+
     def accessor(self,values,kind,component,target,bounds=False):
         source=np.ascontiguousarray(values)
         if source.size==0 or source.nbytes>MAX_RESEARCH_GLB_BYTES:
             raise StockGlbResearchError('source mesh has unsupported vertex/index buffer size')
-        while len(self.binary)%4:self.binary.append(0)
-        offset=len(self.binary)
+        self._pad4()
+        offset=self._length
         if offset+source.nbytes>MAX_RESEARCH_GLB_BYTES:
             raise StockGlbResearchError('research full-stock GLB would exceed safety limit')
-        self.binary.extend(source.tobytes())
+        data=source.tobytes();self._chunks.append(data);self._length+=len(data)
         view={'buffer':0,'byteOffset':offset,'byteLength':source.nbytes}
         if target is not None: view['target']=target
         self.views.append(view)
@@ -101,11 +300,11 @@ class _Writer:
         size=len(data)
         if count==0 or size==0 or size>MAX_RESEARCH_GLB_BYTES:
             raise StockGlbResearchError('source mesh has unsupported vertex/index buffer size')
-        while len(self.binary)%4:self.binary.append(0)
-        offset=len(self.binary)
+        self._pad4()
+        offset=self._length
         if offset+size>MAX_RESEARCH_GLB_BYTES:
             raise StockGlbResearchError('research full-stock GLB would exceed safety limit')
-        self.binary.extend(data)
+        self._chunks.append(data);self._length+=size
         view={'buffer':0,'byteOffset':offset,'byteLength':size}
         if target is not None: view['target']=target
         self.views.append(view)
@@ -162,10 +361,11 @@ class _Writer:
             self.meshes[-1]['extras']['lo4fh6_original_deformation_accessors']=refs
             self.nodes[-1]['extras']['lo4fh6_original_deformation_accessors']=refs
 
-    def pack(self,scene_options,*,original_source_options=None,static_undeformed=False,part_option_overlay=None):
+    def pack(self,scene_options,*,original_source_options=None,static_undeformed=False,part_option_overlay=None,
+             part_ao=None):
         if not self.meshes:
             raise StockGlbResearchError('no original Stock meshes to assemble')
-        while len(self.binary)%4:self.binary.append(0)
+        self._pad4()
         extras={'lo4fh6_format':'lo4fh6_source_chassis_scene_v1',
                 'lo4fh6_part_options':scene_options,
                 **({'lo4fh6_original_carbin_part_options':original_source_options}
@@ -176,16 +376,26 @@ class _Writer:
                 'lo4fh6_research_only':'SOURCE_GEOMETRY_COVERAGE__NOT_GAME_RUNTIME_POSE_OR_SHADER',
                 'lo4fh6_deformations':('Original Skin/Morph declarations kept; the static preview needs no runtime pose, source payload NOT DECODED' if static_undeformed else 'Skin/Morph source-linked, coefficients/pose UNAPPLIED'),
                 'lo4fh6_original_masks':'Resource presence only, NOT native mask pixels',
-                'lo4fh6_release_approval':False}
+                'lo4fh6_release_approval':False,
+                # 部品の陰の画像（Carbin の AOMapInfo。part_ao_maps）
+                **({PART_AO_KEY:part_ao} if part_ao is not None else {})}
         doc={'asset':{'version':'2.0','generator':'LO4FH6 firstparty source-geometry coverage research'},
-             'buffers':[{'byteLength':len(self.binary)}],'bufferViews':self.views,'accessors':self.accessors,
+             'buffers':[{'byteLength':self._length}],'bufferViews':self.views,'accessors':self.accessors,
              'scene':0,'scenes':[{'nodes':list(range(len(self.nodes))),'extras':extras}],
              'nodes':self.nodes,'meshes':self.meshes}
         js=json.dumps(doc,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode('utf8')
         js+=b' '*(-len(js)%4)
-        if len(js)+len(self.binary)+28>MAX_RESEARCH_GLB_BYTES:
+        if len(js)+self._length+28>MAX_RESEARCH_GLB_BYTES:
             raise StockGlbResearchError('GLB including metadata exceeds research limit')
-        return struct.pack('<4sII',b'glTF',2,28+len(js)+len(self.binary))+struct.pack('<I4s',len(js),b'JSON')+js+struct.pack('<I4s',len(self.binary),b'BIN\0')+self.binary
+        return b''.join([struct.pack('<4sII',b'glTF',2,28+len(js)+self._length),struct.pack('<I4s',len(js),b'JSON'),js,
+                         struct.pack('<I4s',self._length,b'BIN\0'),*self._chunks])
+
+
+def _new_writer():
+    """書き手。自前の部品があれば、同じ窓口で文書の JSON を部品が組み立てる書き手。無ければ今までの _Writer。"""
+    if _make_native_writer is not None:
+        return _make_native_writer(_Writer, StockGlbResearchError, MAX_RESEARCH_GLB_BYTES)
+    return _Writer()
 
 
 # 原本で地面（車の座標の Y=0 付近）より 2 m 以上下に置かれた部品は、ゲームでは見えない（カメラは地面より上）。
@@ -193,6 +403,46 @@ class _Writer:
 # （Carbin の lod_flags は LODS のみ）は頂点が 10 m 下。2026-11-18 の全車体の撮影で車が写らなかった）。
 STATIC_PARKED_BELOW_GROUND_Y = -2.0
 
+
+
+class _ModelBinPrefetch:
+    """原本の ZIP の ModelBin を、別の糸（zlib の展開は GIL を外す）で先に展開しておく（2026-11-28）。
+
+    take(info) は、先に展開した中身を 1 回だけ返す（頼んでいない・失敗したときは None で、呼び出し側が今までどおり読む。
+    中身は同じ ZIP の同じ項目を z.read で読んだ物で、CRC も確かめる）。with を抜けるとき、残りの展開を待たずに止める
+    （ZIP を閉じる前に糸を終える）。
+    """
+
+    WORKERS = 4
+
+    def __init__(self):
+        self._pool = None
+        self._futures = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        if self._pool is not None:
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            self._pool = None
+        self._futures = {}
+
+    def start(self, z, infos):
+        if self._pool is not None or len(infos) < 2:
+            return
+        self._pool = ThreadPoolExecutor(max_workers=self.WORKERS, thread_name_prefix='lo4fh6-modelbin-read')
+        for info in infos:
+            self._futures[info.filename] = self._pool.submit(z.read, info)
+
+    def take(self, info):
+        future = self._futures.pop(info.filename, None)
+        if future is None:
+            return None
+        try:
+            return future.result()
+        except Exception:  # noqa: BLE001  呼び出し側が同じ項目を読み直す（同じ例外はそこで出る）
+            return None
 
 def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_deformation:bool=False, source_shader_reference:bytes|None=None, shader_role_trial:bool=False, source_wheel_identity_trial:bool=False, verified_deformation_inputs:dict|None=None,
                                       source_original_static_selection:bool=False, source_part_selection:dict[str,int]|None=None,
@@ -202,7 +452,29 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
     原本照合済みの表示Stock幾何をすべて対象とする。
     描画・Windows実機の受入を主張しない。
     """
-    writer=_Writer();c=Counter()
+    options=dict(preserve_original_deformation=preserve_original_deformation,source_shader_reference=source_shader_reference,
+                 shader_role_trial=shader_role_trial,source_wheel_identity_trial=source_wheel_identity_trial,
+                 verified_deformation_inputs=verified_deformation_inputs,
+                 source_original_static_selection=source_original_static_selection,source_part_selection=source_part_selection,
+                 source_loose_entries=source_loose_entries,source_part_overlay_only=source_part_overlay_only)
+    # 製品の道（静止の部品・変形の入力なし・Shader の照合なし）は、自前の部品の変換の場でまとめて作る（2026-11-28）。
+    # 場が扱えない入力が 1 つでもあれば、車 1 台を今までの処理でやり直す（出来上がり・例外は今までの処理の物）。
+    if (_open_native_stock is not None and _NativeSelectPlanner is not None and source_original_static_selection
+            and not preserve_original_deformation and verified_deformation_inputs is None
+            and source_shader_reference is None and native_mesh_available() and _native_stock_available()):
+        try:
+            return _build_stock_geometry_glb(original,native_stock=True,**options)
+        except _NativeStockUnsupported:
+            pass
+    return _build_stock_geometry_glb(original,native_stock=False,**options)
+
+
+def _build_stock_geometry_glb(original, *, preserve_original_deformation, source_shader_reference, shader_role_trial,
+                              source_wheel_identity_trial, verified_deformation_inputs, source_original_static_selection,
+                              source_part_selection, source_loose_entries, source_part_overlay_only, native_stock):
+    """build_research_stock_geometry_glb の本体。native_stock が真なら、自前の部品の変換の場で作る（扱えなければ
+    _NativeStockUnsupported）。"""
+    writer=_new_writer();c=Counter()
     if verified_deformation_inputs is not None and not isinstance(verified_deformation_inputs,dict):
         raise StockGlbResearchError('source deformation evidence must be an explicit mesh-keyed dictionary')
     used_deformation_keys=set();wheel_corners=set();deformation_requirements=[]
@@ -219,7 +491,7 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
     shader_index=OriginalShaderReferenceIndex(source_shader_reference) if source_shader_reference is not None else None
     if shader_role_trial and shader_index is None:
         raise StockGlbResearchError('source Shader role trial requires exact PRIVATE ModelBin/MaterialBin reference')
-    with zipfile.ZipFile(original) as z:
+    with zipfile.ZipFile(original) as z, _ModelBinPrefetch() as prefetch:
         names={}
         for info in z.infolist():
             if info.is_dir():continue
@@ -260,21 +532,12 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
                 'models': loose_models,
                 'parts': [{'kind':'base','group':0,'part_type_raw':2}],
                 'options': []}
-        def _source_mesh_lod_masks(path):
-            # 通常版ModelBinの描画可能なMeshのLODビット（__slod版を補う部品として使うかの判定用）。
-            raw=z.read(names[path.casefold()])
-            masks=[]
-            for blob in parse_bundle(raw):
-                if blob.tag!='Mesh':continue
-                mesh=mesh_decode(raw,blob)
-                if mesh.index_count:masks.append(mesh.lod)
-            return masks
+        # 車全体を 1 つの段階（lod、車の Carbin の一番詳しい段階）にそろえて、部品と Mesh を選ぶ（2026-11-22）
         if source_part_overlay_only:
             # 部品の選択肢の重ね合わせ：その選択肢で加わる部品だけを、Carbinの配置のまま描く。
             (overlay_family,overlay_option),=source_part_selection.items()
             overlay_added,overlay_replaced=select_part_option_overlay(
-                scene,_source_entry,family=overlay_family,option_id=overlay_option,
-                modelbin_lod_masks=_source_mesh_lod_masks)
+                scene,_source_entry,family=overlay_family,option_id=overlay_option,lod_stage=lod)
             original_static_by_identity={original_static_instance_identity(instance): instance
                                          for instance,_ in overlay_added}
             part_option_overlay={'schema':'lo4fh6.part-option-overlay.v1','family':overlay_family,
@@ -284,22 +547,42 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
             original_static_by_identity=(
                 {original_static_instance_identity(instance): instance
                  for instance,_ in select_static_stock_instances(scene,_source_entry,selected_part_ids=source_part_selection,
-                    allow_source_slod=source_loose_entries is not None,
-                    modelbin_lod_masks=_source_mesh_lod_masks if source_loose_entries is None else None)}
+                    allow_source_slod=source_loose_entries is not None,lod_stage=lod)}
                 if source_original_static_selection else {}
             )
         processed_static_keys=set()
         # ブレーキのディスク・キャリパーと足回りのコントロールアームは、ゲームの表示と同じくホイールの位置から置く
         # （presentation_brake_matrices・presentation_control_arm_matrices）。
         skeleton_cache={}
+        # 自前の部品で読んだ ModelBin（読めた Mesh の見出しは部品の物を使い、読めなかった物は今までの処理で読む）
+        scans={}
+        def _modelbin_bytes(entry):
+            # 展開した中身は、準備の間（shared_archive_reads の中）だけ覚え、部品の色の解析が使い回す（2026-11-23）。
+            # 別の糸で先に展開した物があれば、それを受け取る
+            return _shared_member_bytes(original,names[entry].filename,lambda:prefetch.take(names[entry]) or z.read(names[entry]))
+        def _modelbin_scan(entry,raw_bytes):
+            scan=scans.get(entry)
+            if scan is None and _scan_modelbin is not None:
+                scan=_scan_modelbin(raw_bytes)
+                if scan is not None:scans[entry]=scan
+            return scan
         def _skeleton_bones(path):
             if path not in skeleton_cache:
-                raw_bytes=z.read(names[path.casefold()]) if path.casefold() in names else None
-                skels=[b for b in parse_bundle(raw_bytes) if b.tag=='Skel'] if raw_bytes else []
-                skeleton_cache[path]=read_bones(raw_bytes,skels[0]) if len(skels)==1 else []
+                # ホイール・ディスクの ModelBin は後の変換でも読む。同じ展開と、自前の部品の読み（骨）を使い回す
+                # （以前はここで展開し直し、Python で束と骨を読んでいた。骨の値は同じ。2026-11-28）
+                entry=path.casefold()
+                raw_bytes=_modelbin_bytes(entry) if entry in names else None
+                scan=_modelbin_scan(entry,raw_bytes) if raw_bytes else None
+                if scan is not None and scan.bones is not None:
+                    skeleton_cache[path]=scan.bones
+                else:
+                    skels=[b for b in (scan.blobs if scan is not None else parse_bundle(raw_bytes)) if b.tag=='Skel'] if raw_bytes else []
+                    skeleton_cache[path]=read_bones(raw_bytes,skels[0]) if len(skels)==1 else []
             return skeleton_cache[path]
         presentation_records=[(key,instance,_source_entry(instance.path,scene['media']))
                               for key,instance in original_static_by_identity.items()]
+        # 選んだ部品の ModelBin を別の糸で先に展開する（下の置き場所の順の読みが、展開を待たずに使う。2026-11-28）
+        prefetch.start(z,[names[entry] for entry in dict.fromkeys(e for _,_,e in presentation_records) if entry in names])
         def _presentation_part_type(raw_type):
             return original_part_type_from_carbin(raw_type)[0] if type(raw_type) is int else ''
         brake_matrices=(
@@ -327,14 +610,33 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
         native_mesh_route=(source_original_static_selection and not preserve_original_deformation
                            and verified_deformation_inputs is None and native_mesh_available())
         native_planners={}
+        # 製品の道（Shader の照合なし）では、置き場所 1 つ分の Mesh の役割・隠す面・材質と覆い・記録（extras）と
+        # 数え上げを、自前の Rust の部品でまとめて求める（2026-11-23）。部品が無い・扱えない置き場所は、下の Mesh ごとの
+        # Python の処理で求める（例外とその文言も Python の処理が出す）。
+        select_planner=None
+        if native_mesh_route and _NativeSelectPlanner is not None and shader_index is None:
+            select_planner=_NativeSelectPlanner(loose=source_loose_entries is not None,mask_xml_sha256=mask.xml_sha256)
+            if not select_planner.available:select_planner=None
+        stock=None
+        if native_stock:
+            stock=_open_native_stock(select_planner,limit=MAX_RESEARCH_GLB_BYTES) if select_planner is not None else None
+            if stock is None:raise _NativeStockUnsupported()
         # 同じ ModelBin を使う置き場所ごとに、全部の Mesh の見出しを読み直していた（4212 で 926 個を約 4 回ずつ）。
         # 見出し（Mesh）は書き換えられない値なので、ModelBin と位置ごとに覚えて使い回す。読む順は同じ（2026-11-20）。
         mesh_memo={}
         def _decoded_mesh(path,raw,blob):
             key=(path,blob.offset)
             mesh=mesh_memo.get(key)
-            if mesh is None:mesh=mesh_memo[key]=mesh_decode(raw,blob)
+            if mesh is None:
+                scan=scans.get(path)
+                mesh=scan.mesh(blob) if scan is not None else None
+                if mesh is None:mesh=mesh_decode(raw,blob)
+                mesh_memo[key]=mesh
             return mesh
+        def _mesh_lod(path,raw,blob):
+            scan=scans.get(path)
+            found=scan.lod(blob) if scan is not None else None
+            return found if found is not None else mesh_lod(raw,blob)
         for ordinal,instance in enumerate(scene['models']):
             c['declared_source_instances']+=1
             p=_source_entry(instance.path,scene['media'])
@@ -362,19 +664,44 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
                     raise StockGlbResearchError('source Stock instance has unknown part option')
             c['stock_instances']+=1
             if p not in cache:
-                raw=z.read(names[p]);blobs=parse_bundle(raw)
+                raw=_modelbin_bytes(p)
+                scan=_modelbin_scan(p,raw)
+                blobs=scan.blobs if scan is not None else parse_bundle(raw)
                 skels=[b for b in blobs if b.tag=='Skel']
                 if len(skels)!=1:raise StockGlbResearchError('Stock ModelBin has ambiguous original skeleton')
-                source_bones=read_bones(raw,skels[0])
-                bones=world_bone_matrices(source_bones)
+                if scan is not None and scan.bones is not None:
+                    source_bones,bones=scan.bones,scan.world
+                else:
+                    source_bones=read_bones(raw,skels[0])
+                    bones=world_bone_matrices(source_bones)
                 mats=original_materials(raw,blobs)
+                # 描く段階（lod）でない Mesh は見出しの全部を解かない（mesh_lod で段階だけを読む。選ぶ Mesh は同じ。
+                # 1 台で解く見出しが約 1500 → 約 700。2026-11-23）
                 original_static_offsets = (
                     {m.blob.offset for m in select_static_model_meshes(
-                        [_decoded_mesh(p,raw,b) for b in blobs if b.tag=='Mesh']
+                        [_decoded_mesh(p,raw,b) for b in blobs if b.tag=='Mesh' and _mesh_lod(p,raw,b)&lod],lod
                     )} if source_original_static_selection else None
                 )
-                cache[p]=(raw,blobs,bones,mats,source_bones,original_static_offsets)
-            raw,blobs,bones,mats,source_bones,original_static_offsets=cache[p]
+                if (source_loose_entries is not None and source_original_static_selection
+                        and not original_static_offsets and not _loose_has_slod_partner(names, p)):
+                    # ばらの部品で、この段階の Mesh も __SLOD の相方も無いファイル（例：hoodLiner_race・barlightcf_front は
+                    # LOD0 以下だけを持つ）は、そのファイルが持つ一番詳しい段階で描く（描かないと部品が消える。2026-11-27）
+                    own = [_mesh_lod(p,raw,b) for b in blobs if b.tag=='Mesh']
+                    own_bits = [v & -v for v in own if v]
+                    if own_bits:
+                        best = min(own_bits)
+                        original_static_offsets = {m.blob.offset for m in select_static_model_meshes(
+                            [_decoded_mesh(p,raw,b) for b in blobs if b.tag=='Mesh' and _mesh_lod(p,raw,b)&best],best)}
+                        c['lo4_loose_entries_own_best_lod']+=bool(original_static_offsets)
+                stock_model=stock_picks=None
+                if stock is not None:
+                    # 変換の場に ModelBin と骨の姿勢を覚えさせ、描く Mesh（選んだ・番号のある物）の塊の番号を描く順で覚える
+                    stock_model=stock.model(raw,bones)
+                    if stock_model is None:raise _NativeStockUnsupported()
+                    stock_picks=array('I',[i for i,b in enumerate(blobs)
+                        if b.tag=='Mesh' and b.offset in original_static_offsets and _decoded_mesh(p,raw,b).index_count])
+                cache[p]=(raw,blobs,bones,mats,source_bones,original_static_offsets,stock_model,stock_picks)
+            raw,blobs,bones,mats,source_bones,original_static_offsets,stock_model,stock_picks=cache[p]
             attachment = (
                 original_modelbin_attachment_matrix(source_bones,bones,
                     instance.bone,instance.bone_id)
@@ -394,7 +721,7 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
                     # 参照製品: instance.Transform * FindBoneWorld(ModelBin)
                     instance_matrix=instance_matrix@attachment
                     c['lo4_static_modelbin_attachment_bound']+=1
-                    if not np.allclose(attachment,np.eye(4),atol=1e-7,rtol=0.):
+                    if not _near_identity4(attachment):
                         c['lo4_static_modelbin_attachment_nonidentity']+=1
             # 参照製品が選択した原本Meshは、生成GLBへ1対1で収録する。
             # 欠落・全縮退を暗黙に成功扱いせず、車種共通で安全停止する。
@@ -403,13 +730,84 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
                 c['lo4_static_expected_source_meshes']+=len(original_static_offsets)
             represented=0
             skipped_this_instance=0
-            for b in blobs:
+            selected=None
+            if stock is not None:
+                # 置き場所 1 つ分を、変換の場の 1 回の呼び出しで行う（下の 2 つの道と同じ結果。扱えなければ車ごとやり直す）
+                stock_wheel_binding=None
+                if stock_picks and source_wheel_identity_trial:
+                    try:
+                        stock_wheel_binding=source_wheel_or_brake_identity(instance,p,blobs[stock_picks[0]].offset)
+                    except ValueError:
+                        raise _NativeStockUnsupported() from None
+                done=stock.instance(stock_model,raw,stock_picks,instance_matrix,
+                    source_entry=p,filename=names[p].filename,identity=key,instance=instance,
+                    attachment_bound=attachment is not None,
+                    attachment_nonidentity=attachment is not None and not _near_identity4(attachment),
+                    wheel_binding=stock_wheel_binding is not None,materials=mats)
+                if done is None:raise _NativeStockUnsupported()
+                represented,skipped_this_instance=done
+                if stock_wheel_binding is not None and stock_wheel_binding['part_type']=='WheelStyle':
+                    wheel_source_identities.add(stock_wheel_binding['instance_identity'])
+                    if stock_wheel_binding['original_corner'] is None:
+                        unmapped_source_wheel_bones.add(stock_wheel_binding['original_bone'])
+                    else:
+                        wheel_corners.add(stock_wheel_binding['original_corner'])
+                    c['source_wheelstyle_mesh_bindings']+=len(stock_picks)
+            elif select_planner is not None:
+                # 置き場所の全部の Mesh の幾何を先に求め（今までどおり Rust のメッシュの部品）、役割・隠す面・材質と覆い・
+                # 記録を部品で 1 回で求める。1 つでも扱えなければ、この置き場所は下の Mesh ごとの処理で求める。
+                staged=[]
+                for b in blobs:
+                    if b.tag!='Mesh' or b.offset not in original_static_offsets:continue
+                    m=_decoded_mesh(p,raw,b)
+                    if not m.index_count:continue
+                    native=None
+                    if 0<=m.bone<len(bones):
+                        planner=native_planners.get(p)
+                        if planner is None:planner=native_planners[p]=NativeMeshPlanner(raw,blobs)
+                        native=planner.geometry(m,bone_matrix=bones[m.bone],instance_matrix=instance_matrix)
+                    if native is None:
+                        staged=None;break
+                    staged.append((m,b,native))
+                # ホイール・ブレーキの識別は置き場所で決まる（Mesh ごとに同じ値）。失敗する置き場所は Python の処理で
+                # 同じ例外を出す
+                staged_wheel_binding=None
+                if staged and source_wheel_identity_trial:
+                    try:
+                        staged_wheel_binding=source_wheel_or_brake_identity(instance,p,staged[0][1].offset)
+                    except ValueError:
+                        staged=None
+                if staged is not None:
+                    selected=select_planner.instance(
+                        source_entry=p,filename=names[p].filename,identity=key,instance=instance,
+                        attachment_bound=attachment is not None,
+                        attachment_nonidentity=attachment is not None and not _near_identity4(attachment),
+                        wheel_binding=staged_wheel_binding is not None,materials=mats,meshes=staged)
+            if selected is not None:
+                selected_counts,selected_skipped,selected_extras=selected
+                for (m,b,native),extras in zip(staged,selected_extras):
+                    if extras is None:continue
+                    writer.append_native(native,extras)
+                    represented+=1
+                c.update(selected_counts)
+                skipped_nondrawable_source_meshes.extend(selected_skipped)
+                skipped_this_instance=len(selected_skipped)
+                if staged_wheel_binding is not None and staged_wheel_binding['part_type']=='WheelStyle':
+                    # 下の Mesh ごとの処理と同じ（除いた Mesh も数える）
+                    wheel_source_identities.add(staged_wheel_binding['instance_identity'])
+                    if staged_wheel_binding['original_corner'] is None:
+                        unmapped_source_wheel_bones.add(staged_wheel_binding['original_bone'])
+                    else:
+                        wheel_corners.add(staged_wheel_binding['original_corner'])
+                    c['source_wheelstyle_mesh_bindings']+=len(staged)
+            # 部品で求めた置き場所は、下の Mesh ごとの処理を通らない
+            for b in (() if selected is not None or stock is not None else blobs):
                 if b.tag!='Mesh':continue
+                # 選んでいない Mesh（描く段階でない・索引が無い）は解かない（選んだ Mesh は上で解いて覚えてある）
+                if source_original_static_selection and b.offset not in original_static_offsets:continue
                 m=_decoded_mesh(p,raw,b)
                 if not m.index_count:continue
-                if source_original_static_selection:
-                    if b.offset not in original_static_offsets:continue
-                elif not(m.lod&lod):continue
+                if not source_original_static_selection and not(m.lod&lod):continue
                 # 自前の Rust の部品で、解読・UV・姿勢・三角形の整理・範囲をまとめて求める（扱えなければ None）
                 native=None
                 if native_mesh_route and 0<=m.bone<len(bones):
@@ -627,8 +1025,7 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
                     'lo4fh6_original_loose_modelbin_verified':bool(source_loose_entries is not None),
                     'lo4fh6_source_static_modelbin_attachment_bound':attachment is not None,
                     'lo4fh6_source_static_modelbin_attachment_nonidentity':(
-                        attachment is not None and not np.allclose(
-                            attachment,np.eye(4),atol=1e-7,rtol=0.)
+                        attachment is not None and not _near_identity4(attachment)
                     ),
                     'lo4fh6_original_matI_id':material.id if material is not None else -1,
                     'lo4fh6_original_mask_xml_sha256':mask.xml_sha256,
@@ -678,7 +1075,25 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
                     f'{p}: selected {len(original_static_offsets)}, emitted {represented}, '
                     f'non-drawable {skipped_this_instance}')
             if not represented:
+                if source_loose_entries is not None and not original_static_offsets:
+                    # ばらの部品（ボディキットの重ね合わせ）には、この段階の Mesh を 1 つも持たない ModelBin がある
+                    # （例：FER_488Pista_19 の wing_race は LOD1 以下だけで、一番詳しい段階は wing_race__SLOD にある）。
+                    # ゲームは Mesh.lod & 段階 の Mesh だけを描くので、描かずに数える（面を作らない。2026-11-24）。
+                    c['lo4_loose_entries_without_stage_meshes']+=1
+                    continue
                 raise StockGlbResearchError('stock instance has no renderable original surface')
+        # 部品の陰の画像（Carbin の AOMapInfo）の記録。描く置き場所の分だけ（2026-11-29、part_ao_maps）
+        drawn_instances=(list(original_static_by_identity.values()) if source_original_static_selection
+                         else [m for m in scene['models'] if m.stock])
+        part_ao=part_ao_record(original,z,names,scene['media'],drawn_instances)
+    if stock is not None:
+        # 変換の場が数えた分（全部の置き場所の合計）と、除いた Mesh の記録を受け取る
+        tallied=stock.report()
+        if tallied is None:raise _NativeStockUnsupported()
+        c.update(tallied[0]);skipped_nondrawable_source_meshes.extend(tallied[1])
+    if source_loose_entries is not None and not c['source_stock_visible_meshes']:
+        # 描ける Mesh が 1 つも無いばらの部品の組は、空の GLB を作らずに止める
+        raise StockGlbResearchError('loose ModelBin entries have no renderable original surface')
     if verified_deformation_inputs is not None and used_deformation_keys!=set(verified_deformation_inputs):
         raise StockGlbResearchError('未使用の原本Skin/Morph実変形証拠があります')
     standard_four_corners=bool(
@@ -701,11 +1116,17 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
         raise StockGlbResearchError('Static preview original Stock/Mesh coverage mismatch')
     # 参照製品原著ではpartOptionsを初期化した後、選択オプションを追加しない。
     # 古い互換APIへCarbinの選択情報を偽装せず、原本は研究専用で別保持。
-    glb=writer.pack([] if source_original_static_selection else part_options,
-                    original_source_options=part_options if source_original_static_selection else None,
-                    static_undeformed=bool(source_original_static_selection and
-                        not preserve_original_deformation and verified_deformation_inputs is None),
-                    part_option_overlay=part_option_overlay)
+    pack_options=dict(original_source_options=part_options if source_original_static_selection else None,
+                      static_undeformed=bool(source_original_static_selection and
+                          not preserve_original_deformation and verified_deformation_inputs is None),
+                      part_option_overlay=part_option_overlay,part_ao=part_ao)
+    if stock is not None:
+        # 変換の場が文書と BIN を組み立てる（ホイールの Mesh の記録の「標準の 4 輪か」も、場が書き足す）
+        glb=stock.pack([],feow=standard_four_corners if source_wheel_identity_trial else None,
+                       loose=source_loose_entries is not None,**pack_options)
+        if glb is None:raise _NativeStockUnsupported()
+    else:
+        glb=writer.pack([] if source_original_static_selection else part_options,**pack_options)
     report={'schema':'lo4fh6.firstparty-stock-geometry-glb-research.v1',
         'source_car_id':scene['ordinal'],'source_lod':lod,
         'source_mask_xml_sha256':mask.xml_sha256,
@@ -722,7 +1143,7 @@ def build_research_stock_geometry_glb(original:Path|str, *, preserve_original_de
         },
         'counts':dict(sorted(c.items())),
         'source_deformation_requirements':deformation_requirements,
-        'glb_bytes':len(glb),'glb_sha256':sha256(glb).hexdigest(),
+        'glb_bytes':len(glb),'glb_sha256':_memo_sha256_hex(glb),
         'GLB_COVERAGE':'LO4FH6_STATIC_PREVIEW_MESH_LOD_AND_HIDDEN_SHADOW__NOT_XBOX'
             if source_original_static_selection else 'ALL_VISIBLE_SOURCE_STOCK_GEOMETRY__STATIC_RIGID_POSE_NOT_XBOX',
         'Skin_Morph_runtime':('ORIGINAL_DECLARATIONS_PRESERVED__PAYLOAD_NOT_DECODED__NOT_APPLIED' if source_original_static_selection and not preserve_original_deformation and verified_deformation_inputs is None else 'EXPLICIT_SOURCE_POSE_AND_SLOT_WEIGHTS_APPLIED' if c.get('verified_skin_runtime_meshes',0) or c.get('verified_morph_runtime_meshes',0) else 'NOT_APPLIED__ORIGINAL_SOURCE_VERIFIED'),

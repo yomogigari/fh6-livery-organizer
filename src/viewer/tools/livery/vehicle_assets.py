@@ -45,10 +45,9 @@ def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
     同じプロセスで同じファイル（場所・大きさ・更新日時が同じ）は覚えて使い回す（ペイントを開くたびに、車の ZIP
     （約 20 MB）の SHA を準備の前半と後半で計算し直していた。1 回 約 0.02〜0.04 秒。2026-11-20）。
     """
-    from .process_file_memo import remembered
-    target = Path(path)
-    return remembered("sha256-file", [target], None, lambda: _sha256_file_uncached(target, chunk_size),
-                      copy="none", limit=32)
+    # 覚える所は bytes_memo.file_sha256_hex の 1 か所（タイヤの段・ホイールの画像の鍵と同じ覚え。2026-11-23）
+    from .bytes_memo import file_sha256_hex
+    return file_sha256_hex(Path(path))
 
 
 def _sha256_file_uncached(path: Path, chunk_size: int) -> str:
@@ -711,6 +710,36 @@ def _list_body_kit_part_ids_uncached(asset: VehicleAsset) -> list[int]:
     return sorted(values)
 
 
+def _manifest_lods(model: ET.Element) -> int:
+    """Manifest の Model の LODs（Carbin の lod_flags と同じ、描く段階の印）。無い・読めなければ 0。"""
+    try:
+        return int(str(model.attrib.get("LODs") or "0"))
+    except ValueError:
+        return 0
+
+
+def _without_paired_slod(rows: list[tuple[str, int]]) -> list[str]:
+    """__slod 版を、同じ LODs の通常版（__slod を除いた同じパス）と組になるときだけ除く（2026-11-22）。
+
+    静止のプレビューの部品の選び方（source_static_preview_selection の select_static_stock_instances）と同じ規則。
+    通常版が無い・LODs が違う __slod 版（__slod にしか LODS の形が無い部品。例：FER_488Pista_19 の body_a は 127、
+    外板の LODS 版の body_a__SLOD は 1）は残す。以前は __slod 版を全部読み飛ばしていた。
+    """
+    flags: dict[str, int] = {}
+    for actual, lods in rows:
+        key = actual.casefold()
+        flags[key] = flags.get(key, 0) | lods
+    kept: list[str] = []
+    for actual, _lods in rows:
+        key = actual.casefold()
+        if "__slod" in key:
+            partner = key.replace("__slod", "")
+            if partner in flags and flags[partner] == flags[key]:
+                continue
+        kept.append(actual)
+    return kept
+
+
 def _resolve_body_kit_overlay_plan_uncached(asset: VehicleAsset, body_kit_part_id: int) -> dict[str, Any]:
     """Resolve an explicit Manifest body-kit profile as baseline removals + loose additions.
 
@@ -738,7 +767,7 @@ def _resolve_body_kit_overlay_plan_uncached(asset: VehicleAsset, body_kit_part_i
     prefix = f"game:/media/cars/{asset.model_code}/".casefold()
 
     def model_entries(part: ET.Element) -> set[str]:
-        result: set[str] = set()
+        rows: list[tuple[str, int]] = []
         for model in part.findall(".//Model"):
             source = str(model.attrib.get("path") or "").replace("\\", "/")
             folded = source.casefold()
@@ -747,7 +776,7 @@ def _resolve_body_kit_overlay_plan_uncached(asset: VehicleAsset, body_kit_part_i
                 continue
             relative = source[start + len(prefix) :].lstrip("/")
             actual = available.get(relative.casefold())
-            if not actual or "__slod" in actual.casefold():
+            if not actual:
                 continue
             identity = actual.casefold()
             if (
@@ -755,8 +784,9 @@ def _resolve_body_kit_overlay_plan_uncached(asset: VehicleAsset, body_kit_part_i
                 or "/scene/undercarriage/" in identity
                 or "/interior/interiorlod/" in identity
             ):
-                result.add(actual)
-        return result
+                rows.append((actual, _manifest_lods(model)))
+        # __slod 版は、同じ LODs の通常版と組になるときだけ除く
+        return set(_without_paired_slod(rows))
 
     families: dict[str, list[tuple[int, ET.Element]]] = {}
     canonical: dict[str, str] = {}
@@ -846,6 +876,7 @@ def inspection_model_entries(
 
     prefix = f"game:/media/cars/{asset.model_code}/".casefold()
     entries: dict[str, str] = {}
+    entry_lods: dict[str, int] = {}
 
     def add_model(model: ET.Element) -> None:
         source = str(model.attrib.get("path") or "").replace("\\", "/")
@@ -855,7 +886,7 @@ def inspection_model_entries(
             return
         relative = source[start + len(prefix) :].lstrip("/")
         actual = available.get(relative.casefold())
-        if not actual or "__slod" in actual.casefold():
+        if not actual:
             return
         identity = actual.casefold()
         include = (
@@ -865,6 +896,7 @@ def inspection_model_entries(
         )
         if include:
             entries.setdefault(identity, actual)
+            entry_lods[identity] = entry_lods.get(identity, 0) | _manifest_lods(model)
 
     for model in manifest.findall(".//NonUpgradeablePart/Model"):
         add_model(model)
@@ -901,6 +933,10 @@ def inspection_model_entries(
             chosen_id, chosen = match
         for model in chosen.findall(".//Model"):
             add_model(model)
+    # __slod 版は、同じ LODs の通常版と組になるときだけ除く（静止のプレビューの部品の選び方と同じ規則）
+    kept = {value.casefold() for value in _without_paired_slod(
+        [(actual, entry_lods.get(identity, 0)) for identity, actual in entries.items()])}
+    entries = {identity: actual for identity, actual in entries.items() if identity in kept}
     if not entries:
         raise VehicleAssetError(
             f"{asset.archive_name} does not expose stock inspection model parts in Manifest.xml."

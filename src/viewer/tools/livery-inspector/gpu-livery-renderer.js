@@ -712,6 +712,11 @@ function createProgram(gl, vertexSource, fragmentSource) {
   return program;
 }
 
+// 描き先（RGBA8 の画像を付けた framebuffer）が使えるかの確かめは、文脈ごとに最初の 1 回だけ行う（2026-11-28）。
+// checkFramebufferStatus は GPU の側の返事を待つので、区画ごとに 2〜3 回呼ぶと車 1 台で 40〜50 ms ページの糸が止まって
+// いた。形式と付け方は毎回同じなので、1 回確かめれば結果は同じ。
+const completeRgbaTargetContexts = new WeakSet();
+
 function createRgbaTarget(gl, width, height) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -723,10 +728,13 @@ function createRgbaTarget(gl, width, height) {
   const framebuffer = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-    gl.deleteFramebuffer(framebuffer);
-    gl.deleteTexture(texture);
-    throw new Error('GPU livery framebuffer is incomplete');
+  if (!completeRgbaTargetContexts.has(gl)) {
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.deleteFramebuffer(framebuffer);
+      gl.deleteTexture(texture);
+      throw new Error('GPU livery framebuffer is incomplete');
+    }
+    completeRgbaTargetContexts.add(gl);
   }
   return { texture, framebuffer, width, height };
 }
@@ -846,7 +854,8 @@ export class GpuLiveryOffscreenRenderer {
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
 
-    const packed = packLiveryPlacementVertices(plan.placements);
+    // 別の糸で作った描き方は、詰めた列を持っている（plan.packed。値は同じ）
+    const packed = plan.packed || packLiveryPlacementVertices(plan.placements);
     if (packed) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
       gl.bufferData(gl.ARRAY_BUFFER, packed.vertices, gl.STREAM_DRAW);
@@ -964,7 +973,8 @@ export class GpuLiveryOffscreenRenderer {
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
 
-    const packed = packLiveryPlacementVertices(plan.placements);
+    // 別の糸で作った描き方は、詰めた列を持っている（plan.packed。値は同じ）
+    const packed = plan.packed || packLiveryPlacementVertices(plan.placements);
     if (packed) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
       gl.bufferData(gl.ARRAY_BUFFER, packed.vertices, gl.STREAM_DRAW);

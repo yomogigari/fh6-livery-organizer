@@ -15,6 +15,7 @@ import json
 import os
 import struct
 from pathlib import Path
+from .chunked_write import write_bytes_chunked
 
 HIDDEN_ROLE = "hidden"
 _JSON_CHUNK = 0x4E4F534A
@@ -186,14 +187,19 @@ def write_glb(document: dict, binary: bytes | bytearray) -> bytes:
 
 def drop_hidden_meshes_in_file(path: Path | str) -> dict:
     """GLB のファイルから役割 hidden のメッシュを除いて書き直す（除くものが無ければ書かない）。記録を返す。"""
+    from . import bytes_memo
     path = Path(path)
-    document, binary = read_glb(path.read_bytes())
+    # 書いたばかりの GLB は覚えた中身を使う（変換の出来上がり。読み直さない。2026-11-23）
+    document, binary = read_glb(bytes_memo.read_file(path))
     packed, info = drop_hidden_meshes(document, binary)
     if info["removed_meshes"]:
         partial = path.with_name(f"{path.name}.{os.getpid()}.compact.partial")
         try:
-            partial.write_bytes(write_glb(document, packed))
+            data = write_glb(document, packed)
+            write_bytes_chunked(partial, data)
             partial.replace(path)
+            # 書き直した中身を同じプロセスで覚える（次の読み（検査・部品の色の解析・表示）が読み直さない。2026-11-23）
+            bytes_memo.remember_file(path, data)
         finally:
             partial.unlink(missing_ok=True)
     return info

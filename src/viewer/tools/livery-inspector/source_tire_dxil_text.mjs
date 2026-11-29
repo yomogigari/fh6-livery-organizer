@@ -25,6 +25,21 @@ export function qualifyResearchParameters(e) {
   if (e?.xboxApproved !== false || (e?.productDefaultChanged !== false && e?.sourceVerifiedAutomatic !== true)) issues.push('unapproved-default-change');
   return {ok:issues.length===0,issues,originalShaderEquivalent:false};
 }
+// 文字の画像の写し（画素は共有）に、原本の Sampler の繰り返しの指定を当てる。同じ画像は同じ写しを使う。
+const SIDEWALL_TEXT_WRAP_CACHE = new WeakMap();
+export function sidewallTextTexture(THREE, texture) {
+  if (texture?.isTexture !== true) return texture;
+  let view = SIDEWALL_TEXT_WRAP_CACHE.get(texture);
+  if (!view) {
+    view = texture.clone();
+    view.wrapS = THREE.RepeatWrapping;
+    view.wrapT = THREE.ClampToEdgeWrapping;
+    view.needsUpdate = true;
+    SIDEWALL_TEXT_WRAP_CACHE.set(texture, view);
+  }
+  return view;
+}
+
 export function createDxilTextResearchMaterial(THREE, base, texture30, texture29, evidence) {
   const gate=qualifyResearchParameters(evidence);
   if (!gate.ok) throw new Error('FEOW-DXIL-RESEARCH-REJECT:'+gate.issues.join(','));
@@ -33,6 +48,11 @@ export function createDxilTextResearchMaterial(THREE, base, texture30, texture29
   // 繰り返し数とずらし量は原本MatI→親MaterialBin→ShaderBin DFPRの値（GLB extras）を使う。
   // FEOW（street_FE_OW）はMatIの(0.25,1.2)/-0.28で、従来の固定値と同じ。
   const mat = base.clone();
+  // 原本の ShaderBin（car_tires_pg）の文字の Sampler（SamplerStates0Sampler_TyreSideWallText）は
+  // AddressU＝1（繰り返す）・AddressV＝3（端で止める）。glTF の既定（縦も繰り返す）のままだと、縦の繰り返し数が
+  // 1 を超えるタイヤ（例：0.25,1.65）で文字の上の部分がもう一度出て二重に見える。
+  texture30 = sidewallTextTexture(THREE, texture30);
+  texture29 = sidewallTextTexture(THREE, texture29);
   mat.map = texture30;
   mat.color.setRGB(1,1,1);
   mat.transparent = false;

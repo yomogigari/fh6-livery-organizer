@@ -24,6 +24,10 @@ from pathlib import Path
 from typing import Any, Callable, Hashable, Iterable, TypeVar
 
 T = TypeVar("T")
+# 車ごとに 1 つ決まる小さな結果（GLB の段の検査・部品の選択肢・結合後の GLB の事実など。1 台 数十 KB）を覚える台数。
+# 同じ窓で何台も入れ替えると、以前の 4 台では回るたびに外れて、GLB を組み立て直して目次を解析していた（8 台を回すと
+# 1 台 約 0.1 秒。2026-11-28）。窓を隠したら全部捨てる（organizer_preview_bridge._release_process_memos）。
+RECENT_VEHICLES = 16
 _LOCK = threading.Lock()
 _MEMO: dict[str, OrderedDict] = {}
 

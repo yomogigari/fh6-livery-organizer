@@ -9,6 +9,8 @@ import {GpuOnlyDirectAtlas} from './gpu-only-direct-atlas.js';
 import {GpuPaintUnavailableError, requireGpuPaintRuntime, assertGpuAtlasComplete} from './gpu-paint-runtime-gate.js';
 
 const RUNTIME_FORMAT = 'lo4fh6_gpu_livery_production_runtime_v1';
+// 区画の描き方を作る別の糸の数の上限（2026-11-28）。区画は 10 前後で、重いのは数個なので、これ以上は効かない。
+const PLAN_WORKER_LIMIT = 4;
 
 async function fetchJson(path) {
   const response = await fetch(path, {cache: 'no-store'});
@@ -161,8 +163,8 @@ export function requireGpuSourceSectionComplete(plan, runtimeManifest, sectionNa
   return {sourceRecordCount: canonical, gpuPlacementCount: placements};
 }
 
-function renderGpuTile(renderer, vectorStream, geometryPack, rasterDecals, section, runtimeManifest, directAtlas, box) {
-  if (!directAtlas) throw new GpuPaintUnavailableError('direct GPU atlas missing');
+// 区画 1 つの描き方を作る引数（buildGpuLiveryDrawPlan の options。rasterDecals は呼んだ側が足す）と描く大きさ。
+function sectionPlanJob(section, runtimeManifest) {
   const meta = section?.gpu_paint_adapter || {};
   if (meta.format !== 'lo4fh6_gpu_paint_adapter_section_v1') {
     throw new GpuPaintUnavailableError('GPU section metadata missing: ' + String(section?.section || '?'));
@@ -178,22 +180,157 @@ function renderGpuTile(renderer, vectorStream, geometryPack, rasterDecals, secti
   const sectionIndex = resolveSectionIndex(runtimeManifest, section.section);
   const adapter = runtimeManifest.adapter || {};
   const renderSize = resolveProductionRenderSize(sourceSize, adapter);
-  const planStart = performance.now();
-  const plan = buildGpuLiveryDrawPlan(vectorStream, geometryPack, {
+  return {meta, renderSize, options: {
     sectionIndex,
     worldBounds,
     solidRasterMode: String(adapter.solid_raster_mode || 'pillow-grid-centers'),
     solidMaskRasterMode: String(adapter.solid_mask_raster_mode || 'pillow-grid-centers'),
     solidMaskPlacementAlphaMode: String(adapter.solid_mask_placement_alpha_mode || 'binary'),
     viewportSize: [renderSize.width, renderSize.height],
-    rasterDecals,
-  });
+  }};
+}
+
+// 区画の描き方を作る別の糸は、作り終えたら捨てずに次のペイントで使い回す（2026-11-28 の 3 回目）。以前は毎回
+// 新しく立て、糸ごとに台本（gpu-livery-plan-worker.js と、それが読む 2 つ）を読み直していた。入れ替えでは、その読み込みが
+// 部品の画像の束の後ろで待ち、描き方がそろうまで 0.3〜0.5 秒かかっていた。糸は 1 回の頼みごとに入力を読み直すので
+// （gpu-livery-plan-worker.js の onmessage）、前のペイントの状態は残らない。失敗した糸は使い回さずに捨てる。
+const idlePlanWorkers = [];
+
+function planWorkerCount(jobCount) {
+  return Math.max(1, Math.min(jobCount, PLAN_WORKER_LIMIT,
+    Math.max(1, (Number(globalThis.navigator?.hardwareConcurrency) || 2) - 1)));
+}
+
+function dropIdlePlanWorker(worker) {
+  const index = idlePlanWorkers.indexOf(worker);
+  if (index >= 0) idlePlanWorkers.splice(index, 1);
+  worker.terminate();
+}
+
+function keepIdlePlanWorker(worker) {
+  worker.onmessage = null;
+  // 待っている間に読み込みに失敗した糸は捨てる（使うときに新しく立てる）
+  worker.onerror = event => { event?.preventDefault?.(); dropIdlePlanWorker(worker); };
+  if (idlePlanWorkers.length < PLAN_WORKER_LIMIT) idlePlanWorkers.push(worker);
+  else worker.terminate();
+}
+
+function takePlanWorker() {
+  return idlePlanWorkers.pop() || new Worker(new URL('./gpu-livery-plan-worker.js', import.meta.url), {type: 'module'});
+}
+
+// 区画の描き方の糸を、使う前に立てておく（台本の読み込みを済ませておく）。ページが暇なときに呼ぶ。立てた数を返す。
+export function prewarmPlanWorkers() {
+  if (typeof Worker !== 'function') return 0;
+  try {
+    const count = planWorkerCount(PLAN_WORKER_LIMIT);
+    while (idlePlanWorkers.length < count) {
+      keepIdlePlanWorker(new Worker(new URL('./gpu-livery-plan-worker.js', import.meta.url), {type: 'module'}));
+    }
+  } catch (_error) {
+    // 立てられなければ、使うときに今までどおり立てる
+  }
+  return idlePlanWorkers.length;
+}
+
+// 区画ごとの描き方を別の糸（gpu-livery-plan-worker.js）で作る。plan(i) は i 番目の区画の描き方を返す。別の糸を
+// 使えないとき・別の糸が失敗したときは、ページの糸で同じ関数で作る（結果は同じ）。
+function startSectionPlans(vectorBuffer, geometryBuffer, jobs, useWorker) {
+  let local = null;
+  const localPlan = index => {
+    if (!local) local = {vectorStream: parseLiveryVectorStream(vectorBuffer), geometryPack: parseLiveryGeometryPack(geometryBuffer)};
+    return buildGpuLiveryDrawPlan(local.vectorStream, local.geometryPack, {...jobs[index].options,
+      rasterDecals: jobs[index].rasterDecals});
+  };
+  // 別の糸は何本か立て、区画を分けて作る（2026-11-28 の 2 回目）。割り振りは各糸が同じ見積もりから自分で決める
+  // （gpu-livery-plan-worker.js。ページの糸に次の区画を頼まない）。区画の順番と結果は 1 本のときと同じ。
+  const workers = [];
+  const waiting = new Map();
+  const arrived = new Map();
+  const stats = {workers: 0, workerMs: 0, maxSectionMs: 0};
+  let failed = !useWorker;
+  let finished = 0;
+  const closeWorkers = () => {
+    for (const worker of workers) worker.terminate();
+    workers.length = 0;
+  };
+  // 全部の区画を受け取った：糸は次のペイントのために残す
+  const releaseWorkers = () => {
+    for (const worker of workers) keepIdlePlanWorker(worker);
+    workers.length = 0;
+  };
+  const failAll = () => {
+    failed = true;
+    closeWorkers();
+    for (const [index, resolve] of waiting) resolve(null);
+    waiting.clear();
+  };
+  if (useWorker) {
+    try {
+      const count = planWorkerCount(jobs.length);
+      const options = jobs.map(job => ({options: job.options}));
+      for (let slot = 0; slot < count; slot += 1) {
+        const worker = takePlanWorker();
+        worker.onmessage = event => {
+          const {index, plan, error, ms} = event.data || {};
+          // 入力を読めなかった：全部ページの糸で作る（同じ関数なので、同じ失敗ならページの糸でも同じく失敗する）
+          if (index === -1) { failAll(); return; }
+          // 失敗した区画は、ページの糸で作る
+          const value = error !== undefined ? null : plan;
+          if (Number.isFinite(ms)) {
+            stats.workerMs += ms;
+            stats.maxSectionMs = Math.max(stats.maxSectionMs, ms);
+          }
+          if (waiting.has(index)) {
+            waiting.get(index)(value);
+            waiting.delete(index);
+          } else {
+            arrived.set(index, value);
+          }
+          finished += 1;
+          if (finished >= jobs.length) releaseWorkers();
+        };
+        worker.onerror = event => { event?.preventDefault?.(); failAll(); };
+        // 別の糸へは写しを渡す（ページの糸は、別の糸が失敗したときに同じデータで作り直す）
+        worker.postMessage({jobs: options, workerIndex: slot, workerCount: count,
+          vectorBuffer: vectorBuffer.slice(0), geometryBuffer: geometryBuffer.slice(0)});
+        workers.push(worker);
+      }
+      stats.workers = count;
+    } catch (_error) {
+      failAll();
+    }
+  }
+  return {
+    async plan(index) {
+      if (!failed || arrived.has(index)) {
+        const received = arrived.has(index) ? arrived.get(index)
+          : await new Promise(resolve => { if (failed) resolve(null); else waiting.set(index, resolve); });
+        arrived.delete(index);
+        if (received) return received;
+      }
+      return localPlan(index);
+    },
+    dispose() { failAll(); },
+    stats,
+  };
+}
+
+function renderGpuTile(renderer, vectorStream, geometryPack, rasterDecals, section, runtimeManifest, directAtlas, box) {
+  const job = sectionPlanJob(section, runtimeManifest);
+  const planStart = performance.now();
+  const plan = buildGpuLiveryDrawPlan(vectorStream, geometryPack, {...job.options, rasterDecals});
+  return renderGpuTilePlan(renderer, plan, job, performance.now() - planStart, section, runtimeManifest, directAtlas, box);
+}
+
+function renderGpuTilePlan(renderer, plan, job, planBuildMs, section, runtimeManifest, directAtlas, box) {
+  if (!directAtlas) throw new GpuPaintUnavailableError('direct GPU atlas missing');
+  const {meta, renderSize} = job;
   if (!plan.strictReady) {
     throw new GpuPaintUnavailableError(`section ${section.section} incomplete: missing=${plan.missingGeometryCount} raster=${plan.rasterRecordCount}`);
   }
   requireGpuSourceSectionComplete(plan, runtimeManifest, String(section.section || ''));
   const sourceCoverage = buildSourceCoverageDiagnostic(plan, runtimeManifest, String(section.section || ''), meta);
-  const planBuildMs = performance.now() - planStart;
   const webglStart = performance.now();
   const target = renderer.render(plan, renderSize.width, renderSize.height, {captureOwners: false});
   const webglRenderMs = performance.now() - webglStart;
@@ -207,6 +344,33 @@ function renderGpuTile(renderer, vectorStream, geometryPack, rasterDecals, secti
   } finally {
     if (target.ownerTarget) renderer.disposeTarget(target.ownerTarget);
     renderer.disposeTarget(target);
+  }
+}
+
+// 描画の側の文脈で作ったペイントの画像の GL のエラーを、GPU が作る命令を片付けた後に確かめる（2026-11-28 の 3 回目）。
+// 以前は作り終えた直後に gl.getError を呼び、命令が片付くまでページの糸が止まっていた（入れ替えで 30〜50 ms）。
+// fence が片付いたかは、ページの糸を止めずに（clientWaitSync の待ち時間 0）少しずつ見る。ページの糸が暇で、ペイントの
+// 画像を待っているだけのとき（段に分けた表示の第 0 段など）に長く待たないよう、見るのは FENCE_WAIT_LIMIT_MS まで。
+// 過ぎたら以前と同じくその場で確かめる。確かめる中身（作り始めから確かめる時までに GL のエラーが無いこと）は以前と
+// 同じか、それより広い。
+const FENCE_WAIT_LIMIT_MS = 16;
+async function confirmSharedAtlas(gl, fence) {
+  try {
+    const started = performance.now();
+    for (;;) {
+      if (typeof gl.isContextLost === 'function' && gl.isContextLost()) {
+        throw new GpuPaintUnavailableError('WebGL2 context lost during paint');
+      }
+      if (gl.clientWaitSync(fence, 0, 0) !== gl.TIMEOUT_EXPIRED) break;
+      if (performance.now() - started >= FENCE_WAIT_LIMIT_MS) break;
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  } finally {
+    gl.deleteSync(fence);
+  }
+  const error = gl.getError();
+  if (error !== gl.NO_ERROR) {
+    throw new GpuPaintUnavailableError(`GPU raster or atlas failure: GPU-only atlas resolve failed: GL error ${error}`);
   }
 }
 
@@ -225,8 +389,13 @@ export async function buildProductionGpuPaintAtlas(renderContract, options = {})
   if (!Array.isArray(sections) || sections.length < 1 || new Set(sections.map(s => s.section)).size !== sections.length) {
     throw new GpuPaintUnavailableError('paint section contract empty or duplicated');
   }
-  const glCanvas = createCanvas(paintSize[0], paintSize[1]);
-  const gl = glCanvas.getContext('webgl2', {
+  // options.sharedGl：描画の側の文脈（three.js の WebGL）で作る（2026-11-28）。別の文脈のキャンバスで作ると、
+  // three.js へ写すとき GPU の側で長く待つ（6144×2766 で約 0.2 秒）。作る前と後で options.resetSharedState() を呼び、
+  // three.js が覚えている GL の状態を初めの値に戻す。結果は atlasTexture（SRGB8_ALPHA8 の WebGLTexture）で返す。
+  const sharedGl = options?.sharedGl || null;
+  const resetSharedState = typeof options?.resetSharedState === 'function' ? options.resetSharedState : () => {};
+  const glCanvas = sharedGl ? {width: paintSize[0], height: paintSize[1]} : createCanvas(paintSize[0], paintSize[1]);
+  const gl = sharedGl || glCanvas.getContext('webgl2', {
     alpha: true, antialias: false, depth: false, stencil: false,
     premultipliedAlpha: true, preserveDrawingBuffer: true,
   });
@@ -242,8 +411,6 @@ export async function buildProductionGpuPaintAtlas(renderContract, options = {})
     throw new GpuPaintUnavailableError('runtime input failed: ' + String(error?.message || error));
   }
   if (manifest?.format !== RUNTIME_FORMAT) throw new GpuPaintUnavailableError('GPU runtime format invalid');
-  const vectorStream = parseLiveryVectorStream(vectorBuffer);
-  const geometryPack = parseLiveryGeometryPack(geometryBuffer);
   const rasterCount = Number(manifest?.raster_decals?.count || 0);
   // 原本Decals.zipから確定IDだけを抽出したセッション限定packを通常GPUへ接続。
   // 研究URLフラグで描画可否を切替えず、出典・件数不足は原本画像欠損として明示停止。
@@ -259,9 +426,41 @@ export async function buildProductionGpuPaintAtlas(renderContract, options = {})
   if (rasterDecals.entries.size !== rasterCount) {
     throw new GpuPaintUnavailableError('FH6原本Raster Logo入力が不足しています');
   }
-  let renderer = null, directAtlas = null;
+  // 区画ごとの描き方は、画像のステッカーが無ければ別の糸で作り始める（options.planWorker。2026-11-28）。描き方の
+  // 引数の確かめ（区画の記録の形）は、今までどおり区画を描く順に、描く前に行う。
+  let jobs = null;
+  try {
+    jobs = sections.map(section => ({...sectionPlanJob(section, manifest), rasterDecals}));
+  } catch (_error) {
+    jobs = null;  // 記録の形が違う区画がある：描く順に確かめて、同じ所で同じエラーにする
+  }
+  const plans = jobs
+    ? startSectionPlans(vectorBuffer, geometryBuffer, jobs, options?.planWorker === true && rasterCount === 0
+      && typeof Worker === 'function')
+    : null;
+  const vectorStream = plans ? null : parseLiveryVectorStream(vectorBuffer);
+  const geometryPack = plans ? null : parseLiveryGeometryPack(geometryBuffer);
+  // 描き方は全部そろうまで待ってから、区画を続けて描く（描く途中でページの描画を挟まない。three.js と同じ文脈では、
+  // 途中に挟むと GL のエラーが残ることがあった）。待つ間、ページの糸は GLB の解析などを進める。
+  let planned = null;
+  let planWaitMs = 0;
+  let planStats = null;
+  if (plans) {
+    const planStart = performance.now();
+    try {
+      planned = await Promise.all(jobs.map((_job, index) => plans.plan(index)));
+    } catch (error) {
+      throw new GpuPaintUnavailableError('GPU raster or atlas failure: ' + String(error?.message || error));
+    } finally {
+      plans.dispose();
+    }
+    planWaitMs = performance.now() - planStart;
+    planStats = plans.stats;
+  }
+  let renderer = null, directAtlas = null, fence = null, result = null;
   const reports = [];
   const profile = {tileRenderMs:0, composeMs:0, planBuildMs:0, webglRenderMs:0};
+  if (sharedGl) resetSharedState();
   try {
     renderer = new GpuLiveryOffscreenRenderer(gl);
     directAtlas = new GpuOnlyDirectAtlas(gl, glCanvas, ...paintSize, {
@@ -269,13 +468,24 @@ export async function buildProductionGpuPaintAtlas(renderContract, options = {})
       // PRIVATE比較だけ：任意件数の消去矩形を32件単位のGPU passへ展開。
       experimentalChunkedClearRects: options?.gpuChunkedClearRects === true,
     });
-    for (const section of sections) {
+    if (sharedGl) directAtlas.prepareFinishToTexture();
+    for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex += 1) {
+      const section = sections[sectionIndex];
       if (typeof gl.isContextLost === 'function' && gl.isContextLost()) {
         throw new GpuPaintUnavailableError('WebGL2 context lost during paint');
       }
       const box = sectionPixels(section, paintSize);
-      const started = performance.now();
-      const rendered = renderGpuTile(renderer, vectorStream, geometryPack, rasterDecals, section, manifest, directAtlas, box);
+      let rendered;
+      let started;
+      if (planned) {
+        started = performance.now();
+        rendered = renderGpuTilePlan(renderer, planned[sectionIndex], jobs[sectionIndex],
+          sectionIndex === 0 ? planWaitMs : 0, section, manifest, directAtlas, box);
+        planned[sectionIndex] = null;
+      } else {
+        started = performance.now();
+        rendered = renderGpuTile(renderer, vectorStream, geometryPack, rasterDecals, section, manifest, directAtlas, box);
+      }
       profile.tileRenderMs += performance.now() - started;
       for (const field of ['planBuildMs','webglRenderMs','composeMs']) profile[field] += rendered.profile[field];
       const name = String(section.section || '');
@@ -284,20 +494,42 @@ export async function buildProductionGpuPaintAtlas(renderContract, options = {})
       reports.push(report);
     }
     assertGpuAtlasComplete(directAtlas, sections.length);
-    directAtlas.finish(sections.length);
+    const atlasTexture = sharedGl
+      ? directAtlas.finishToTexture(sections.length, Number(options?.anisotropy) || 1, {deferErrorCheck: true})
+      : (directAtlas.finish(sections.length), null);
+    if (sharedGl) {
+      fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+    }
     // ゲームに無いステッカーは、準備の段階で透明にして省いてある（目録の raster_decals.omitted）。画面で知らせる。
     const rasterOmissions = Array.isArray(manifest.raster_decals?.omitted)
       ? manifest.raster_decals.omitted.filter(item => Number.isSafeInteger(Number(item?.raster_id)))
       : [];
-    return {usedGpu:true, reason:'gpu-atlas-strict-gpu-only', sections:reports,
+    result = {usedGpu:true, reason:'gpu-atlas-strict-gpu-only', sections:reports,
       acceptedSections:reports.map(r => r.section), rejectedSections:[],
-      gpuSectionCount:reports.length, atlasCanvas:glCanvas, profile,
+      gpuSectionCount:reports.length, atlasCanvas:sharedGl ? null : glCanvas, atlasTexture,
+      atlasSize:[paintSize[0], paintSize[1]], profile, planStats,
       rasterOmissions, rasterOmittedLayerCount: Number(manifest.raster_decals?.omitted_layer_count || 0)};
   } catch (error) {
+    if (fence) gl.deleteSync(fence);
     if (error instanceof GpuPaintUnavailableError) throw error;
     throw new GpuPaintUnavailableError('GPU raster or atlas failure: ' + String(error?.message || error));
   } finally {
     if (renderer) renderer.dispose();
     if (directAtlas) directAtlas.dispose();
+    if (sharedGl) {
+      // 作るときに切った DITHER（GL の初めの値は有効）を戻してから、three.js の覚えを初めの値にする
+      gl.enable(gl.DITHER);
+      resetSharedState();
+    }
   }
+  if (fence) {
+    try {
+      await confirmSharedAtlas(gl, fence);
+    } catch (error) {
+      gl.deleteTexture(result.atlasTexture);
+      throw error;
+    }
+  }
+  return result;
 }

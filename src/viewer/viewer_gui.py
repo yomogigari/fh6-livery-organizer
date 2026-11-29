@@ -72,6 +72,28 @@ def _build_identity_label() -> str:
     return "版: 配布ビルド情報なし｜実行ソース未識別（確認が必要）"
 
 
+def _build_identity_label_en() -> str:
+    """設定画面の版の欄の英語の文（_build_identity_label と同じ場合分け。言語を English にしたときに出す。2026-11-29）。
+    配布の記録の display_label は日本語の文なので、英語では番号と構築の時刻から組み立てる。"""
+    try:
+        identity = json.loads(BUILD_IDENTITY_PATH.read_text(encoding="utf-8"))
+        label = identity.get("display_label")
+        if (identity.get("schema") == BUILD_IDENTITY_SCHEMA
+                and isinstance(label, str) and 0 < len(label) <= 240):
+            commit = identity.get("source_commit", "")
+            built = identity.get("built_at_jst", "")
+            if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit):
+                suffix = f" | built {built}" if isinstance(built, str) and re.fullmatch(r"[0-9A-Za-z:-]{1,40}", built) else ""
+                return f"Version: PRIVATE build | Git {commit[:12]}{suffix}"
+            return "Version: PRIVATE build (running source not identified)"
+    except (OSError, UnicodeError, ValueError, TypeError, AttributeError):
+        pass
+    revision = _git_source_revision()
+    if revision:
+        return f"Version: Git development source {revision[:12]} | no PRIVATE build information (not accepted)"
+    return "Version: no release build information | running source not identified (needs checking)"
+
+
 def _window_title() -> str:
     # 配布の EXE は名前だけにする（版は設定画面と 3D の画面の版の表示に出る。2026-11-18）。
     if is_packaged():
@@ -573,7 +595,7 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 .gamedb-state .lo4-button{{min-height:0;padding:3px 10px;white-space:nowrap}}
 @media(max-width:700px){{.row{{grid-template-columns:1fr}}.gamedb-state{{margin-left:0}}}}
 </style></head><body class="lo4-ui"><main><h1>Livery Viewer for FH6</h1>
-<div class="small" id="lo4fh6-gui-build-id" style="font-weight:700;margin:0 0 8px">{html.escape(_build_identity_label())}</div>
+<div class="small" id="lo4fh6-gui-build-id" style="font-weight:700;margin:0 0 8px" data-label-ja="{html.escape(_build_identity_label())}" data-label-en="{html.escape(_build_identity_label_en())}">{html.escape(_build_identity_label())}</div>
 <p data-i18n="description">Organizerと連携して3Dリバリーを表示します。Livery_* フォルダーを指定してください。</p>
 <div class="card lo4-card"><div class="toolbar lo4-toolbar"><button class="lo4-button" onclick="registerIntegration()" data-i18n="register">Organizer連携を登録</button><button class="lo4-button" onclick="unregisterIntegration()" data-i18n="unregister">連携登録を解除</button></div>
 <label class="checkrow" for="standby"><input type="checkbox" id="standby"><span data-i18n="standby">Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。裏でメモリーを使います）</span></label></div>
@@ -604,6 +626,9 @@ function applySuiteUi(language,theme){{
   document.documentElement.lang=lang;
   document.body.dataset.suiteTheme=theme;
   for(const node of document.querySelectorAll('[data-i18n]'))node.textContent=I18N[lang][node.dataset.i18n]||node.textContent;
+  // 版の欄は Python が作った日本語・英語の文から選ぶ（2026-11-29）
+  const buildId=document.getElementById('lo4fh6-gui-build-id');
+  if(buildId)buildId.textContent=(lang==='en'?buildId.dataset.labelEn:buildId.dataset.labelJa)||buildId.textContent;
   showGamedb(gamedbLast);
   requestAnimationFrame(fitWindow);
 }}

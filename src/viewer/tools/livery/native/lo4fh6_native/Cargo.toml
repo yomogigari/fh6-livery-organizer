@@ -1,6 +1,6 @@
 # LO4FH6 Viewer の自前の部品（Rust、2026-11-20）。作った DLL は src/viewer/tools/livery/native/lo4fh6_native.dll。
 # 配布の EXE を作るときに、このソースから、作り直しても同じバイト列になる設定で作る（公開のソースには DLL を入れない）。
-# 外の crate には頼らない（dependencies なし）。標準ライブラリも使わない（no_std）。
+# 外の crate には頼らない（dependencies なし）。標準ライブラリは使う（2026-11-23 から。panic は abort）。
 [package]
 name = "lo4fh6_native"
 version = "2.0.0"

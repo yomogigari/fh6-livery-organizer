@@ -51,10 +51,12 @@ def _source_tire_text_report_uncached(model_zip: Path, cars_dir: Path) -> dict |
         return None
     # 文字Textureが原本Textures.zipに一意に存在することを先に確かめる（参照不整合は別扱い）。
     textures = installed_original_textures_archive(cars_dir)
-    with zipfile.ZipFile(textures) as z:
-        names = [i.filename.replace(chr(92), '/').casefold() for i in z.infolist() if not i.is_dir()]
-    absent = [p for p in report['unique_sidewall_mati_text_swatch_paths']
-              if len([n for n in names if n == p or n.endswith('/' + p)]) != 1]
+    # 目次は同じファイルのあいだ使い回し、名前の最後の部分の索引で引く（material_runtime。条件は以前の全項目の
+    # 比べと同じ：\ を / に・casefold・同じ名前か "/" + 参照で終わる、ディレクトリでない項目が 1 つ。2026-11-28）
+    from .material_runtime import _zip_file, zip_infos_ending_with
+    with _zip_file(textures) as z:
+        absent = [p for p in report['unique_sidewall_mati_text_swatch_paths']
+                  if len(zip_infos_ending_with(z, p)) != 1]
     if absent:
         raise SourceTextTextureMissingError(
             '原本MatIの文字Textureが原本Textures.zipに一意に存在しません: ' + ', '.join(absent))
@@ -130,6 +132,59 @@ def original_text_zip_from_game(original_textures_zip: Path, source_report: dict
     finally:
         if temp_path.exists():temp_path.unlink()
     return output
+
+
+def original_text_images_from_game(original_textures_zip: Path, source_report: dict) -> dict[str, dict]:
+    """側面文字の原本の 2 枚（MatI が指す SwatchBin）を原本 Textures.zip から読み、復号して PNG にする（2026-11-28）。
+
+    original_text_zip_from_game（2 枚を選んだ ZIP をキャッシュに書く）と read_original_text_extract（その ZIP を読んで
+    復号する）を、途中の ZIP を書かずに続けて行う。確かめ（Textures.zip の名前・一意の項目・暗号化とリンクの拒否・大きさ・
+    復号と寸法）と返す値の形は、その 2 つと同じ。同じプロセスで同じ原本（Textures.zip の識別と参照の一覧）なら、前の
+    結果を使う（tire_input_memo）。
+    """
+    from .tire_input_memo import exists, file_identity, remembered
+    expected = tuple(sorted(set(source_report['unique_sidewall_mati_text_swatch_paths'])))
+    identity = file_identity(original_textures_zip)
+    return remembered("original_text_images_from_game", (identity, expected),
+                      lambda: _original_text_images_uncached(original_textures_zip, set(expected)),
+                      enabled=exists(identity))
+
+
+def _original_text_images_uncached(original_textures_zip: Path, expected: set[str]) -> dict[str, dict]:
+    import io
+    from .fh6_swatch import decode_swatch_image
+    from .material_runtime import _zip_file, zip_infos_ending_with
+    from .png_settings import PNG_COMPRESS_LEVEL
+    if not original_textures_zip.is_file() or original_textures_zip.is_symlink():
+        raise SourceTextError('原本Textures.zipが見つかりません')
+    if original_textures_zip.name.casefold()!='textures.zip':
+        raise SourceTextError('原本Textures.zip以外は受け付けません')
+    if not expected:
+        raise SourceTextError('側面文字の原本参照がありません')
+    out={}
+    # 目次は同じファイルのあいだ使い回す（material_runtime._zip_file。Textures.zip の目次の読みは 1 回 約 0.07〜0.14 秒）
+    with _zip_file(original_textures_zip) as z:
+        for path in sorted(expected):
+            matched=zip_infos_ending_with(z, path)
+            if len(matched)!=1:
+                raise SourceTextError('原本Textures.zipの文字swatchが一意に見つかりません: '+path)
+            info=matched[0]
+            if (info.flag_bits & 1) or stat.S_IFMT(info.external_attr>>16)==stat.S_IFLNK:
+                raise SourceTextError('原本Textures.zipの暗号化/リンク項目を拒否: '+path)
+            if info.file_size<=0 or info.file_size>SOURCE_IMAGE_MAX:
+                raise SourceTextError('原本文字swatchサイズ不正: '+path)
+            data=z.read(info)   # CRCはこの読取で検証する
+            img,_detail=decode_swatch_image(data)
+            if img is None:raise SourceTextError('元SwatchBinが画像として復号できません')
+            if not 16<=img.width<=8192 or not 16<=img.height<=8192:
+                img.close();raise SourceTextError('元SwatchBin画像寸法が不正')
+            png_stream=io.BytesIO()
+            img.convert('RGBA').save(png_stream,format='PNG',compress_level=PNG_COMPRESS_LEVEL)
+            dim=[img.width,img.height];img.close()
+            out[path]={'sha256':_sha(data),'size':len(data),'rgba_png':png_stream.getvalue(),
+                       'source_dimensions':dim}
+    if set(out)!=expected:raise SourceTextError('左右MatI原本文字画像に欠落があります')
+    return out
 
 
 def installed_original_textures_archive(cars_dir: Path) -> Path:

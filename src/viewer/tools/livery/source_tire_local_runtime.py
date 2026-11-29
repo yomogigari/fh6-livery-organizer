@@ -6,11 +6,13 @@
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
 import os
 import struct
+import threading
 import zipfile
 from pathlib import Path, PurePath
 
@@ -36,7 +38,9 @@ MAX_TIRE_ZIP_BYTES = 32 * 1024 * 1024
 # 元Tireの1/2/4形式とWheel取付け変換を反映したGLBは旧v12と混ぜない。
 # 19: car_standard 系の原本ホイールの材質に色合い・金属度・粗さを付ける（_standard_wheel_surface）。
 # 20: 原本の Texture を持たないカーボン等のホイールの部品に、材質の値から求めた色を付ける。
-LOCAL_TIRE_CACHE_REVISION = 20
+# 21: ホイールの元の画像の透明の値を、透明の画像で上書きせず掛け合わせる（バッジの文字の形を残す）。
+# 22: ホイールの画像を PNG にせず、BC のまま渡す記録（texture の拡張 LO4FH6_swatch_texture）にした（2026-11-23）。
+LOCAL_TIRE_CACHE_REVISION = 22
 # 左右のタイヤの幅中心の対称の許容（X の和）。原本の Carbin のホイール位置が左右で少し非対称な車がある
 # （FER_250GTO_64 の後輪は 13.1 mm）。この検査の目的は左右の取り違え（数十 cm の差）の検出なので、
 # 原本由来の小さな非対称は許す（2026-11-18。以前は 1 cm で、この車のタイヤの準備が止まっていた）。
@@ -62,9 +66,18 @@ def _file_sha(path: Path) -> str:
     読み直して SHA を求めていた（1 回 約 0.04 秒。2026-11-20）。ファイルが変われば大きさか更新日時が変わるので、
     求め直す。ファイルが無いときは覚えない（今までどおり読んで例外になる）。
     """
-    from .process_file_memo import remembered
+    # SHA はファイルの識別で覚えた値（変換の係・部品の色の解析と 1 か所。bytes_memo.file_sha256_hex）。読んだ中身は
+    # 同じプロセスで覚える（タイヤの段が同じ車体の GLB を読み直していた。2026-11-23）
+    from .bytes_memo import file_sha256_hex, known_file_sha256_hex, read_file, remember_file
     target = Path(path)
-    return remembered("whole-file-sha256", [target], (), lambda: _sha(target.read_bytes()), copy="none", limit=32)
+    # 覚えた SHA があれば読まない（同じ窓での入れ替えで、車体の GLB を読み直していた。2026-11-28。中身が要る所は
+    # それぞれ read_file で読む）
+    known = known_file_sha256_hex(target)
+    if known is not None:
+        return known
+    data = read_file(target)
+    remember_file(target, data)
+    return file_sha256_hex(target, data)
 
 
 def tire_archive_model_name(path: Path) -> str:
@@ -393,7 +406,8 @@ _SOURCE_MESH_MEMO_LIMIT = 8
 
 def _load_source_meshes(raw: bytes, side: str):
     """ModelBinの既存第一者デコーダーを共有し、LOD0の実索引・4UV・5Morphのみ読む。"""
-    key = hashlib.sha256(raw).digest()
+    from .bytes_memo import sha256_digest
+    key = sha256_digest(raw)  # 同じ bytes のオブジェクトなら覚えた SHA（1 台で 38 回求めていた。2026-11-23）
     found = _SOURCE_MESH_MEMO.get(key)
     if found is None:
         found = _load_source_meshes_uncached(raw)
@@ -577,6 +591,30 @@ def _source_morph_profile(meshes: list[dict],dim:dict) -> tuple[list[np.ndarray]
         'source_axial_envelope_m':[source_axial_min,source_axial_max],
         'source_axial_envelope_asymmetry_m':source_axial_min+source_axial_max,
         'game_morph_weights_proven':False}
+
+
+# 形の合わせ（_source_morph_profile）の結果。ModelBin の中身の SHA-256 と、合わせる寸法で決まる（ほかは読まない）。
+# タイヤの段の下ごしらえ（source_tire_prefetch、車体の形を待つ間）で先に求め、タイヤの段がそれを使う。
+# 呼ばれるたびに配列と辞書の写しを返す（呼び出し側が書き換えても、覚えた値は変わらない。2026-11-23）。
+_MORPH_PROFILE_MEMO: "dict[tuple[bytes, str], tuple[list[np.ndarray], dict]]" = {}
+_MORPH_PROFILE_MEMO_LIMIT = 16
+_MORPH_PROFILE_LOCK = threading.Lock()
+
+
+def remembered_morph_profile(original: bytes, meshes: list[dict], dim: dict) -> tuple[list[np.ndarray], dict]:
+    """_source_morph_profile(meshes, dim) と同じ値（meshes は original を _load_source_meshes で読んだ物）。"""
+    from .bytes_memo import sha256_digest
+    key = (sha256_digest(original), json.dumps(dim, sort_keys=True))
+    with _MORPH_PROFILE_LOCK:
+        found = _MORPH_PROFILE_MEMO.get(key)
+    if found is None:
+        found = _source_morph_profile(meshes, dim)
+        with _MORPH_PROFILE_LOCK:
+            while len(_MORPH_PROFILE_MEMO) >= _MORPH_PROFILE_MEMO_LIMIT:
+                _MORPH_PROFILE_MEMO.pop(next(iter(_MORPH_PROFILE_MEMO)))
+            _MORPH_PROFILE_MEMO[key] = found
+    vertices, profile = found
+    return [value.copy() for value in vertices], copy.deepcopy(profile)
 
 
 def _morphed_tire_source_normals(source_normals: np.ndarray, normal_delta: np.ndarray,
@@ -861,14 +899,67 @@ def _get_tire_material(doc):
 
 
 def build_local_tire_glb(source_glb:Path, contract:dict, game_folder:Path, output_glb:Path, output_proof:Path, *, vehicle_archive:Path|None=None) -> dict:
-    """原本ソースは読み取りのみ。出力はユーザーのプレビューキャッシュに限定。"""
+    """原本ソースは読み取りのみ。出力はユーザーのプレビューキャッシュに限定。
+
+    自前の部品（native_glb、部品の版 6、2026-11-22）が使えれば、車体の GLB の文書を部品に持たせ、ホイールとタイヤの
+    部分だけを Python で扱う（出来上がりのバイト列は同じ）。部品が扱わない形・部品が持つ部分に触れたときは、今までの
+    処理でやり直す。
+    """
+    from .native_glb import run_native_first
+    return run_native_first(_build_local_tire_glb, source_glb, contract, game_folder, output_glb, output_proof,
+                            vehicle_archive=vehicle_archive)
+
+
+def _build_local_tire_glb(source_glb:Path, contract:dict, game_folder:Path, output_glb:Path, output_proof:Path, *, vehicle_archive:Path|None=None, session=None) -> dict:
     if output_glb.exists() or output_proof.exists():raise LocalTireSourceError('元GLB/生成物を上書きしません')
-    model,dimensions,game_centers=_validated_assembly(contract)
-    archive=resolve_installed_tire_archive(Path(game_folder),model)
-    raw=source_glb.read_bytes();doc,bin_data=read_glb(raw)
+    # 鍵を求めたときに読んだ中身を使う（場所・大きさ・更新日時が同じときだけ。bytes_memo、2026-11-23）
+    from .bytes_memo import read_file as _read_file
+    raw=_read_file(source_glb)
+    # 部品の道：車体の部品（ホイール・タイヤ以外）は身代わりにした文書を受け取る（読み方は read_glb と同じ）
+    opened=session.open_view(raw,reader='read_glb',kind='tire') if session is not None else None
+    if opened is not None:native_doc,doc,bin_data=opened
+    else:native_doc=None;doc,bin_data=read_glb(raw)
     # 元の BIN は、元のファイルの末尾（BIN チャンクは最後で、read_glb が長さを確かめている）。最後の先頭の比べに使う
     # （read_glb で読み直すと、25 MB の SHA と写しが走る。2026-11-21）
     source_bin_length=len(bin_data)
+    report=local_tire_edit(doc,bin_data,raw,contract,game_folder,vehicle_archive=vehicle_archive)
+    if native_doc is None:
+        # 受入済みFEOW／Wheelアダプターにはメモリ上でのみ旧名を提示する。
+        seal_firstparty_chassis_metadata(doc)
+        jb=json.dumps(doc,ensure_ascii=False,separators=(',',':')).encode('utf8');jb+=b' '*(-len(jb)%4)
+        bin_data.extend(b'\x00'*(-len(bin_data)%4))
+        glb=struct.pack('<4sII',b'glTF',2,12+8+len(jb)+8+len(bin_data))+struct.pack('<I4s',len(jb),b'JSON')+jb+struct.pack('<I4s',len(bin_data),b'BIN\0')+bin_data
+    else:
+        # 独立した名前への戻し（seal）は、部品が身代わりの部分も含めた全体に同じ規則で行う
+        bin_data.extend(b'\x00'*(-len(bin_data)%4))
+        glb=native_doc.commit(doc,bin_data,seal=True)
+        if glb is None:
+            from .native_glb import NativeRetry
+            raise NativeRetry('原本タイヤのGLBを部品で組み立てられません')
+    report['wheel_glb_integrity'] = verify_local_original_wheel_material_proof(
+        glb, report, require_source=vehicle_archive is not None)
+    report['result_glb_sha256']=_sha(glb)
+    report['original_bin_prefix_identical']=bytes(bin_data[:source_bin_length])==raw[len(raw)-source_bin_length:]
+    if not report['original_bin_prefix_identical']:raise LocalTireSourceError('元の車体GLB BINプレフィクス変更を拒否')
+    output_glb.parent.mkdir(parents=True,exist_ok=True)
+    output_glb.write_bytes(glb)
+    # 次の段（標準タイヤ）がこの GLB を読み直さないよう、書いた中身を同じプロセスで覚える（bytes_memo、2026-11-21）
+    from .bytes_memo import remember_file
+    remember_file(output_glb, glb)
+    output_proof.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    return report
+
+
+def local_tire_edit(doc:dict, bin_data:bytearray, raw:bytes, contract:dict, game_folder:Path, *,
+                    vehicle_archive:Path|None=None) -> dict:
+    """元の車体の GLB の文書（doc。旧名を提示した形）と BIN（bin_data。後ろに書き足す）に、原本の 4 輪のタイヤを足し、
+    原本の WheelStyle の画像を付ける。組み立て（GLB に戻す）と確かめはしない。証拠（report）を返す。
+
+    raw は元の車体の GLB のバイト列（証拠の SHA に使う）。_build_local_tire_glb（段ごとに GLB を作る道）と、タイヤの段を
+    1 回の組み立てにまとめる道（source_tire_single_assembly。2026-11-28）で同じ処理を使う。
+    """
+    model,dimensions,game_centers=_validated_assembly(contract)
+    archive=resolve_installed_tire_archive(Path(game_folder),model)
     if any(x.get('extras',{}).get('lo4_part_type')=='Tire' for x in doc.get('meshes',[])):
         raise LocalTireSourceError('元GLBにTireが存在し二重追加となります')
     doc.setdefault('materials',[])
@@ -917,7 +1008,8 @@ def build_local_tire_glb(source_glb:Path, contract:dict, game_folder:Path, outpu
         original,meshes,source_member=models[role]
         profile_key=(_sha(original),axis)
         if profile_key not in cached_profiles:
-            cached_profiles[profile_key]=_source_morph_profile(meshes,dimensions[role])
+            # 下ごしらえ（source_tire_prefetch）で先に求めた結果があれば使う（同じ ModelBin・同じ寸法なら同じ値）
+            cached_profiles[profile_key]=remembered_morph_profile(original,meshes,dimensions[role])
         vertices,profile=cached_profiles[profile_key]
         applied_rotation = False
         for info,p in zip(meshes,vertices):
@@ -963,22 +1055,6 @@ def build_local_tire_glb(source_glb:Path, contract:dict, game_folder:Path, outpu
         report['original_wheel_texture_proof'] = attach_original_wheel_textures(
             doc, bin_data, content=Path(game_folder), vehicle_archive=Path(vehicle_archive))
     doc['buffers'][0]['byteLength']=len(bin_data)
-    # 受入済みFEOW／Wheelアダプターにはメモリ上でのみ旧名を提示する。
-    seal_firstparty_chassis_metadata(doc)
-    jb=json.dumps(doc,ensure_ascii=False,separators=(',',':')).encode('utf8');jb+=b' '*(-len(jb)%4)
-    bin_data.extend(b'\x00'*(-len(bin_data)%4))
-    glb=struct.pack('<4sII',b'glTF',2,12+8+len(jb)+8+len(bin_data))+struct.pack('<I4s',len(jb),b'JSON')+jb+struct.pack('<I4s',len(bin_data),b'BIN\0')+bin_data
-    report['wheel_glb_integrity'] = verify_local_original_wheel_material_proof(
-        glb, report, require_source=vehicle_archive is not None)
-    report['result_glb_sha256']=_sha(glb)
-    report['original_bin_prefix_identical']=bytes(bin_data[:source_bin_length])==raw[len(raw)-source_bin_length:]
-    if not report['original_bin_prefix_identical']:raise LocalTireSourceError('元の車体GLB BINプレフィクス変更を拒否')
-    output_glb.parent.mkdir(parents=True,exist_ok=True)
-    output_glb.write_bytes(glb)
-    # 次の段（標準タイヤ）がこの GLB を読み直さないよう、書いた中身を同じプロセスで覚える（bytes_memo、2026-11-21）
-    from .bytes_memo import remember_file
-    remember_file(output_glb, glb)
-    output_proof.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     return report
 
 
@@ -990,9 +1066,16 @@ def verify_local_original_wheel_material_proof(glb: bytes, proof: dict, *, requi
     材質を欠く旧キャッシュを原本Texture生成成功と誤認しない。
     これは由来の検証ゲートであり、GPU画素やShader画質の合格認定ではない。
     """
+    origin = 'fh6-local-original-modelbin-materialbin-shaderbin-texture2d-v1'
+    # 自前の部品（native_glb、部品の版 6）が同じ数え方で数える。扱えなければ今までの処理（2026-11-22）
+    from .native_glb import wheel_texture_counts
+    native_counts = wheel_texture_counts(glb)
+    if native_counts is not None:
+        referenced, signed_count = native_counts
+        return _wheel_material_receipt(proof, require_source=require_source, origin=origin, referenced=referenced,
+                                       signed_count=signed_count)
     # 文書と BIN を 1 回で読む（2 回読むと、25 MB の SHA と写しが 2 回走る。2026-11-21）
     document, binary = read_glb(glb)
-    origin = 'fh6-local-original-modelbin-materialbin-shaderbin-texture2d-v1'
     materials = document.get('materials', [])
     meshes = document.get('meshes', [])
     signed = {i for i, mat in enumerate(materials)
@@ -1039,21 +1122,27 @@ def verify_local_original_wheel_material_proof(glb: bytes, proof: dict, *, requi
             if payload[:8] != b'\x89PNG\r\n\x1a\n' or payload[-12:-8] != b'\x00\x00\x00\x00' or payload[-8:-4] != b'IEND':
                 raise LocalTireSourceError('原本Wheel署名PNGの実体が不正')
             referenced += 1
+    return _wheel_material_receipt(proof, require_source=require_source, origin=origin, referenced=referenced,
+                                   signed_count=len(signed))
+
+
+def _wheel_material_receipt(proof: dict, *, require_source: bool, origin: str, referenced: int, signed_count: int) -> dict:
+    """GLB から数えた署名付きの材質の数を、生成の証拠と照合する（verify_local_original_wheel_material_proof の後半）。"""
     receipt = proof.get('original_wheel_texture_proof')
     if require_source:
         if not isinstance(receipt, dict) or receipt.get('origin') != origin:
             raise LocalTireSourceError('原本Wheel材質の生成証拠が欠落')
         # 配信GLBの検証条件と揃え、署名材質ゼロをキャッシュ成功にしない。
         # Browserが3D表示を開始してから止まる欠落を生成時点で特定する。
-        if not signed or referenced == 0:
+        if not signed_count or referenced == 0:
             raise LocalTireSourceError('原本Wheelの署名付き実材質がありません（原本Texture2D未接続）')
         expected_mesh = receipt.get('textured_wheel_meshes')
         expected_material = receipt.get('source_materials')
         if not isinstance(expected_mesh, int) or expected_mesh != referenced:
             raise LocalTireSourceError('原本Wheel材質のGLB実体と生成証拠の件数が不一致')
-        if not isinstance(expected_material, int) or expected_material != len(signed):
+        if not isinstance(expected_material, int) or expected_material != signed_count:
             raise LocalTireSourceError('原本Wheel材質の署名数が生成証拠と不一致')
-    return {'signed_wheel_primitives': referenced, 'signed_materials': len(signed),
+    return {'signed_wheel_primitives': referenced, 'signed_materials': signed_count,
             'xbox_appearance_approved': False}
 
 

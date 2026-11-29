@@ -31,8 +31,11 @@ INFO_BODY_MIN = 64
 MAX_ENTRIES = 1024
 MAX_SIDE = 16384
 
-# 圧縮形式（FH6 の番号）→ DDS の DXGI 形式。原本で観測した番号だけを持つ。
-DXGI_BY_ENCODING = {0: 80, 3: 80, 4: 81, 5: 83, 6: 84, 9: 98, 13: 28}
+# 圧縮形式（FH6 の番号）→ DDS の DXGI 形式。原本で観測した番号だけを持つ（Viewer の復号の表はこれ 1 つ）。
+# 0 は BC1（71。2026-11-29 まで BC4 の 80 と取り違えていた。色の画像で、BC4 として読むと砂嵐のように崩れた）、
+# 2 は BC3（77）、3 は BC4（80）、4 は符号つきの BC4（81）、5・6 は BC5（83・84）、9 は BC7（98）、13 は RGBA8（28）、
+# 19 は非圧縮の 1 チャンネル R8（61。AO・ゲージ・ナンバー・ワイパーなど）。BC6H（形式 11）・R16G16B16A16（7）は読まない。
+DXGI_BY_ENCODING = {0: 71, 2: 77, 3: 80, 4: 81, 5: 83, 6: 84, 9: 98, 13: 28, 19: 61}
 BC7_ENCODINGS = (9, 22)
 
 
@@ -135,6 +138,16 @@ def decode_rgba(data: bytes):
         raise SwatchFormatError(f"encoding {surface.encoding} is not BC7")
     if surface.pixels is None or not (0 < surface.width <= MAX_SIDE and 0 < surface.height <= MAX_SIDE):
         raise SwatchFormatError("swatch pixel range or size invalid")
+    # Viewer の自前の Rust の部品があれば、部品で復号する（2026-11-22。Pillow で開いて RGBA にしたときと同じ画素）。
+    # 部品が無い・読み込めない・扱わない画像は、下の Pillow の処理。
+    try:
+        from tools.livery import native_swatch
+    except ImportError:
+        native_swatch = None
+    if native_swatch is not None and surface.encoding == 9:
+        decoded = native_swatch.decode_pixels(data, "RGBA", normals=False, encodings=frozenset({9}))
+        if decoded is not None and decoded[1:3] == (surface.width, surface.height):
+            return Image.frombytes("RGBA", (surface.width, surface.height), bytes(decoded[3]))
     try:
         with Image.open(io.BytesIO(dds_bytes(surface.width, surface.height, surface.pixels, 98))) as opened:
             return opened.convert("RGBA")

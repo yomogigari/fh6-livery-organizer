@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import argparse
+import atexit
 import contextlib
+import copy
 from collections import OrderedDict
 import html
 import itertools
@@ -36,7 +38,7 @@ import traceback
 import webbrowser
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import quote, urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import quote, unquote, urlsplit, urlunsplit, parse_qsl, urlencode
 
 from organizer_preview_database import (
     forget_database,
@@ -88,6 +90,11 @@ RENDER_QUALITY_TO_PRESET = {
 }
 PRESET_TO_RENDER_QUALITY = {value: key for key, value in RENDER_QUALITY_TO_PRESET.items()}
 DEFAULT_QUALITY_PRESET = "standard"
+# 画質の段ごとの輪郭補正（2026-11-28。ページの IMAGE_QUALITY_TIERS と同じ組）。段の名前は設定の quality_preset と同じ。
+# Viewer の窓で開くときだけ URL に付ける（ブラウザーで開く撮影の道具は、以前と同じく輪郭補正なしで撮る）。
+IMAGE_QUALITY_AA = {"minimum": "off", "standard": "soft", "high": "standard", "ultra": "strong"}
+# 以前の設定に残っているかもしれない描画品質の名前（ページの描画品質の名前）を、画質の段へ移す
+LEGACY_QUALITY_PRESET_NAMES = {"reference": "ultra", "fast": "minimum"}
 
 GPU_LIVERY_PRODUCTION_ADAPTER_AVAILABLE = True
 
@@ -376,26 +383,15 @@ def _local_appdata_root() -> Path:
 # 作成済みの結果が残らず、窓を開いてから最初の 1 枚まで毎回 14〜16 秒かかっていた（2026-11-19 の計測）。
 # Viewer 専用の保存先を使い回して作成済みの結果を残す（2026-11-19）。
 # ペイントの中身はローカルのサーバーが Cache-Control: no-store で返すので残らない。Cookie も使っていない。
-# 閲覧の履歴（Viewer の URL）は起動のたびに消す（別の Viewer が使用中で消せないときはそのまま）。
+# 閲覧の履歴（Viewer の URL）は起動のたびに、最初の読み込みのあとで WebView2 自身に消させる。
+# 保存先の中のファイルを Python から読み書き・削除しない（ブラウザーのプロファイルを守るウイルス対策が止め、
+# 消せない物が残るため。2026-11-28）。古い版の作成済みの結果の入れ替えも WebView2 に任せる。
+# 場所は %LOCALAPPDATA% の下なので、ソースから動かしても EXE にしても同じ場所を使う。
 WEBVIEW_PROFILE_DIR = "webview-profile"
-_WEBVIEW_HISTORY_FILES = (
-    "History", "History-journal", "Visited Links", "Top Sites", "Top Sites-journal",
-    "Shortcuts", "Shortcuts-journal", "Network Action Predictor", "Network Action Predictor-journal",
-)
 
 
 def _webview_profile_root() -> Path:
     return _local_appdata_root() / WEBVIEW_PROFILE_DIR
-
-
-def _clear_webview_history(profile: Path) -> None:
-    """保存先の閲覧の履歴のファイルを消す（WebView2 は保存先の EBWebView\\Default に置く）。"""
-    for folder in (profile / "EBWebView" / "Default", profile / "Default"):
-        for name in _WEBVIEW_HISTORY_FILES:
-            try:
-                (folder / name).unlink()
-            except OSError:
-                pass
 
 
 def _webview_start_options() -> dict[str, Any]:
@@ -405,8 +401,46 @@ def _webview_start_options() -> dict[str, Any]:
         profile.mkdir(parents=True, exist_ok=True)
     except OSError:
         return {"private_mode": True}
-    _clear_webview_history(profile)
     return {"private_mode": False, "storage_path": str(profile)}
+
+
+def _clear_webview_history_by_webview2(window: Any) -> bool:
+    """閲覧の履歴を WebView2 の ClearBrowsingDataAsync（BrowsingHistory だけ）で消させる。
+
+    シェーダー・JavaScript の作成済みの結果（GPUCache など）は消さない。窓の中身に届かない・古い WebView2 で
+    使えないときは何もしない（表示には関わらない）。
+    """
+    try:
+        form = getattr(window, "native", None)
+        control = getattr(getattr(form, "browser", None), "webview", None)
+        if form is None or control is None:
+            return False
+        from System import Func, Type  # type: ignore[import-not-found]  # pythonnet（pywebview の窓と同じ）
+        from Microsoft.Web.WebView2.Core import CoreWebView2BrowsingDataKinds  # type: ignore[import-not-found]
+
+        def run() -> None:
+            core = control.CoreWebView2
+            if core is not None:
+                core.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.BrowsingHistory)
+
+        form.Invoke(Func[Type](run))  # CoreWebView2 は窓の糸からだけ触れる
+        return True
+    except Exception as exc:  # noqa: BLE001
+        _append_bridge_log(f"webview history clear skipped: {type(exc).__name__}: {exc}")
+        return False
+
+
+def _clear_webview_history_once(window: Any) -> Callable[[], None]:
+    """窓の loaded の知らせに付ける。起動のあと最初の 1 回だけ、履歴を WebView2 に消させる。"""
+    done = threading.Event()
+
+    def on_loaded() -> None:
+        if done.is_set():
+            return
+        done.set()
+        _clear_webview_history_by_webview2(window)
+
+    return on_loaded
 
 
 def _legacy_hidden_uri_launcher_path() -> Path:
@@ -435,9 +469,168 @@ def _auto_rotate_speed(settings: dict[str, Any] | None) -> float:
     return AUTO_ROTATE_SPEED_DEFAULT
 
 
+# ライトの入・切（点いている灯の発光。2026-11-23）。初めは入（FH6 のガレージと同じ）。Viewer の窓で選んだ状態を保存し、
+# 次に開いたときも使う。
+VIEWER_LIGHTS_KEY = "viewer_lights"
+VIEWER_LIGHTS_DEFAULT = True
+# 保存したライトの状態をページへ渡すのは、Viewer の窓（launch_standalone_preview）で開くときだけ。ブラウザーで開く
+# 撮影の道具（--window-mode browser の全件の撮影など）は、保存した状態に依らず入で撮る。
+_VIEWER_WINDOW_PREFERENCES = False
+
+
+def _viewer_lights(settings: dict[str, Any] | None) -> bool:
+    """Viewer の設定に保存したライトの入・切。無い・真偽でない値なら入。"""
+    value = (settings or {}).get(VIEWER_LIGHTS_KEY)
+    return value if isinstance(value, bool) else VIEWER_LIGHTS_DEFAULT
+
+
+# 場面の照明の組（照明：ゲーム風＝standard／Xbox風＝xbox／スタジオ風＝studio。2026-11-28）。初めはゲーム風。ライトの
+# 入・切と同じく、Viewer の窓で選んだ組を保存し、次に開いたときも使う（ページへ渡すのは Viewer の窓で開くときだけ。
+# 撮影の道具はゲーム風で撮る）。研究・診断用の照明（反射帯など）は保存しない。
+VIEWER_LIGHTING_KEY = "viewer_lighting"
+VIEWER_LIGHTING_CHOICES = ("standard", "xbox", "studio")
+VIEWER_LIGHTING_DEFAULT = "standard"
+
+
+def _viewer_lighting(settings: dict[str, Any] | None) -> str:
+    """Viewer の設定に保存した照明の組。無い・選べない値なら標準。"""
+    value = (settings or {}).get(VIEWER_LIGHTING_KEY)
+    return value if isinstance(value, str) and value in VIEWER_LIGHTING_CHOICES else VIEWER_LIGHTING_DEFAULT
+
+
+# 研究・診断用の欄（材質・比較・ガラス・タイヤとホイール・診断など）の表示の入・切（2026-11-28）。既定は切。
+VIEWER_SHOW_RESEARCH_MENU_KEY = "viewer_show_research_menu"
+
+
+def _viewer_show_research_menu(settings: dict[str, Any] | None) -> bool:
+    """Viewer の設定に保存した、研究・診断用の欄の表示の入・切。無い・真偽でない値なら切。"""
+    return (settings or {}).get(VIEWER_SHOW_RESEARCH_MENU_KEY) is True
+
+
+# 画面の設定のうち、ページの操作で選び、次に開いたときも使う物（2026-11-28）。名前（ページと同じ）→（設定の名前・
+# 既定・選べる値の確かめ）。言語・自動回転の入・切・デモ用保護（タイトル・作成者を隠す／Livery_* を隠す／車体の
+# モザイクと強さ）・照明の欄の「HDR の見え方に寄せる」（2026-11-29、既定は切）。どれも Viewer の窓で開くときだけ
+# ページへ渡す（撮影の道具は既定で撮る）。
+VIEWER_LANGUAGE_CHOICES = ("ja", "en")
+DEMO_MOSAIC_STRENGTH_CHOICES = (12, 24, 40)
+VIEWER_DISPLAY_SETTINGS: dict[str, tuple[str, Any, Callable[[Any], bool]]] = {
+    "language": ("viewer_language", "ja", lambda v: isinstance(v, str) and v in VIEWER_LANGUAGE_CHOICES),
+    "auto_rotate": ("viewer_auto_rotate", False, lambda v: isinstance(v, bool)),
+    "demo_hide_title": ("viewer_demo_hide_title", False, lambda v: isinstance(v, bool)),
+    "demo_hide_source": ("viewer_demo_hide_source", False, lambda v: isinstance(v, bool)),
+    "demo_mosaic": ("viewer_demo_mosaic", False, lambda v: isinstance(v, bool)),
+    "demo_mosaic_strength": ("viewer_demo_mosaic_strength", 24,
+                             lambda v: type(v) is int and v in DEMO_MOSAIC_STRENGTH_CHOICES),
+    "hdr_look": ("viewer_hdr_look", False, lambda v: isinstance(v, bool)),
+}
+
+
+def _viewer_display_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
+    """保存した画面の設定（VIEWER_DISPLAY_SETTINGS）。無い・選べない値は既定。"""
+    result: dict[str, Any] = {}
+    for name, (key, default, valid) in VIEWER_DISPLAY_SETTINGS.items():
+        value = (settings or {}).get(key)
+        result[name] = value if valid(value) else default
+    return result
+
+
+def _saved_viewer_language(settings: dict[str, Any] | None) -> str | None:
+    """保存した言語（VIEWER_LANGUAGE_CHOICES のどれか）。無い・選べない値なら None（ページが Windows の言語で決める）。"""
+    value = (settings or {}).get(VIEWER_DISPLAY_SETTINGS["language"][0])
+    return value if isinstance(value, str) and value in VIEWER_LANGUAGE_CHOICES else None
+
+
+def _viewer_language() -> str | None:
+    """Viewer の窓で開くときのページの言語（保存した言語。無い・選べない値なら None）。"""
+    return _saved_viewer_language(load_shared_settings(_settings_path()))
+
+
+# Viewer の窓の大きさと位置（2026-11-28）。閉じるとき（隠して残すとき・「Viewerを終了」）に覚え、次に窓を作るときに使う。
+VIEWER_WINDOW_KEY = "viewer_window"
+VIEWER_WINDOW_DEFAULT_SIZE = (1440, 900)
+VIEWER_WINDOW_MIN_SIZE = (960, 640)
+
+
+def _screen_bounds() -> tuple[int, int, int, int] | None:
+    """全部のモニターを合わせた画面の範囲（左・上・幅・高さ）。Windows でなければ None。"""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        metrics = ctypes.windll.user32.GetSystemMetrics
+        # SM_XVIRTUALSCREEN 76・SM_YVIRTUALSCREEN 77・SM_CXVIRTUALSCREEN 78・SM_CYVIRTUALSCREEN 79
+        return metrics(76), metrics(77), metrics(78), metrics(79)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _viewer_window_geometry(settings: dict[str, Any] | None) -> dict[str, int]:
+    """覚えた窓の大きさと位置。無い・おかしい値なら既定の大きさだけ。位置は画面の中に見えるときだけ使う。"""
+    width, height = VIEWER_WINDOW_DEFAULT_SIZE
+    geometry: dict[str, int] = {"width": width, "height": height}
+    saved = (settings or {}).get(VIEWER_WINDOW_KEY)
+    if not isinstance(saved, dict):
+        return geometry
+    try:
+        w, h = int(saved.get("width")), int(saved.get("height"))
+    except (TypeError, ValueError):
+        return geometry
+    if VIEWER_WINDOW_MIN_SIZE[0] <= w <= 16384 and VIEWER_WINDOW_MIN_SIZE[1] <= h <= 16384:
+        geometry.update(width=w, height=h)
+    try:
+        x, y = int(saved.get("x")), int(saved.get("y"))
+    except (TypeError, ValueError):
+        return geometry
+    bounds = _screen_bounds()
+    if bounds is not None:
+        left, top, span_w, span_h = bounds
+        # 窓の左上の 200×100 が画面の中に入るときだけ（外したモニターの位置で開かない）
+        if left <= x <= left + span_w - 200 and top <= y <= top + span_h - 100:
+            geometry.update(x=x, y=y)
+    return geometry
+
+
+def _remember_viewer_window(window: Any) -> None:
+    """今の窓の大きさと位置を覚える。最小化している・読めないときは覚えない。"""
+    try:
+        w, h, x, y = int(window.width), int(window.height), int(window.x), int(window.y)
+    except Exception:  # noqa: BLE001
+        return
+    if w < VIEWER_WINDOW_MIN_SIZE[0] or h < VIEWER_WINDOW_MIN_SIZE[1] or x <= -10000 or y <= -10000:
+        return
+    try:
+        update_shared_settings({VIEWER_WINDOW_KEY: {"width": w, "height": h, "x": x, "y": y}}, _settings_path())
+    except Exception:  # noqa: BLE001  覚えられなくても窓の動きは変えない
+        pass
+
+
 def _viewer_preferences() -> dict[str, Any]:
-    """ページへ渡す画面の好み（/api/manifest の viewer_preferences）。"""
-    return {"auto_rotate_speed": _auto_rotate_speed(load_shared_settings(_settings_path()))}
+    """ページへ渡す画面の好み（/api/manifest の viewer_preferences）。自動回転の速さのほかは、Viewer の窓で開くとき
+    だけ渡す（ブラウザーで開く撮影の道具は、保存した設定に依らず既定で撮る。2026-11-28 から研究・診断用の欄の入・切も
+    窓だけ。言語はページの URL の lang で渡す）。"""
+    settings = load_shared_settings(_settings_path())
+    preferences: dict[str, Any] = {"auto_rotate_speed": _auto_rotate_speed(settings)}
+    if _VIEWER_WINDOW_PREFERENCES:
+        if _viewer_show_research_menu(settings):
+            preferences["show_research_menu"] = True
+        preferences["lights"] = _viewer_lights(settings)
+        preferences["lighting"] = _viewer_lighting(settings)
+        # 言語はページの URL の lang でも渡す。保存した言語が無いときは渡さない（既定の日本語を渡すと、ページが
+        # Windows の言語で決めた言語を日本語へ替えてしまう。2026-11-29）
+        display = _viewer_display_settings(settings)
+        if _saved_viewer_language(settings) is None:
+            display.pop("language", None)
+        preferences.update(display)
+    return preferences
+
+
+def _refresh_running_viewer_preferences(api: Any) -> None:
+    """画面の設定を保存した後に、動いているサーバーの好みも変える（同じページを読み直したとき（ガラス・ボディキットの
+    切り替えなど）も、選んだ値で出す。以前は研究・診断用の欄だけで、ライトなどは読み直すと開いた時の値に戻っていた）。"""
+    server = (getattr(api, "state", None) or {}).get("server")
+    if server is not None:
+        with contextlib.suppress(Exception):
+            server.set_viewer_preferences(_viewer_preferences())
 
 
 def _uri_runtime_root() -> Path:
@@ -571,9 +764,19 @@ def _ensure_uri_runtime() -> Path:
 
 
 def _load_quality_preset() -> str:
+    """設定の画質の段（quality_preset）。段の名前は以前の描画品質の名前と同じなので、そのまま新しい画質の段になる
+    （"ultra" はウルトラ）。以前のページの名前（reference・fast）が残っていれば、同じ段へ移す（2026-11-28）。"""
     data = load_shared_settings(_settings_path())
     preset = _string(data.get("quality_preset"))
+    preset = LEGACY_QUALITY_PRESET_NAMES.get(preset, preset)
     return preset if preset in QUALITY_PRESETS else DEFAULT_QUALITY_PRESET
+
+
+def _saved_quality_preset() -> str | None:
+    """利用者が Viewer の窓で最後に選んだ画質の段（設定の quality_preset）。保存が無い・読めない値なら None。"""
+    preset = _string(load_shared_settings(_settings_path()).get("quality_preset"))
+    preset = LEGACY_QUALITY_PRESET_NAMES.get(preset, preset)
+    return preset if preset in QUALITY_PRESETS else None
 
 
 def _save_quality_preset(preset: str) -> None:
@@ -588,15 +791,55 @@ def _render_quality_for_request(request: dict[str, Any]) -> str:
     return PRESET_TO_RENDER_QUALITY[preset]
 
 
+_BRIDGE_LOG_LOCK = threading.Lock()
+_BRIDGE_LOG_PENDING: list[tuple[Path, str]] = []  # まだ書いていない行（場所, 行）
+_BRIDGE_LOG_TIMER: threading.Timer | None = None
+BRIDGE_LOG_FLUSH_SECONDS = 0.25
+
+
 def _append_bridge_log(message: str) -> None:
+    """ブリッジのログに 1 行書く。行はいったん溜め、短い間（BRIDGE_LOG_FLUSH_SECONDS）の後にまとめて 1 回で書く
+    （1 台の準備で 82 回開き閉じしていた。2026-11-23）。プロセスの終わりにも書き出す（atexit）。"""
+    global _BRIDGE_LOG_TIMER
+    line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {message.rstrip()}\n"
     try:
         path = _bridge_log_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(f"[{stamp}] {message.rstrip()}\n")
-    except OSError:
-        pass
+    except Exception:  # noqa: BLE001  場所が決まらなければ書かない（今までの OSError と同じ扱い）
+        return
+    with _BRIDGE_LOG_LOCK:
+        _BRIDGE_LOG_PENDING.append((path, line))
+        if _BRIDGE_LOG_TIMER is None:
+            _BRIDGE_LOG_TIMER = threading.Timer(BRIDGE_LOG_FLUSH_SECONDS, _flush_bridge_log)
+            _BRIDGE_LOG_TIMER.daemon = True
+            _BRIDGE_LOG_TIMER.start()
+
+
+def _flush_bridge_log() -> None:
+    """溜めた行を場所ごとに 1 回ずつ開いて書く。"""
+    global _BRIDGE_LOG_TIMER
+    with _BRIDGE_LOG_LOCK:
+        pending, _BRIDGE_LOG_PENDING[:] = list(_BRIDGE_LOG_PENDING), []
+        if _BRIDGE_LOG_TIMER is not None:
+            _BRIDGE_LOG_TIMER.cancel()
+        _BRIDGE_LOG_TIMER = None
+    grouped: dict[Path, list[str]] = {}
+    for path, line in pending:
+        grouped.setdefault(path, []).append(line)
+    for path, chunk in grouped.items():
+        # 保存先の大本（LOCALAPPDATA。<大本>/Livery Organizer for FH6/PreviewBridge/preview-bridge.log）が
+        # もう無いときは書かない。試験が一時フォルダーを LOCALAPPDATA にして消した後に、溜めた行を書き出すと、
+        # 消したはずの一時フォルダーを作り直して残していた（2026-11-28）。ふだんの LOCALAPPDATA は必ずある。
+        if len(path.parents) >= 3 and not path.parents[2].is_dir():
+            continue
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write("".join(chunk))
+        except OSError:
+            pass
+
+
+atexit.register(_flush_bridge_log)
 
 
 def _console_python_executable(executable: Path | None = None) -> Path:
@@ -2240,58 +2483,24 @@ def _cached_canonical_design_for_gpu(output_dir: Path, request: dict[str, Any]) 
         return None
 
 
-def _load_output_into_server(server: LiveryInspectorServer, output_dir: Path, request: dict[str, Any] | None = None) -> tuple[Path, Path, Path, Path]:
-    summary = read_summary(output_dir / "vehicle-preview-summary.json")
-    package_path = Path(summary["private_preview"]).resolve()
-    mesh_path = Path(summary["mesh"]).resolve()
-    render_root = Path(summary["render_root"]).resolve()
-    render_contract_path = Path(summary["render_contract"]).resolve()
-    render_contract = json.loads(render_contract_path.read_text(encoding="utf-8"))
-    # 目録のファイルは、車ごとに同じ解析の結果（内装・トリムの色）を車のキャッシュのファイルへの参照で持つ
-    # （shared_contract_results）。サーバーへ渡す前に元の値に戻す（画面に渡す目録は今までと同じ）。
-    from tools.livery import shared_contract_results
-    resolved_contract = shared_contract_results.resolve(render_contract, summary.get("vehicle_cache_root"))
-    if resolved_contract is None:
-        raise ValueError("描画の目録が指す車の解析の結果が見つからないか、中身が違います。準備をやり直してください")
-    render_contract = resolved_contract
-    # 原本タイヤ・側面文字・署名付きタイヤのGLBは、ペイントの内容に依存しない（キーは元のGLBと
-    # 原本の署名）。ペイントごとのフォルダーに複製せず、車種をまたいで共有のキャッシュに置く。
-    # 要約に車両キャッシュの場所が無い以前の準備結果は、従来どおりペイントのフォルダー。
+def _source_tire_stage(request: dict[str, Any] | None, summary: dict[str, Any], render_contract: dict[str, Any],
+                       mesh_path: Path, tire_cache_root: Path) -> tuple[Path, bytes | None]:
+    """原本 4 輪＋原本タイヤの段（タイヤの GLB・側面文字・原本の法線・複合）。結合した GLB と、その中身（この段で
+    書いたばかりで覚えていれば。表示のサーバーがディスクから読み直さずに渡す）を返す。
+
+    目録から読むのはタイヤの型と寸法（assembly）だけで、目録へは側面文字・標準タイヤの項目
+    （TIRE_STAGE_CONTRACT_KEYS）を書き足す。段階に分けた表示では、準備の本体（ホイールの塗装の振り分け・部品の色の
+    解析）と別の糸で、第 1 段の目録（assembly だけの写し）から先に始める（_TireStageJob。2026-11-23）。
+    """
     from tools.livery.vehicle_analysis_cache import mark_used
-    vehicle_cache_value = str(summary.get("vehicle_cache_root") or "").strip()
-    tire_cache_root = (Path(vehicle_cache_value).resolve() / "wheel-tire") if vehicle_cache_value else output_dir
-    # 最後に使った日時（将来、キャッシュの容量に上限を設けたときに古いものから消すため）。
-    mark_used(mesh_path)
-    # 研究用にGameDB純正タイヤとは異なる原本Tireを選ぶときは、
-    # 原本モデル名/ZIPを既存の解決器で検証し、同じViewer材質処理へ流す。
-    # この変更はメモリ上の一回限り。Stock製品入口と原本GameDBは変更しない。
-    research_tire = _string(request.get("pr76_tire_model")) if request is not None else ""
-    if research_tire:
-        import re as _re
-        from tools.livery.source_tire_local_runtime import resolve_installed_tire_archive
-        if (not _re.fullmatch(r"[A-Za-z0-9_-]{1,96}", research_tire)
-                or _viewer_wheel_source(request) != "source-verified"
-                or request.get("database") is None):
-            raise ValueError("PR76タイヤ研究は直接CLIの原本・GameDB・source-verifiedに限定")
-        original_assembly = render_contract.get("assembly")
-        if (not isinstance(original_assembly, dict)
-                or original_assembly.get("format") != "lo4fh6_local_vehicle_assembly_v2"):
-            raise ValueError("PR76タイヤ研究にGameDB実車両寸法がありません")
-        resolved_tire = resolve_installed_tire_archive(Path(request["game_folder"]), research_tire)
-        stock_name = original_assembly.get("tire_model_name")
-        render_contract = {
-            **render_contract,
-            "assembly": {**original_assembly, "tire_model_name": research_tire},
-            "pr76_tire_corpus_research": {
-                "requested_original_tire_model_name": research_tire,
-                "source_archive_name": resolved_tire.name,
-                "game_db_stock_tire_name": stock_name,
-                "is_game_db_stock_pair": research_tire.casefold() == str(stock_name).casefold(),
-                "tire_shoehorn_compatibility_proven": False,
-                "source_family_compatibility_unapproved": True,
-                "windows_and_xbox_appearance_unapproved": True,
-            },
-        }
+    if request is not None and _viewer_wheel_source(request) == "source-verified":
+        # 途中の GLB を作らずに 1 回の組み立てで作る道（2026-11-28）。作れなければ下の段ごとの道で作る
+        single = _source_tire_stage_single(request, summary, render_contract, mesh_path, tire_cache_root)
+        if single is not None:
+            return single
+    final_bytes: bytes | None = None
+    standard_tire_ready = False
+    local_tire_glb = local_tire_proof = local_tire_zip = local_tire_cars_dir = None
     # 原本タイヤを選択したときだけ、ゲームフォルダーからModelBinを読み取り専用で
     # 取得し、署名付きの12タイヤを独立プレビューキャッシュへ非破壊結合する。
     # 旧GLB・GameSave・ゲーム原本・通常のproxy/stock経路には触れない。
@@ -2439,78 +2648,295 @@ def _load_output_into_server(server: LiveryInspectorServer, output_dir: Path, re
         local_tire_glb.unlink(missing_ok=True)
         local_tire_proof.unlink(missing_ok=True)
     if request is not None and _viewer_wheel_source(request) == "source-verified":
+        # 段ごとの道で作った（このプロセスでは、この道の置き場を 1 回の組み立ての道が消さない。2026-11-28）
+        from tools.livery.source_tire_single_assembly import note_staged_path_used
+        note_staged_path_used()
         # タイヤの段で覚えた GLB（解析の結果・SHA・書いたばかりのファイル）を捨てる。Viewer は窓を閉じても残るので
         # 持ち続けない（2026-11-21、案 ⑤ の A）。
+        from tools.livery.bytes_memo import peek_file
         from tools.livery.source_tire_glb_bridge import release_tire_stage_memos
+        final_bytes = peek_file(mesh_path)
         release_tire_stage_memos()
+    # ページへ渡すのは、extras を表示に要る物だけにした写し（wheel-tire/Viewer-GLB。2026-11-23）。写しが作れなければ元のまま。
+    from tools.livery.viewer_glb_slim import store_for, viewer_glb
+    mesh_path, final_bytes = viewer_glb(mesh_path, final_bytes, store_for(tire_cache_root))
+    return mesh_path, final_bytes
+
+
+def _source_tire_stage_single(request: dict[str, Any], summary: dict[str, Any], render_contract: dict[str, Any],
+                              mesh_path: Path, tire_cache_root: Path) -> tuple[Path, bytes | None] | None:
+    """原本 4 輪＋原本タイヤの段を、途中の GLB を作らずに 1 回の組み立てで作る（source_tire_single_assembly。
+    2026-11-28）。ページへ渡す GLB の場所と中身（作ったばかりなら。2 回目に開くときは None）を返す。
+
+    どの原本を使うか・どの材質の経路にするか・目録へ書き足す項目と記録の文は、段ごとの道（_source_tire_stage の残り）と
+    同じ判定で決める。作れないとき（部品が使えない・身代わりの外に触れた）と、原本の照合で止まったときは None を返し、
+    段ごとの道で作る（照合で止まったときは、段ごとの道が今までと同じ文言のエラーで止まる）。
+    """
+    from tools.livery import source_tire_single_assembly as single
+    if not summary.get("vehicle_archive") or tire_cache_root is None:
+        return None
+    game_folder = Path(request["game_folder"])
+    vehicle_archive = Path(summary["vehicle_archive"])
+    try:
+        from tools.livery.source_tire_local_runtime import (
+            _validated_assembly, local_tire_cache_paths, resolve_installed_tire_archive,
+        )
+        local_tire_glb, _, _, _ = local_tire_cache_paths(mesh_path, render_contract, game_folder, tire_cache_root,
+                                                         vehicle_archive=vehicle_archive)
+        key = single.stage_key(local_tire_glb)
+    except Exception:  # noqa: BLE001  段ごとの道が同じ理由で止まる
+        return None
+    from tools.livery.source_tire_glb_bridge import release_tire_stage_memos
+    hit = single.lookup(tire_cache_root, key)
+    held = None
+    if hit is not None:
+        from tools.livery.bytes_memo import peek_file
+        from tools.livery.delta_glb_file import compose_soon, is_delta_glb
+        held = peek_file(hit[0])
+        if held is None and is_delta_glb(hit[0]):
+            # 車体の形の GLB との差分で置いた写し（2026-11-28）。組み立ては別の糸で先に始め、ここでは待たない（同じ窓の
+            # 入れ替えで URL をページへ渡すまでを待たせない）。結合後の材質の照合と表示のサーバーは、組み立てが終わるのを
+            # 待って同じ中身を使う（ディスクには書かない）。土台が作ったときと同じことは lookup が確かめた
+            compose_soon(hit[0])
+    if hit is not None:
+        path, manifest = hit
+        render_contract.update(manifest["contract"])
+        for line in manifest.get("logs") or []:
+            _append_bridge_log(str(line))
+        release_tire_stage_memos()
+        return path, held
+    contract_updates: dict[str, Any] = {}
+    logs: list[str] = []
+    try:
+        from tools.livery.source_tire_composite import original_tire_compound_signed_eligible
+        from tools.livery.source_tire_feow_auto import source_tire_feow_family, source_tire_text_report
+        from tools.livery.source_tire_mati_sidewall_preview import SourceTextTextureMissingError
+        from tools.livery.source_tire_original_normal import original_tire_normal_signed_eligible
+        from tools.livery.vehicle_assets import resolve_fh6_cars_dir
+        model_zip = resolve_installed_tire_archive(game_folder, _validated_assembly(render_contract)[0])
+        cars_dir = Path(resolve_fh6_cars_dir(game_folder))
+        try:
+            report = source_tire_text_report(model_zip, cars_dir)
+        except SourceTextTextureMissingError as exc:
+            # 原本アセット側の参照不整合（GYWhite等）。推測で別Textureを当てず、文字なしの原本Normal表示で続行する
+            report = None
+            contract_updates["lo4fh6_source_tire_text_unavailable"] = str(exc)
+            logs.append("原本Tireの側面文字は未接続（文字なしで表示）: " + str(exc))
+        signed_feow = source_tire_feow_family(model_zip, report)
+        compound_signed = bool(original_tire_compound_signed_eligible(model_zip, cars_dir / "_library"))
+        if signed_feow:
+            required, required_log = single.FEOW_REQUIRED, single.FEOW_LOG
+        elif compound_signed:
+            required, required_log = single.COMPOUND_REQUIRED, single.COMPOUND_LOG
+        elif original_tire_normal_signed_eligible(model_zip, cars_dir):
+            required, required_log = single.NORMAL_REQUIRED, single.NORMAL_LOG
+        else:
+            return None  # 段ごとの道が「通常LOD0材質署名が非対応」で止まる
+        glb, info = single.build(mesh_path, render_contract, game_folder, vehicle_archive, model_zip=model_zip,
+                                 cars_dir=cars_dir, text_report=report, signed_feow=signed_feow,
+                                 compound_signed=compound_signed, tire_cache_root=tire_cache_root)
+    except single.SingleAssemblyUnavailable as exc:
+        _append_bridge_log("タイヤの段：1 回の組み立てでは作れないので段ごとに作る（" + str(exc) + "）")
+        return None
+    except Exception as exc:  # noqa: BLE001  段ごとの道で作り直す（照合で止まるなら、今までと同じ文言で止まる）
+        _append_bridge_log(f"タイヤの段：1 回の組み立てが止まったので段ごとに作り直す（{type(exc).__name__}: {exc}）")
+        return None
+    contract_updates["lo4fh6_source_tire_standard_required"] = required
+    logs.append(required_log)
+    # ページへ渡す写しは、車体の形の GLB（mesh_path）との差分で置く（2026-11-28）
+    path, data = single.store(tire_cache_root, key, glb, contract_updates, logs, info, base=mesh_path)
+    render_contract.update(contract_updates)
+    for line in logs:
+        _append_bridge_log(line)
+    release_tire_stage_memos()
+    single.remove_legacy_stores(tire_cache_root)
+    return path, data
+
+
+# タイヤの段（_source_tire_stage）が目録へ書き足す項目（別の糸で先に始めた結果を、全部そろった目録へ移すときに使う）
+TIRE_STAGE_CONTRACT_KEYS = ("lo4fh6_source_tire_text_unavailable", "lo4fh6_source_tire_standard_required")
+
+
+def _recheck_source_finish(mesh_path: Path, summary: dict[str, Any],
+                           source_finish: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+    """標準準備の原本Carbin→YRVL照合を、最終Tire/FEOW結合GLBでも再監査する（計数と原本SHAは診断のみ。
+    未承認Shader/色を描画へ注入しない。実車両の原本Meshごとの未対応は隠さず診断に残す）。
+
+    戻り値は (照合し直した診断, 不成立の理由)。結合後の GLB が元の車体と同じ SHA なら (None, None)。
+    同じ GLB のファイル（場所・大きさ・更新日時が同じ）の SHA と目次の事実は、同じプロセスで覚えて使い回す。
+    """
+    from tools.livery.independent_chassis.source_paint_mesh_descriptor_stage import glb_sha256_for_file
+    try:
+        final_sha = glb_sha256_for_file(mesh_path)
+    except OSError as exc:
+        return None, str(exc)
+    if final_sha == source_finish.get("source_glb_sha256"):
+        return None, None
+    from tools.livery.independent_chassis.source_paint_mesh_descriptor_stage import (
+        OriginalPaintMeshBindingError, apply_finish_display_colors,
+        audit_source_mesh_finish_bindings_for_file, resolve_manufacturer_carpaint_groups,
+    )
+    try:
+        # yrvl の記録は準備の本体が裏の糸に預けて書く（deferred_writes）。読む前に書き終わりを待つ（通常は済んでいる）
+        from tools.livery import deferred_writes
+        deferred_writes.flush(30.0)
+        yrvl_path = Path(summary["yrvl_material_diagnostics"]).resolve()
+        yrvl_source = json.loads(yrvl_path.read_text(encoding="utf-8"))
+        # 実GLBに新規色/仕上げを捏造しない。Workerが同一元GameDB出典で既に採用した署名CarPaint groupだけを再検証する。
+        catalog: dict[int, dict] = {}
+        # メーカー指定色で補った集まり・描画用の色は、元の車体の監査で求めた値をそのまま使う。
+        palette_rows: dict[int, dict] = {}
+        display_rows: dict[int, str] = {}
+        for row in source_finish.get("carpaint_groups", {}).values():
+            if "manufacturer_selector_raw" in row:
+                palette_rows[int(row["manufacturer_selector_raw"])] = {
+                    "rgba_hex": row.get("primary_color_rgba_hex"),
+                    "material_name": row.get("finish_material_name")}
+                continue
+            if isinstance(row.get("display_rgba_hex"), str):
+                display_rows[row.get("finish_code_raw")] = row["display_rgba_hex"]
+            code = row.get("finish_code_raw")
+            inputs = row.get("required_input_colors")
+            name = row.get("finish_material_name")
+            if (type(code) is not int or type(inputs) is not int
+                    or not isinstance(name, str) or not name
+                    or code in catalog and catalog[code] != {
+                        "id": code, "material_name": name, "num_input_colors": inputs}):
+                raise OriginalPaintMeshBindingError("元CarPaint仕上げ署名の整合性がありません")
+            catalog[code] = {"id": code, "material_name": name, "num_input_colors": inputs}
+        refreshed = audit_source_mesh_finish_bindings_for_file(mesh_path, yrvl_source, catalog)
+        refreshed = resolve_manufacturer_carpaint_groups(refreshed, palette_rows.get)
+        refreshed = apply_finish_display_colors(refreshed, display_rows.get)
+        if refreshed["carpaint_groups"] != source_finish.get("carpaint_groups"):
+            raise OriginalPaintMeshBindingError("結合後GLBのCarPaint材質ルートが元車体と異なります")
+        refreshed["original_chassis_glb_sha256"] = source_finish["source_glb_sha256"]
+        refreshed["combined_source_mesh_audited"] = True
+        return refreshed, None
+    except (OriginalPaintMeshBindingError, KeyError, OSError, ValueError) as exc:
+        return None, str(exc)
+
+
+def _load_output_into_server(server: LiveryInspectorServer, output_dir: Path, request: dict[str, Any] | None = None,
+                             *, tire_job: "_TireStageJob | None" = None) -> tuple[Path, Path, Path, Path]:
+    summary = read_summary(output_dir / "vehicle-preview-summary.json")
+    package_path = Path(summary["private_preview"]).resolve()
+    mesh_path = Path(summary["mesh"]).resolve()
+    render_root = Path(summary["render_root"]).resolve()
+    render_contract_path = Path(summary["render_contract"]).resolve()
+    render_contract = json.loads(render_contract_path.read_text(encoding="utf-8"))
+    # 目録のファイルは、車ごとに同じ解析の結果（内装・トリムの色）を車のキャッシュのファイルへの参照で持つ
+    # （shared_contract_results）。サーバーへ渡す前に元の値に戻す（画面に渡す目録は今までと同じ）。
+    from tools.livery import shared_contract_results
+    resolved_contract = shared_contract_results.resolve(render_contract, summary.get("vehicle_cache_root"))
+    if resolved_contract is None:
+        raise ValueError("描画の目録が指す車の解析の結果が見つからないか、中身が違います。準備をやり直してください")
+    render_contract = resolved_contract
+    # 原本タイヤ・側面文字・署名付きタイヤのGLBは、ペイントの内容に依存しない（キーは元のGLBと
+    # 原本の署名）。ペイントごとのフォルダーに複製せず、車種をまたいで共有のキャッシュに置く。
+    # 要約に車両キャッシュの場所が無い以前の準備結果は、従来どおりペイントのフォルダー。
+    from tools.livery.vehicle_analysis_cache import mark_used
+    vehicle_cache_value = str(summary.get("vehicle_cache_root") or "").strip()
+    tire_cache_root = (Path(vehicle_cache_value).resolve() / "wheel-tire") if vehicle_cache_value else output_dir
+    # 最後に使った日時（将来、キャッシュの容量に上限を設けたときに古いものから消すため）。
+    mark_used(mesh_path)
+    # 研究用にGameDB純正タイヤとは異なる原本Tireを選ぶときは、
+    # 原本モデル名/ZIPを既存の解決器で検証し、同じViewer材質処理へ流す。
+    # この変更はメモリ上の一回限り。Stock製品入口と原本GameDBは変更しない。
+    research_tire = _string(request.get("pr76_tire_model")) if request is not None else ""
+    if research_tire:
+        import re as _re
+        from tools.livery.source_tire_local_runtime import resolve_installed_tire_archive
+        if (not _re.fullmatch(r"[A-Za-z0-9_-]{1,96}", research_tire)
+                or _viewer_wheel_source(request) != "source-verified"
+                or request.get("database") is None):
+            raise ValueError("PR76タイヤ研究は直接CLIの原本・GameDB・source-verifiedに限定")
+        original_assembly = render_contract.get("assembly")
+        if (not isinstance(original_assembly, dict)
+                or original_assembly.get("format") != "lo4fh6_local_vehicle_assembly_v2"):
+            raise ValueError("PR76タイヤ研究にGameDB実車両寸法がありません")
+        resolved_tire = resolve_installed_tire_archive(Path(request["game_folder"]), research_tire)
+        stock_name = original_assembly.get("tire_model_name")
+        render_contract = {
+            **render_contract,
+            "assembly": {**original_assembly, "tire_model_name": research_tire},
+            "pr76_tire_corpus_research": {
+                "requested_original_tire_model_name": research_tire,
+                "source_archive_name": resolved_tire.name,
+                "game_db_stock_tire_name": stock_name,
+                "is_game_db_stock_pair": research_tire.casefold() == str(stock_name).casefold(),
+                "tire_shoehorn_compatibility_proven": False,
+                "source_family_compatibility_unapproved": True,
+                "windows_and_xbox_appearance_unapproved": True,
+            },
+        }
+    # 原本タイヤの段（段階に分けた表示では、別の糸で先に始めた結果を使う。入力が同じときだけ）
+    early_job = tire_job is not None and tire_job.matches(request, summary, render_contract, mesh_path)
+    if early_job:
+        # タイヤの段を待つ間に、タイヤの段に関わらない物（ペイントの中身・ボディキット・部品の選択肢・飾りの画像の
+        # 原本）をサーバーへ渡しておく（2026-11-23。待った後の手順を短くする）
+        validate_livery_inspection_artifact(package_path)
+        server.set_package(package_path)
+        server.set_capture_caption(_capture_caption(request))
+        server.set_viewer_preferences(_viewer_preferences())
+        _set_body_kit_on_server(server, summary)
+        _register_part_options(server, summary)
+        _set_body_trim_source_on_server(server, summary)
+        wait_started = time.perf_counter()
+        mesh_path, tire_updates, final_mesh_bytes = tire_job.wait()
+        render_contract.update(tire_updates)
+        after_inputs = (tire_job.started + (tire_job.seconds or 0.0) - tire_job.provided_at
+                        if tire_job.provided_at is not None else 0.0)
+        _append_bridge_log(f"progressive display: tire stage {tire_job.seconds or 0.0:.2f}s on its own thread "
+                           f"({after_inputs:.2f}s after the shape stage, prefetch "
+                           f"{(tire_job.prefetch_report or {}).get('seconds', 'none')}; "
+                           f"waited {time.perf_counter() - wait_started:.2f}s)")
+    else:
+        if tire_job is not None:
+            # 先に始めた糸の結果は使わないが、同じタイヤのキャッシュへ同時に書かないよう、終わるまで待つ
+            tire_job.settle()
+        mesh_path, final_mesh_bytes = _source_tire_stage(request, summary, render_contract, mesh_path, tire_cache_root)
     # 標準準備の原本Carbin→YRVL照合は、最終Tire/FEOW結合GLBでも再監査。
     # 計数と原本SHAは診断のみで利用し、未承認Shader/色を描画へ注入しない。
     # 実車両の原本Meshごとの未対応は隠さず診断に残す。
     # 旧キャッシュ/環境が残っても、過去の研究URLへ処理を切り替えない。
     render_contract.pop("source_mesh_finish_trial", None)
     render_contract.pop("source_mesh_finish_trial_unavailable", None)
+    # 結合後の GLB の材質の証拠の照合（ページは目録の source_glb_sha256 と受け取った GLB の SHA の一致を求めるので、
+    # 表示の前に行う。SHA と目次の事実は、タイヤの段の糸が先に求めて覚えた値を使う。2026-11-23）
     source_finish = render_contract.get("source_paint_binding_diagnostics")
     if isinstance(source_finish, dict):
-        # 同じ GLB のファイル（場所・大きさ・更新日時が同じ）の SHA と目次の事実は、同じプロセスで覚えて使い回す
-        # （同じ車のペイントを続けて開くたびに約 35 MB を読み直していた。2026-11-20）
-        from tools.livery.independent_chassis.source_paint_mesh_descriptor_stage import glb_sha256_for_file
-        final_sha = glb_sha256_for_file(mesh_path)
-        if final_sha != source_finish.get("source_glb_sha256"):
-            from tools.livery.independent_chassis.source_paint_mesh_descriptor_stage import (
-                OriginalPaintMeshBindingError, apply_finish_display_colors,
-                audit_source_mesh_finish_bindings_for_file, resolve_manufacturer_carpaint_groups,
-            )
-            try:
-                yrvl_path = Path(summary["yrvl_material_diagnostics"]).resolve()
-                yrvl_source = json.loads(yrvl_path.read_text(encoding="utf-8"))
-                # 実GLBに新規色/仕上げを捏造しない。Workerが同一元GameDB
-                # 出典で既に採用した署名CarPaint groupだけを再検証する。
-                catalog: dict[int, dict] = {}
-                # メーカー指定色で補った集まり・描画用の色は、元の車体の監査で求めた値をそのまま使う。
-                palette_rows: dict[int, dict] = {}
-                display_rows: dict[int, str] = {}
-                for row in source_finish.get("carpaint_groups", {}).values():
-                    if "manufacturer_selector_raw" in row:
-                        palette_rows[int(row["manufacturer_selector_raw"])] = {
-                            "rgba_hex": row.get("primary_color_rgba_hex"),
-                            "material_name": row.get("finish_material_name")}
-                        continue
-                    if isinstance(row.get("display_rgba_hex"), str):
-                        display_rows[row.get("finish_code_raw")] = row["display_rgba_hex"]
-                    code = row.get("finish_code_raw")
-                    inputs = row.get("required_input_colors")
-                    name = row.get("finish_material_name")
-                    if (type(code) is not int or type(inputs) is not int
-                            or not isinstance(name, str) or not name
-                            or code in catalog and catalog[code] != {
-                                "id": code, "material_name": name, "num_input_colors": inputs}):
-                        raise OriginalPaintMeshBindingError("元CarPaint仕上げ署名の整合性がありません")
-                    catalog[code] = {"id": code, "material_name": name, "num_input_colors": inputs}
-                refreshed = audit_source_mesh_finish_bindings_for_file(
-                    mesh_path, yrvl_source, catalog,
+        refreshed, failure = _recheck_source_finish(mesh_path, summary, source_finish)
+        if failure is not None:
+            # 標準表示の原本Wheel/FEOW/Paintを止めず、診断不成立は明示。
+            render_contract.pop("source_paint_binding_diagnostics", None)
+            render_contract["source_paint_binding_diagnostics_unavailable"] = failure
+        elif refreshed is not None:
+            render_contract["source_paint_binding_diagnostics"] = refreshed
+            if refreshed.get("carpaint_binding_complete_for_research") is not True:
+                render_contract["source_paint_binding_diagnostics_unavailable"] = (
+                    "最終GLBのcarPaintに原本C_livery未対応材質IDあり（"
+                    + str(refreshed.get("counts", {}).get("carpaint_mesh_unresolved_for_research", 0))
+                    + "件）。根拠確定まで描画へ自動適用しない"
                 )
-                refreshed = resolve_manufacturer_carpaint_groups(refreshed, palette_rows.get)
-                refreshed = apply_finish_display_colors(refreshed, display_rows.get)
-                if refreshed["carpaint_groups"] != source_finish.get("carpaint_groups"):
-                    raise OriginalPaintMeshBindingError("結合後GLBのCarPaint材質ルートが元車体と異なります")
-                refreshed["original_chassis_glb_sha256"] = source_finish["source_glb_sha256"]
-                refreshed["combined_source_mesh_audited"] = True
-                render_contract["source_paint_binding_diagnostics"] = refreshed
-                if refreshed.get("carpaint_binding_complete_for_research") is not True:
-                    render_contract["source_paint_binding_diagnostics_unavailable"] = (
-                        "最終GLBのcarPaintに原本C_livery未対応材質IDあり（"
-                        + str(refreshed.get("counts", {}).get("carpaint_mesh_unresolved_for_research", 0))
-                        + "件）。根拠確定まで描画へ自動適用しない"
-                    )
-            except (OriginalPaintMeshBindingError, KeyError, OSError, ValueError) as exc:
-                # 標準表示の原本Wheel/FEOW/Paintを止めず、診断不成立は明示。
-                render_contract.pop("source_paint_binding_diagnostics", None)
-                render_contract["source_paint_binding_diagnostics_unavailable"] = str(exc)
-    validate_livery_inspection_artifact(package_path)
-    server.set_package(package_path)
-    server.set_capture_caption(_capture_caption(request))
-    server.set_viewer_preferences(_viewer_preferences())
-    server.set_local_mesh(mesh_path)
+    if early_job:
+        server.set_local_mesh(mesh_path, data=final_mesh_bytes)
+    else:
+        validate_livery_inspection_artifact(package_path)
+        server.set_package(package_path)
+        server.set_capture_caption(_capture_caption(request))
+        server.set_viewer_preferences(_viewer_preferences())
+        server.set_local_mesh(mesh_path, data=final_mesh_bytes)
+        _set_body_kit_on_server(server, summary)
+        _register_part_options(server, summary)
+        _set_body_trim_source_on_server(server, summary)
+    server.set_local_render_contract(render_root, render_contract)
+    _remove_stale_render_roots(output_dir, render_root)
+    _start_vehicle_cache_limit(output_dir, summary)
+    return package_path, mesh_path, render_root, render_contract_path
+
+
+def _set_body_kit_on_server(server: LiveryInspectorServer, summary: dict[str, Any]) -> None:
+    """ボディキットの重ね合わせと、選べるボディキットの一覧をサーバーへ登録する。"""
     overlay_plan = summary.get("body_kit_overlay_plan") if isinstance(summary.get("body_kit_overlay_plan"), dict) else {}
     overlay_value = _string(summary.get("body_kit_overlay_mesh"))
     overlay_path = Path(overlay_value).resolve() if overlay_value else None
@@ -2523,8 +2949,10 @@ def _load_output_into_server(server: LiveryInspectorServer, output_dir: Path, re
     raw_variants = summary.get("body_kit_variants")
     variants = [dict(item) for item in raw_variants] if isinstance(raw_variants, list) else []
     server.set_local_body_kit_variants(variants, convert=_deferred_body_kit_converter(summary))
-    _register_part_options(server, summary)
-    # 飾りの画像を BC7 のまま渡すときに読む原本（ゲームのフォルダーと車の ZIP。2026-11-20、案 ①）
+
+
+def _set_body_trim_source_on_server(server: LiveryInspectorServer, summary: dict[str, Any]) -> None:
+    """飾りの画像を BC7 のまま渡すときに読む原本（ゲームのフォルダーと車の ZIP。2026-11-20、案 ①）。"""
     try:
         from tools.livery.vehicle_assets import normalize_fh6_game_folder as _content_root_of
         server.set_body_trim_source(_content_root_of(Path(_string(summary.get("game_folder")))),
@@ -2532,10 +2960,32 @@ def _load_output_into_server(server: LiveryInspectorServer, output_dir: Path, re
     except Exception as exc:  # noqa: BLE001  原本が読めなくても、BC7 のまま渡す画像が出ないだけ（平均色で描く）
         _append_bridge_log("飾りの画像の原本の場所が分からない: " + f"{type(exc).__name__}: {exc}")
         server.set_body_trim_source(None, None)
-    server.set_local_render_contract(render_root, render_contract)
-    _remove_stale_render_roots(output_dir, render_root)
-    _start_vehicle_cache_limit(output_dir, summary)
-    return package_path, mesh_path, render_root, render_contract_path
+
+
+def _load_first_stage_into_server(server: LiveryInspectorServer, output_dir: Path, request: dict[str, Any],
+                                  first_stage: dict[str, Any]) -> tuple[Path, Path, Path, Path]:
+    """段階に分けた表示の途中の段の中身をサーバーに読み込む（2026-11-22）。
+
+    準備の本体（vehicle_preview）の知らせ（要約と目録）をそのまま使う（ファイルはまだ書かれていない）。
+    - paint（第 0 段）：ペイントの合成に要る物だけ（車体の GLB はまだ無い）。ページはペイントの画像を先に作る。
+    - first（第 1 段）：車体の形と塗装。ページはホイール・タイヤ・ブレーキを外して描く。
+    - parts：部品の色まで（準備の本体が全部済んだ目録。車体の GLB は第 1 段と同じ）。ホイール・タイヤ・ブレーキはまだ外す。
+    タイヤの段（車体の GLB に原本のタイヤを組み合わせる）と部品の選択肢は入れない。全部がそろった中身は、ページを
+    開き直さずに後から足す。
+    """
+    summary = first_stage["summary"]
+    package_path = Path(summary["private_preview"]).resolve()
+    mesh_path = Path(summary["mesh"]).resolve()
+    render_root = Path(summary["render_root"]).resolve()
+    validate_livery_inspection_artifact(package_path)
+    server.set_package(package_path)
+    server.set_capture_caption(_capture_caption(request))
+    server.set_viewer_preferences(_viewer_preferences())
+    server.set_local_mesh(None if first_stage.get("stage") == "paint" else mesh_path)
+    _set_body_kit_on_server(server, summary)
+    _set_body_trim_source_on_server(server, summary)
+    server.set_local_render_contract(render_root, first_stage["contract"])
+    return package_path, mesh_path, render_root, (output_dir / "local-render-contract.json").resolve()
 
 
 _RENDER_ROOT_NAME = re.compile(r"car\d+-\d+-\d+-r\d+-q\d+")
@@ -2660,7 +3110,12 @@ def _deferred_body_kit_converter(summary: dict) -> Callable[[Path, list[str]], N
         if not target.name.startswith(f"{asset.model_code}-{asset.archive_mtime_ns}-"):
             raise ValueError("The vehicle archive changed after the preview was prepared.")
         started = time.perf_counter()
-        _validation, cache_hit = ensure_body_kit_overlay(asset, target, added_entries)
+        try:
+            _validation, cache_hit = ensure_body_kit_overlay(asset, target, added_entries)
+        except Exception as exc:
+            # ページには 500 としか出ないので、理由をログに残す（2026-11-24）
+            _append_bridge_log(f"ボディキットの部品を変換できませんでした: {target.name}（{type(exc).__name__}: {exc}）")
+            raise
         _append_bridge_log(f"ボディキットの部品を{'キャッシュから用意' if cache_hit else '変換'}しました: "
                            f"{target.name}（{time.perf_counter() - started:.2f} 秒）")
 
@@ -2706,17 +3161,122 @@ def _register_part_options(server: LiveryInspectorServer, summary: dict) -> None
         _append_bridge_log("部品の選択肢は使えません: " + f"{type(exc).__name__}: {exc}")
 
 
+def _viewer_page_url(base_url: str, request: dict[str, Any], raw_part_selection: Any = None) -> str:
+    """表示のページの URL（サーバーの URL に、依頼と部品の選択から決まる項目を足す）。中身を入れる前にページを開くとき
+    （_open_early_page。2026-11-28）も同じ形で作る。"""
+    url = base_url
+    render_quality = _render_quality_for_request(request)
+    separator = "&" if "?" in url else "?"
+    url = f"{url}{separator}render-quality={render_quality}"
+    if _VIEWER_WINDOW_PREFERENCES:
+        # 画質の段の輪郭補正（2026-11-28）。Viewer の窓で開くときだけ（撮影の道具は以前と同じく輪郭補正なし）
+        aa_mode = IMAGE_QUALITY_AA.get(RENDER_QUALITY_TO_PRESET.get(render_quality, ""), "off")
+        if aa_mode != "off":
+            url = f"{url}&aa={aa_mode}"
+        # 保存した言語（2026-11-28）。日本語も含めて、保存した値をそのまま付ける（2026-11-29。以前は英語のときだけ
+        # 付けていたため、日本語を保存しても、日本語でない Windows ではページが英語で始まっていた）。保存した言語が
+        # 無い・選べない値なら付けず、ページが Windows の言語で決める。ページの言語の切り替え（i18n.js の setLanguage）
+        # も同じ形で URL に付けるので、同じ窓で次の車へ入れ替えるとき、ページの URL と同じになる（違うと入れ替えを断る）
+        language = _viewer_language()
+        if language:
+            url = f"{url}&lang={language}"
+    wheel_source = _viewer_wheel_source(request)
+    if wheel_source:
+        url = f"{url}&wheel-source={wheel_source}"
+        if wheel_source == "source-verified":
+            # 原本四輪・タイヤUV4を同時に検証。欠損は明示エラーで拒否する。
+            url += "&wheel-fitment=source-bound-research"
+    if request.get("gamedb_missing"):
+        # GameDB が無い：画面に「車輪は簡易表示・ゲームのロゴのステッカーは省く」旨を出す
+        url += "&gamedb=missing"
+    # Windows受入時のみ、保存済JPEGのSHAと原本Wheel描画フレームを同じ記録へ接続。
+    # 通常のGUI/Organizerと旧正常描画は一切変更しない。
+    if os.environ.get('LO4FH6_RELEASE_CAPTURE_AUDIT', '').strip() == '1':
+        url += '&release-scene-capture-audit=1'
+        if os.environ.get('LO4FH6_RELEASE_CAPTURE_REQUIRE_GLASS', '').strip() == '1':
+            url += '&release-scene-require-glass=1'
+    if _string(request.get("shader_validation")) in {"deferred-experimental", "overlap-experimental"}:
+        url = f"{url}&shader-validation={_string(request.get('shader_validation'))}"
+    if request.get("atlas_capacity_probe") is True:
+        url = f"{url}&atlas-capacity-probe=png-lossless"
+    # 確認済みの原本材質と中立色補正は通常Viewerで常時適用。
+    # 古いユーザー設定・親PowerShell・URLの研究用ON/OFFに依存しない。
+    # FEOWも原本対応タイヤの材質署名による自動接続。
+
+    # r207：ConverterはFH6の選択可能部品をGLB内で保全し、lo4_part_option_idsで識別する。
+    # r206では変換Entryは正しくてもViewer側の選択がStockへ戻り、比較結果が同一になった。
+    # 選択済みManifestのFamily→PartIdを共通MapでViewerへ渡す。
+    # これは手動研究状態であり、GameSaveの証拠ではない。
+    part_selection = {
+        str(family): int(part_id)
+        for family, part_id in (raw_part_selection.items() if isinstance(raw_part_selection, dict) else [])
+        if str(family).strip() and not isinstance(part_id, bool)
+    }
+    if part_selection:
+        encoded = quote(json.dumps(part_selection, ensure_ascii=False, separators=(",", ":")), safe="")
+        url = f"{url}&part-selection={encoded}"
+    return url
+
+
+class _GpuRuntimeSoon:
+    """ペイントの GPU の入力を別の糸で先に作る（_configure_server。2026-11-28）。
+
+    入力は準備の出力の目録のファイル（目録の要約の render_contract）と C_livery だけ。サーバーへ中身を入れる処理
+    （_load_output_into_server）は目録をメモリーで書き足すだけでファイルは変えないので、先に作っても同じ入力になる。
+    目録の場所を読めなければ作らない（contract_path が None。呼び出し側が今までどおり作る）。
+    失敗は result で同じ例外として出す。
+    """
+
+    def __init__(self, output_dir: Path, build: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        self.contract_path: Path | None = None
+        self._value: dict[str, Any] | None = None
+        self._error: BaseException | None = None
+        self._done = threading.Event()
+        try:
+            summary = read_summary(output_dir / "vehicle-preview-summary.json")
+            self.contract_path = Path(summary["render_contract"]).resolve()
+        except (OSError, ValueError, TypeError, KeyError):
+            self.contract_path = None
+            self._done.set()
+            return
+        contract_path = self.contract_path
+
+        def run() -> None:
+            try:
+                contract = json.loads(contract_path.read_text(encoding="utf-8"))
+                self._value = build(contract)
+            except BaseException as exc:  # noqa: BLE001  result で同じ例外を出す
+                self._error = exc
+            finally:
+                self._done.set()
+
+        threading.Thread(target=run, name="lo4fh6-gpu-runtime", daemon=True).start()
+
+    def result(self) -> dict[str, Any]:
+        self._done.wait()
+        if self._error is not None:
+            raise self._error
+        if self._value is None:
+            raise ValueError("ペイントの GPU の入力を作れませんでした")
+        return self._value
+
+
 def _configure_server(
     output_dir: Path,
     request: dict[str, Any],
     vinyl_resource_root: Path | None = None,
     *,
     server: LiveryInspectorServer | None = None,
+    first_stage: dict[str, Any] | None = None,
+    progressive: "_ProgressiveDisplay | None" = None,
 ) -> tuple[LiveryInspectorServer, str]:
     """表示用のサーバーに出力を読み込み、表示の URL を返す。
 
     server を渡すと、動いているそのサーバー（同じ窓・同じ URL）に次のペイントの出力を読み込み直す
     （窓の使い回しで、ページを読み直さずに同じ車の次のペイントへ差し替えるため。2026-11-19）。
+    段階に分けた表示（2026-11-22）：first_stage（準備の本体の第 1 段の知らせ）を渡すと、車体の形と塗装だけを読み込む。
+    progressive（第 1 段でページを開いた件）を渡すと、全部そろった中身を、ページへ渡している server とは別に組み立て、
+    server に預ける（ページが求めたときに入れ替わる。ペイントの GPU の入力は第 1 段の物を使う）。
     """
     reuse_server = server is not None
     if not reuse_server:
@@ -2734,26 +3294,49 @@ def _configure_server(
     # 後半のタイヤ・ホイールの組み立ては、大きな原本の ZIP（Textures.zip など）を何度も開いて目録を読んでいた
     # （キャッシュの無い車で約 1 秒）。前半（vehicle_preview）と同じく、この間は同じ ZIP を 1 回だけ開いて使い回す。
     from tools.livery.material_runtime import shared_archive_reads
+    staged_server = LiveryInspectorServer(VIEWER_ROOT) if progressive is not None else None
+    # 全部そろった中身を 1 回で入れるとき（同じ窓での入れ替え・2 回目に開くとき）は、ペイントの GPU の入力を別の糸で
+    # 先に作り始め、サーバーへ中身を入れるのと並べる（2026-11-28。入力は目録のファイルと C_livery だけで決まる）
+    def build_gpu_runtime(render_contract: dict[str, Any], stage: dict[str, Any] | None) -> dict[str, Any]:
+        content_root = resolve_game_content_root(request["game_folder"])
+        vinyl_zip_path = content_root / "media" / "livery" / "Vinyls.zip"
+        return build_gpu_livery_production_runtime(
+            _requested_c_livery_path(request),
+            vinyl_zip_path=vinyl_zip_path,
+            decals_zip_path=content_root / "media" / "livery" / "Decals.zip",
+            gamedb_path=request.get("database"),
+            render_contract=render_contract,
+            canonical_design=_cached_canonical_design_for_gpu(output_dir, request) if stage is None
+            else stage.get("canonical_design"),
+        )
+
+    early_gpu = (_GpuRuntimeSoon(output_dir, lambda contract: build_gpu_runtime(contract, None))
+                 if first_stage is None and staged_server is None and GPU_LIVERY_PRODUCTION_ADAPTER_AVAILABLE else None)
     with shared_archive_reads():
-        package_path, mesh_path, render_root, render_contract_path = _load_output_into_server(server, output_dir, request)
+        if first_stage is not None:
+            package_path, mesh_path, render_root, render_contract_path = _load_first_stage_into_server(
+                server, output_dir, request, first_stage)
+        else:
+            package_path, mesh_path, render_root, render_contract_path = _load_output_into_server(
+                staged_server or server, output_dir, request,
+                tire_job=progressive.tire_job if progressive is not None else None)
     selection = _gpu_livery_runtime_selection()
     # r364：製品GPU Runtimeは常駐のVinyl全1400種Cacheを消費しない。
     # 利用者のVinyls.zipからC_liveryで参照する図形だけを復号し、Geometry Pack生成後に一時データを破棄する。
     # vinyl_resource_root引数は呼出元互換のためにだけ残す。
     _ = vinyl_resource_root
-    if GPU_LIVERY_PRODUCTION_ADAPTER_AVAILABLE:
+    if staged_server is not None:
+        # 同じペイントなので、第 1 段で作ったペイントの GPU の入力をそのまま使う（作り直さない）。
+        staged_server.share_gpu_livery_runtime(server)
+        selection = dict(progressive.gpu_selection or selection)
+    elif GPU_LIVERY_PRODUCTION_ADAPTER_AVAILABLE:
         try:
-            render_contract = json.loads(render_contract_path.read_text(encoding="utf-8"))
-            content_root = resolve_game_content_root(request["game_folder"])
-            vinyl_zip_path = content_root / "media" / "livery" / "Vinyls.zip"
-            runtime = build_gpu_livery_production_runtime(
-                _requested_c_livery_path(request),
-                vinyl_zip_path=vinyl_zip_path,
-                decals_zip_path=content_root / "media" / "livery" / "Decals.zip",
-                gamedb_path=request.get("database"),
-                render_contract=render_contract,
-                canonical_design=_cached_canonical_design_for_gpu(output_dir, request),
-            )
+            if early_gpu is not None and early_gpu.contract_path == render_contract_path:
+                runtime = early_gpu.result()
+            else:
+                render_contract = (first_stage["contract"] if first_stage is not None
+                                   else json.loads(render_contract_path.read_text(encoding="utf-8")))
+                runtime = build_gpu_runtime(render_contract, first_stage)
             if request.get("private_context_mask_visual_check") is True:
                 _append_bridge_log("旧GroupMask研究CLIは同じ製品標準GPU入口を使用（機能切替なし）")
             if runtime.get("raster_decal_pack") is not None:
@@ -2795,47 +3378,14 @@ def _configure_server(
     ):
         raise ValueError("GPU専用ペイントに必要なWebGL2 runtimeが準備できません: " + str(selection.get("reason") or "unavailable"))
     _write_gpu_livery_runtime_selection(output_dir, selection)
-    summary = read_summary(output_dir / "vehicle-preview-summary.json")
-    url = server.url if reuse_server else server.start()
-    render_quality = _render_quality_for_request(request)
-    separator = "&" if "?" in url else "?"
-    url = f"{url}{separator}render-quality={render_quality}"
-    wheel_source = _viewer_wheel_source(request)
-    if wheel_source:
-        url = f"{url}&wheel-source={wheel_source}"
-        if wheel_source == "source-verified":
-            # 原本四輪・タイヤUV4を同時に検証。欠損は明示エラーで拒否する。
-            url += "&wheel-fitment=source-bound-research"
-    if request.get("gamedb_missing"):
-        # GameDB が無い：画面に「車輪は簡易表示・ゲームのロゴのステッカーは省く」旨を出す
-        url += "&gamedb=missing"
-    # Windows受入時のみ、保存済JPEGのSHAと原本Wheel描画フレームを同じ記録へ接続。
-    # 通常のGUI/Organizerと旧正常描画は一切変更しない。
-    if os.environ.get('LO4FH6_RELEASE_CAPTURE_AUDIT', '').strip() == '1':
-        url += '&release-scene-capture-audit=1'
-        if os.environ.get('LO4FH6_RELEASE_CAPTURE_REQUIRE_GLASS', '').strip() == '1':
-            url += '&release-scene-require-glass=1'
-    if _string(request.get("shader_validation")) in {"deferred-experimental", "overlap-experimental"}:
-        url = f"{url}&shader-validation={_string(request.get('shader_validation'))}"
-    if request.get("atlas_capacity_probe") is True:
-        url = f"{url}&atlas-capacity-probe=png-lossless"
-    # 確認済みの原本材質と中立色補正は通常Viewerで常時適用。
-    # 古いユーザー設定・親PowerShell・URLの研究用ON/OFFに依存しない。
-    # FEOWも原本対応タイヤの材質署名による自動接続。
-
-    # r207：ConverterはFH6の選択可能部品をGLB内で保全し、lo4_part_option_idsで識別する。
-    # r206では変換Entryは正しくてもViewer側の選択がStockへ戻り、比較結果が同一になった。
-    # 選択済みManifestのFamily→PartIdを共通MapでViewerへ渡す。
-    # これは手動研究状態であり、GameSaveの証拠ではない。
-    raw_part_selection = summary.get("part_selection")
-    part_selection = {
-        str(family): int(part_id)
-        for family, part_id in (raw_part_selection.items() if isinstance(raw_part_selection, dict) else [])
-        if str(family).strip() and not isinstance(part_id, bool)
-    }
-    if part_selection:
-        encoded = quote(json.dumps(part_selection, ensure_ascii=False, separators=(",", ":")), safe="")
-        url = f"{url}&part-selection={encoded}"
+    summary = first_stage["summary"] if first_stage is not None else read_summary(output_dir / "vehicle-preview-summary.json")
+    url = _viewer_page_url(server.url if reuse_server else server.start(), request, summary.get("part_selection"))
+    if first_stage is not None:
+        # 途中の段：記録のファイルは、全部そろった段で書く（目録のファイルもまだ無い）
+        server.set_progressive_first_stage(_string(first_stage.get("stage")) or "first")
+        return server, url
+    if staged_server is not None:
+        server.stage_progressive_state(staged_server)
     (output_dir / "viewer-url.txt").write_text(url + "\n", encoding="utf-8")
     (output_dir / "organizer-preview-bridge-summary.json").write_text(
         json.dumps(
@@ -3590,6 +4140,8 @@ class PreviewJsApi:
         # 同じ車の次のペイントへの差し替えの、ページからの返事（report_paint_swap）。
         self._paint_swap_event = threading.Event()
         self._paint_swap_result: dict[str, Any] | None = None
+        # 段階に分けた表示で開いたページが、第 1 段で止まった（エラー・描画の文脈が消えた）印（2026-11-22）。
+        self._progressive_page_failed = threading.Event()
 
     def save_auto_rotate_speed(self, value: Any) -> dict[str, Any]:
         """ページの「自動回転の速さ」で選んだ倍率を、Viewer の設定に保存する（次に開いたときも使う）。"""
@@ -3600,7 +4152,62 @@ class PreviewJsApi:
         except OSError as exc:
             _append_bridge_log(f"auto-rotate speed: save failed: {type(exc).__name__}")
             return {"saved": False, "reason": "write-failed"}
+        _refresh_running_viewer_preferences(self)
         return {"saved": True, "auto_rotate_speed": float(value)}
+
+    def save_viewer_show_research_menu(self, value: Any) -> dict[str, Any]:
+        """ページの「研究・診断用の欄を表示」の入・切を、Viewer の設定に保存する（次に開いたときも使う。2026-11-28）。"""
+        if not isinstance(value, bool):
+            return {"saved": False, "reason": "invalid-value"}
+        try:
+            update_shared_settings({VIEWER_SHOW_RESEARCH_MENU_KEY: value}, _settings_path())
+        except OSError as exc:
+            _append_bridge_log(f"research menu: save failed: {type(exc).__name__}")
+            return {"saved": False, "reason": "write-failed"}
+        _refresh_running_viewer_preferences(self)
+        return {"saved": True, "show_research_menu": value}
+
+    def save_viewer_lights(self, value: Any) -> dict[str, Any]:
+        """ページの「ライト」で選んだ入・切を、Viewer の設定に保存する（次に開いたときも使う。2026-11-23）。"""
+        if not isinstance(value, bool):
+            return {"saved": False, "reason": "invalid-lights"}
+        try:
+            update_shared_settings({VIEWER_LIGHTS_KEY: value}, _settings_path())
+        except OSError as exc:
+            _append_bridge_log(f"viewer lights: save failed: {type(exc).__name__}")
+            return {"saved": False, "reason": "write-failed"}
+        _refresh_running_viewer_preferences(self)
+        return {"saved": True, "lights": value}
+
+    def save_viewer_display_setting(self, name: Any, value: Any) -> dict[str, Any]:
+        """ページで選んだ画面の設定（言語・自動回転の入・切・デモ用保護。VIEWER_DISPLAY_SETTINGS）を、Viewer の設定に
+        保存する（次に開いたとき・同じ窓で次の車を開いたときも使う。2026-11-28）。"""
+        entry = VIEWER_DISPLAY_SETTINGS.get(name) if isinstance(name, str) else None
+        if entry is None:
+            return {"saved": False, "reason": "unknown-setting"}
+        key, _default, valid = entry
+        if not valid(value):
+            return {"saved": False, "reason": "invalid-value"}
+        try:
+            update_shared_settings({key: value}, _settings_path())
+        except OSError as exc:
+            _append_bridge_log(f"viewer display setting: save failed: {name}: {type(exc).__name__}")
+            return {"saved": False, "reason": "write-failed"}
+        _refresh_running_viewer_preferences(self)
+        return {"saved": True, name: value}
+
+    def save_viewer_lighting(self, value: Any) -> dict[str, Any]:
+        """ページの「照明：ゲーム風／Xbox風／スタジオ風」で選んだ組を、Viewer の設定に保存する（次に開いたときも使う。
+        2026-11-28）。"""
+        if not isinstance(value, str) or value not in VIEWER_LIGHTING_CHOICES:
+            return {"saved": False, "reason": "invalid-lighting"}
+        try:
+            update_shared_settings({VIEWER_LIGHTING_KEY: value}, _settings_path())
+        except OSError as exc:
+            _append_bridge_log(f"viewer lighting: save failed: {type(exc).__name__}")
+            return {"saved": False, "reason": "write-failed"}
+        _refresh_running_viewer_preferences(self)
+        return {"saved": True, "lighting": value}
 
     def report_paint_swap(self, payload: dict[str, Any]) -> dict[str, Any]:
         """ページが同じ車の次のペイントへの差し替えを受け付けたか（受け付けなければ Python がページを読み直す）。"""
@@ -3630,6 +4237,10 @@ class PreviewJsApi:
     def _expect_paint_swap(self) -> None:
         self._paint_swap_result = None
         self._paint_swap_event.clear()
+
+    def _expect_progressive_page(self) -> None:
+        """段階に分けた表示で、新しくページを開く前に、前のページの失敗の印を下ろす。"""
+        self._progressive_page_failed.clear()
 
     def _wait_paint_swap(self, timeout: float) -> dict[str, Any] | None:
         return self._paint_swap_result if self._paint_swap_event.wait(timeout) else None
@@ -3677,9 +4288,13 @@ class PreviewJsApi:
         allowed = {"script_loaded", "manifest", "manifest_http", "manifest_parsed",
                    "assets", "mesh_received", "mesh_parsed", "assets_ready",
                    "materials", "scene", "gpu_paint_start", "gpu_paint_ready",
-                   "first_frame", "context_lost", "error"}
+                   "first_frame", "paint_stage", "first_view", "progressive_refresh", "complete",
+                   "context_lost", "error"}
         if stage not in allowed:
             return {"ok": False, "error": "invalid-viewer-stage"}
+        if stage in ("error", "context_lost"):
+            # 段階に分けた表示で、第 1 段のページが止まったら、全部そろった中身で読み直す（_open_standalone_job が待つ）
+            self._progressive_page_failed.set()
         try:
             elapsed = max(0, min(600000, int(payload.get("elapsed_ms") or 0)))
         except (TypeError, ValueError):
@@ -3821,10 +4436,16 @@ class PreviewJsApi:
                 server = self.state.get("server")
                 if server is None:
                     raise ValueError("Viewer server is not running.")
-                from tools.livery.material_runtime import shared_archive_reads
-                with shared_archive_reads():
-                    _load_output_into_server(server, self.output_dir, updated)
+                # 中身を入れ直すとサーバーのペイントの GPU の入力も空になる（load_package）。同じ窓での入れ替えと同じ
+                # _configure_server で、中身とペイントの GPU の入力を一緒に作り直す（以前は中身だけを入れ直し、
+                # 「GPU-only paint runtime inputs are unavailable」でペイントが出なくなっていた。2026-11-28）
+                _configure_server(self.output_dir, updated, vinyl_root, server=server)
                 self.request.update(updated)
+                # 開いている件の要約の品質も変える（同じ窓で次の車へ、ページを読み直さずに入れ替えられるように。
+                # 以前は開いた時の品質のままで、画質を変えた後の次の車は必ず読み直していた。2026-11-28）
+                session = self.state.get("session")
+                if isinstance(session, dict):
+                    session["quality"] = target_quality
                 _save_quality_preset(preset)
                 elapsed = time.perf_counter() - quality_change_started
                 metrics = {
@@ -3887,6 +4508,39 @@ def _forward_to_running_viewer(args: argparse.Namespace, argv: list[str]) -> boo
     return _window_reuse.forward(argv, _forwarded_cwd(args), log=_append_bridge_log)
 
 
+def _release_process_memos() -> None:
+    """同じプロセスで覚えた計算の結果とファイルの中身を全部捨てる（窓を隠したとき。2026-11-28）。
+
+    同じ窓での入れ替えを速くするため、車ごとの小さな結果は最近の数台分（process_file_memo.RECENT_VEHICLES）を覚える。
+    Viewer は窓を閉じても決めた時間は隠して残るので、隠した時点で持ち続けない（次に開くときは計算し直す）。
+    覚えた物は計算の近道だけで、捨てても結果は変わらない（準備の途中でも、外れた所は計算し直す）。
+    """
+    from tools.livery import bytes_memo, delta_glb_file, process_file_memo
+    from tools.livery.independent_chassis.source_paint_mesh_descriptor_stage import forget_file_facts
+    from tools.livery.source_tire_glb_bridge import release_tire_stage_memos
+    release_tire_stage_memos()
+    process_file_memo.clear()
+    forget_file_facts()
+    delta_glb_file.release_all()
+    bytes_memo.release_all()
+    _append_bridge_log("viewer hidden: released in-process memos")
+
+
+def _release_memos_when_hidden(keep_alive: "_window_reuse.KeepAlive", released: bool) -> bool:
+    """窓を隠して残している間に 1 回だけ、覚えた物を捨てる（窓の仕事の糸から 0.5 秒ごとに呼ぶ。2026-11-28）。
+
+    戻り値は「捨て済み」の印（隠している間は True を返し続け、窓を出したら False に戻る）。
+    """
+    if keep_alive.hidden_since is None:
+        return False
+    if not released:
+        try:
+            _release_process_memos()
+        except Exception as exc:  # noqa: BLE001  捨てられなくても窓の動きは変わらない
+            _append_bridge_log(f"viewer hidden: memo release failed: {type(exc).__name__}: {exc}")
+    return True
+
+
 def _ViewerHost(accept: Callable[[list[str]], None], closed: threading.Event,
                 standby: Callable[[int], None] | None = None) -> "_window_reuse.ViewerHost":
     return _window_reuse.ViewerHost(accept, closed, log=_append_bridge_log, standby=standby)
@@ -3912,15 +4566,76 @@ def _start_viewer_standby(args: argparse.Namespace, parent_pid: int) -> int:
     return launch_standalone_preview(None, None, None, rebuild=False, standby_parent_pid=parent_pid)
 
 
+def _start_background_warm(game_folder: str | Path | None = None) -> None:
+    """窓で開く起動の初めに、車体の形の変換の係（chassis_worker_client）を裏で立てる（待たない。2026-11-28）。
+
+    係の立ち上がり（Python の起動・部品の読み込み 約 0.7〜1 秒）を、依頼を読む・窓を作る間に済ませる。以前は最初の件を
+    始めるとき（_open_standalone_job）に立てていて、最初の 1 台の変換に間に合わず、このプロセスで変換していた。
+    game_folder（ゲームの場所）が分かれば係に渡し、係は部品の色の解析の初めの準備（`_library` の ZIP の目次）も済ませる。
+    """
+    with contextlib.suppress(Exception):
+        import chassis_worker_client
+        root = None
+        if _string(game_folder):
+            with contextlib.suppress(Exception):
+                root = resolve_game_content_root(_string(game_folder))
+        chassis_worker_client.ensure_started(root)
+
+
+def _standby_game_folder() -> Path | None:
+    """温めておく起動で、最初の依頼の前に分かるゲームの場所（共有の設定の paths.game_folder。無ければ None）。"""
+    with contextlib.suppress(Exception):
+        from lo4fh6_desktop_suite.settings import load_settings
+        value = _string(((load_settings() or {}).get("paths") or {}).get("game_folder"))
+        if value:
+            root = resolve_game_content_root(value)
+            if (root / "media" / "cars").is_dir():
+                return root
+    return None
+
+
+# 温めておく起動で、最初の依頼の準備が初めて読み込む部品（読み込みは件の中で 約 0.3 秒。2026-11-28 に、温めた起動で
+# 最初の 1 台を開いたときに増えたモジュールから選んだ。下の部品を読み込むと、残りも一緒に読み込まれる）
+_STANDBY_WARM_MODULES = (
+    "vehicle_preview", "fh6_gpu_livery_production", "tools.livery.portable_mesh_converter",
+    "tools.livery.inspector_server", "tools.livery.native_kernels",
+    "chassis_worker_client", "tools.livery.body_trim_default_color", "tools.livery.chassis_store",
+    "tools.livery.independent_chassis.standard_converter", "tools.livery.source_tire_prefetch",
+    "tools.livery.source_tire_single_assembly", "tools.livery.source_tire_composite",
+    "tools.livery.source_tire_local_runtime", "tools.livery.source_tire_feow_auto",
+    "tools.livery.source_wheel_local_textures", "tools.livery.wheel_default_paint",
+    "tools.livery.part_option_overlay", "tools.livery.source_accessory_oem_preview",
+    "tools.livery.native_image_export", "tools.livery.viewer_glb_slim", "tools.livery.vehicle_cache_limit",
+    "tools.livery.local_three_dependency", "tools.livery.three_runtime_manifest", "tools.livery.glb_delta",
+)
+
+
 def _warm_viewer_modules() -> None:
-    """温めておく起動で、準備に使う重い部品を先に読み込む（最初の依頼の準備を短くする）。失敗しても続ける。"""
+    """温めておく起動で、準備に使う重い部品を先に読み込む（最初の依頼の準備を短くする）。失敗しても続ける。
+
+    2026-11-28：変換の係も立て、このプロセスでも、最初の 1 台で 1 回だけかかる準備（画像の読み書きの準備・Rust の部品
+    の読み込み・車両用の `_library` の Textures.zip・Materials.zip の目次）を先に済ませる。ゲームの場所は共有の設定から
+    取る（依頼の場所と違えば、依頼のときに今までどおり読む）。どれも 1 回だけで、終われば待つだけ（CPU を使わない）。
+    """
     started = time.perf_counter()
-    for name in ("vehicle_preview", "fh6_gpu_livery_production", "tools.livery.portable_mesh_converter",
-                 "tools.livery.inspector_server", "tools.livery.native_kernels"):
+    game_root = _standby_game_folder()
+    _start_background_warm(game_root)
+    for name in _STANDBY_WARM_MODULES:
         try:
             __import__(name)
         except Exception as exc:  # noqa: BLE001  読み込めない部品は、依頼のときに今までどおり読み込む
             _append_bridge_log(f"viewer standby: warm import skipped {name}: {type(exc).__name__}")
+    with contextlib.suppress(Exception):
+        from PIL import Image
+        Image.init()
+    with contextlib.suppress(Exception):
+        from tools.livery import native_kernels
+        native_kernels.library()
+    if game_root is not None:
+        from tools.livery import material_runtime
+        for name in ("Textures.zip", "Materials.zip"):
+            with contextlib.suppress(Exception):
+                material_runtime._zip_file(game_root / "media" / "cars" / "_library" / name).close()
     _append_bridge_log(f"viewer standby: modules warmed in {time.perf_counter() - started:.2f}s")
 
 
@@ -3961,8 +4676,21 @@ def _standalone_title(request: dict[str, Any]) -> str:
 
 
 def _standalone_paths(args: argparse.Namespace, request: dict[str, Any]) -> tuple[Path, Path]:
-    """依頼の品質・出力のフォルダー・図形のキャッシュを決め、記録に残す（main と窓の使い回しで共通）。"""
-    if (args.uri or args.manifest_json) and args.quality is None and args.quality_preset is None:
+    """依頼の品質・出力のフォルダー・図形のキャッシュを決め、記録に残す（main と窓の使い回しで共通）。
+
+    品質の順（2026-11-28）：
+    1. Viewer の窓で開く（--window-mode standalone、準備だけ・--no-open でない）なら、利用者が窓の「画質」で最後に選んだ段
+       （設定の quality_preset）を一番先に使う。Organizer の依頼の品質・URI・--quality / --quality-preset より先。
+       以前は、--quality を付けた起動（確かめのキットなど）と、その引数のまま窓の使い回しで届く次の車が、選んだ段を
+       使わずに依頼の品質（高画質）へ戻っていた。
+    2. 保存が無ければ、--quality / --quality-preset、無ければ Organizer の URI・manifest は既定の段（標準）、
+       ほかは依頼の品質。
+    ブラウザーで開く撮影の道具・準備だけの起動は、設定に依らず引数・依頼の品質を使う。
+    """
+    saved = _saved_quality_preset() if _forwardable_standalone_launch(args) else None
+    if saved is not None:
+        request["quality"] = QUALITY_PRESETS[saved]
+    elif (args.uri or args.manifest_json) and args.quality is None and args.quality_preset is None:
         preset = _load_quality_preset()
         request["quality"] = QUALITY_PRESETS[preset]
     manifest_output_root = _string(request.get("manifest_output_root"))
@@ -4016,6 +4744,21 @@ def _paint_swap_candidate(previous_server: Any, previous_error: Any, previous_se
     return all(previous_session.get(key) == current[key] for key in ("car_id", "quality", "wheel_source"))
 
 
+def _car_swap_candidate(previous_server: Any, previous_error: Any, previous_session: dict[str, Any],
+                        request: dict[str, Any]) -> bool:
+    """前の件が正常に開けていて、品質・ホイールの出所が同じなら、別の車でもページを読み直さずに入れ替えを試みてよい
+    （2026-11-23）。
+
+    ページは同じサーバー（同じ窓・同じ URL の元）から次の車の目録と GLB を受け取り、シェーダー・GPU の状態・覆いの
+    仕組み・環境を持ち越して場面だけを入れ替える（同じ車の差し替えと同じ形）。車が違えば GLB は読み直す。
+    品質・ホイールの出所は URL の設定に入り、違えばページが断る（Python が読み直す）ので、ここで先に外す。
+    """
+    if previous_server is None or previous_error is not None or not previous_session:
+        return False
+    current = _paint_swap_session(request, None)
+    return all(previous_session.get(key) == current[key] for key in ("quality", "wheel_source"))
+
+
 def _served_mesh_identity(server: Any) -> tuple | None:
     """サーバーが画面に渡す車体の GLB のファイル（場所・大きさ・更新日時）。同じ車かの判断に使う。"""
     path = getattr(server, "_local_mesh", None)
@@ -4054,8 +4797,12 @@ def _viewer_reload_url(url: str) -> str:
     return urlunsplit(parts._replace(query="&".join(kept)))
 
 
-def _try_paint_swap(window: Any, api: "PreviewJsApi", url: str, timeout: float = 10.0) -> bool:
-    """ページに同じ車の次のペイントへの差し替えを頼む。受け付けられれば True（受け付けなければ呼び出し側が読み直す）。"""
+def _try_paint_swap(window: Any, api: "PreviewJsApi", url: str, timeout: float = 10.0, *, kind: str = "paint") -> bool:
+    """ページに次のペイントへの差し替えを頼む。受け付けられれば True（受け付けなければ呼び出し側が読み直す）。
+
+    kind は記録のための種類（paint：同じ車の次のペイント、car：別の車。2026-11-23）。ページは目録の車体の GLB の識別で
+    同じ車かを自分で見分け、別の車なら GLB を読み直して場面を入れ替える（シェーダー・環境・覆いの仕組みは持ち越す）。
+    """
     api._expect_paint_swap()
     payload = json.dumps(str(url), ensure_ascii=False)
     try:
@@ -4063,12 +4810,12 @@ def _try_paint_swap(window: Any, api: "PreviewJsApi", url: str, timeout: float =
             f"window.lo4fh6SwapPaint ? void window.lo4fh6SwapPaint({payload}) : "
             "window.pywebview && window.pywebview.api.report_paint_swap({accepted: false, reason: 'no-swap-function'});")
     except Exception as exc:  # noqa: BLE001  頼めなければ読み直す
-        _append_bridge_log(f"viewer paint swap: request failed: {type(exc).__name__}")
+        _append_bridge_log(f"viewer {kind} swap: request failed: {type(exc).__name__}")
         return False
     result = api._wait_paint_swap(timeout)
     accepted = bool(result and result.get("accepted"))
     reason = "" if accepted else f" reason={(result or {}).get('reason') or 'timeout'}"
-    _append_bridge_log(f"viewer paint swap: accepted={accepted}{reason}")
+    _append_bridge_log(f"viewer {kind} swap: accepted={accepted}{reason}")
     return accepted
 
 
@@ -4080,6 +4827,490 @@ def _bring_window_to_front(window: Any) -> None:
     # 窓の糸と互いに待って止まった。2026-11-21、viewer_window_reuse.raise_own_windows の説明）。
     with contextlib.suppress(Exception):
         _window_reuse.raise_own_windows()
+
+
+# 段階に分けた表示（2026-11-22）：第 1 段でページを開いた後、ページが全部そろった中身を求めて入れ替えるまで待つ最長の秒。
+# 過ぎたら（ページが第 1 段で止まった・失敗した）、入れ替えてからページを読み直す。
+PROGRESSIVE_ADOPT_TIMEOUT_SECONDS = 30.0
+# 部品の色がそろった時、タイヤの段がこの秒のうちに終わるなら、部品の色の段を先に預けずに全部の段と 1 回にまとめる
+# （2026-11-23）。まとめると、ページの足し込みの組み立て（GLB の解析・部品の組・場面。窓を出さない Edge で 1 回
+# 約 0.2〜0.3 秒）が 1 回減るが、部品の色のシェーダーの作成をタイヤの段の待ちの間に済ませられなくなる。
+# 得をするのは、タイヤの段がこの秒より早く終わるときだけ。
+# 2026-11-28：部品の色の解析を変換の係で行い、準備の本体がタイヤの段より先に済むようになった。測ると、初めての車の
+# 足し込みは 1 回 約 1.7 秒（材質とシェーダーの作成が主）で、部品の色の段を先に足すと、その後の全部の段にも 約 0.9 秒
+# かかる（Car 4354：部品の色 2.65→4.48 秒、全部 4.63→5.54 秒。まとめた main は 2.90→4.58 秒）。部品の色の段が
+# 全部そろうのを早めるのは、タイヤの段が 約 1 秒より後に終わるときだけなので、1 秒まで待つ。
+PARTS_MERGE_WAIT_SECONDS = 1.0
+
+
+def _progressive_skip_reason(request: dict[str, Any], first_stage: dict[str, Any]) -> str:
+    """段階に分けて開かない理由（空なら分けて開く）。"""
+    if first_stage.get("format") != "lo4fh6_progressive_first_stage_v1":
+        return "unknown first-stage format"
+    if request.get("private_context_mask_visual_check") is True or _string(request.get("pr76_tire_model")):
+        return "research request"
+    if _viewer_wheel_source(request) != "source-verified":
+        return "wheel source is not source-verified"
+    summary = first_stage.get("summary") or {}
+    try:
+        from tools.livery.body_trim_default_color import body_trim_colors_cached
+        from tools.livery.vehicle_assets import normalize_fh6_game_folder
+        vehicle_cache_root = Path(_string(summary.get("vehicle_cache_root")))
+        if body_trim_colors_cached(Path(_string(summary.get("mesh"))),
+                                   content_root=normalize_fh6_game_folder(Path(_string(summary.get("game_folder")))),
+                                   vehicle_archive=Path(_string(summary.get("vehicle_archive"))),
+                                   cache_root=vehicle_cache_root / "vehicle-analysis"):
+            # 残り（部品の色の解析・タイヤの段）はキャッシュにあり、すぐ済む。分けるとページの作り直しの分だけ遅くなる
+            return "remaining preparation is cached"
+    except Exception as exc:  # noqa: BLE001  分かれなければ今までどおり全部をそろえて開く
+        return f"cache check failed: {type(exc).__name__}"
+    return ""
+
+
+def _tire_stage_inputs(request: dict[str, Any] | None, summary: dict[str, Any], contract: dict[str, Any],
+                       mesh_path: Path) -> str:
+    """タイヤの段の入力の印（同じなら、同じ結果になる。目録は assembly だけを読む）。"""
+    return json.dumps({
+        "wheel_source": _viewer_wheel_source(request) if request is not None else "",
+        "game_folder": _string((request or {}).get("game_folder")),
+        "mesh": os.path.normcase(str(Path(mesh_path).resolve())),
+        "vehicle_archive": os.path.normcase(_string(summary.get("vehicle_archive"))),
+        "vehicle_cache_root": os.path.normcase(_string(summary.get("vehicle_cache_root"))),
+        "assembly": contract.get("assembly"),
+    }, sort_keys=True, ensure_ascii=False, default=str)
+
+
+class _TireStageNotProvided(RuntimeError):
+    """下ごしらえから始めたタイヤの段の糸が、車体の形の段（入力）を受け取らずに終わった。"""
+
+
+class _TireStageJob:
+    """段階に分けた表示（2026-11-23）：タイヤの段を、第 1 段の目録から別の糸で先に始める 1 件。
+
+    第 0 段（paint）でページを開いたときは、第 0 段の時点で糸を始め、車体の形に依らない所（原本のタイヤの読み・
+    形の合わせ・材質の判定・画像の復号と PNG。source_tire_prefetch）を、準備の本体が車体の形を作る間に済ませる。
+    車体の形の段（first）が来たら provide で入力を受け取り、同じ糸で本番を行う（下ごしらえと本番が同じファイルへ
+    同時に書くことはない）。本番の初めに、車体の GLB の WheelStyle の原本の記録と画像を別の糸で先に求める
+    （source_wheel_local_textures.start_wheel_texture_warm。その間、この糸はタイヤを足す）。
+
+    タイヤの段（_source_tire_stage）が目録から読むのはタイヤの型と寸法（assembly）だけで、ホイールの塗装の振り分けと
+    部品の色の解析の結果を使わない。準備の本体がそれらを解析している間に、別の糸で進める。部品の段（版 5・6 の
+    Rust の部品・zlib・SHA・ファイルの読み書き）は GIL を外すので、2 つの糸が並ぶ。全部そろった中身を組み立てる
+    ときに、入力（車体の GLB・原本の ZIP・assembly）が同じなら、この結果を使う（違えば今までどおりその場で行う）。
+    原本の ZIP の共有の読み（shared_archive_reads）は、糸ごとに別に開く。
+    """
+
+    # 下ごしらえの後、車体の形の段（入力）を待つ最長の秒。過ぎたら何もせずに終える（窓が閉じた・段が失敗したなど）。
+    PROVIDE_TIMEOUT_SECONDS = 120.0
+
+    def __init__(self, request: dict[str, Any], summary: dict[str, Any] | None = None,
+                 contract: dict[str, Any] | None = None, *, prefetch: dict[str, Any] | None = None) -> None:
+        """summary と contract（車体の形の段の要約と目録）を渡せば、すぐに本番を行う。
+
+        prefetch（第 0 段の要約と GameDB の車輪の組み立て。2026-11-23）だけを渡すと、糸は先にタイヤの段の下ごしらえ
+        （source_tire_prefetch。車体の形に依らない所）を済ませ、provide で車体の形の段を受け取ってから本番を行う。
+        """
+        self.request = request
+        self.prefetch = prefetch
+        self.summary: dict[str, Any] = {}
+        self.contract: dict[str, Any] = {}
+        self.mesh_path = Path()
+        self.tire_cache_root: Path | None = None
+        self.inputs = ""
+        self._provided = threading.Event()
+        self._cancelled = False
+        self._done = threading.Event()
+        # 本番の結果（結合した GLB）ができた（このあと同じ糸で、結合した GLB の SHA と段の検査を先に求める）
+        self._result_ready = threading.Event()
+        self._result: tuple[Path, dict[str, Any], bytes | None] | None = None
+        self._error: BaseException | None = None
+        self.started = 0.0
+        self.provided_at: float | None = None
+        self.seconds: float | None = None
+        self.prefetch_report: dict[str, Any] | None = None
+        if summary is not None:
+            self._set_inputs(summary, contract or {})
+        self._thread = threading.Thread(target=self._run, name="lo4fh6-tire-stage", daemon=True)
+
+    def _set_inputs(self, summary: dict[str, Any], contract: dict[str, Any]) -> None:
+        self.summary = dict(summary)
+        # タイヤの段が目録から読むのは assembly だけ（全部を写すと大きい目録の写しで準備の本体を待たせる）
+        self.contract = {"assembly": copy.deepcopy(contract.get("assembly"))}
+        self.mesh_path = Path(_string(summary.get("mesh"))).resolve()
+        cache_value = _string(summary.get("vehicle_cache_root"))
+        self.tire_cache_root = Path(cache_value).resolve() / "wheel-tire" if cache_value else None
+        self.inputs = _tire_stage_inputs(self.request, self.summary, self.contract, self.mesh_path)
+        self.provided_at = time.perf_counter()
+        self._provided.set()
+
+    @property
+    def provided(self) -> bool:
+        return self._provided.is_set() and not self._cancelled
+
+    def provide(self, summary: dict[str, Any], contract: dict[str, Any]) -> bool:
+        """車体の形の段の要約と目録を渡す（下ごしらえから始めた糸が、本番を始める）。渡せなければ False。"""
+        if self._provided.is_set() or self._cancelled:
+            return False
+        try:
+            self._set_inputs(summary, contract)
+        except Exception:  # noqa: BLE001  渡せなければ、全部そろった中身を組み立てるときにその場で行う
+            self.cancel()
+            return False
+        return True
+
+    def cancel(self) -> None:
+        """まだ入力を受け取っていなければ、本番を行わずに糸を終える。"""
+        if not self._provided.is_set():
+            self._cancelled = True
+            self._provided.set()
+
+    def start(self) -> None:
+        self.started = time.perf_counter()
+        self._thread.start()
+
+    def _prefetch(self) -> None:
+        """タイヤの段の下ごしらえ（車体の形に依らない所）。失敗は無視する（本番が同じ処理で同じ理由のエラーを出す）。"""
+        prefetch = self.prefetch or {}
+        summary = prefetch.get("summary") or {}
+        cache_value = _string(summary.get("vehicle_cache_root"))
+        assembly = prefetch.get("assembly")
+        if not isinstance(assembly, dict) or not cache_value:
+            return
+        try:
+            from tools.livery.source_tire_prefetch import warm_tire_stage_inputs
+            self.prefetch_report = warm_tire_stage_inputs(
+                game_folder=Path(_string(self.request.get("game_folder"))), assembly=assembly,
+                tire_cache_root=Path(cache_value).resolve() / "wheel-tire")
+        except Exception as exc:  # noqa: BLE001
+            self.prefetch_report = {"error": f"{type(exc).__name__}: {exc}"}
+
+    def _run(self) -> None:
+        try:
+            from tools.livery.material_runtime import shared_archive_reads
+            with shared_archive_reads():
+                if self.prefetch is not None:
+                    self._prefetch()
+                if not self._provided.wait(self.PROVIDE_TIMEOUT_SECONDS):
+                    self.cancel()  # 時間切れの後に渡されても使わない（provided が偽になり、組み立てはその場で行う）
+                if self._cancelled:
+                    raise _TireStageNotProvided("tire stage inputs were not provided")
+                # 車体の GLB の WheelStyle の原本の記録と画像を別の糸で先に求める（その間、この糸はタイヤを足す）
+                self._start_wheel_texture_warm()
+                mesh_path, data = _source_tire_stage(self.request, self.summary, self.contract, self.mesh_path,
+                                                     self.tire_cache_root)
+            updates = {key: self.contract[key] for key in TIRE_STAGE_CONTRACT_KEYS if key in self.contract}
+            self._result = (mesh_path, updates, data)
+            self._result_ready.set()
+            self._warm_final_mesh(mesh_path)
+        except BaseException as exc:  # noqa: BLE001  使う側（wait）で同じ例外を出す
+            self._error = exc
+            with contextlib.suppress(Exception):
+                # 途中で止まっても、タイヤの段で覚えた GLB・画像を持ち続けない（成功すれば段の終わりで捨てる）
+                from tools.livery.source_tire_glb_bridge import release_tire_stage_memos
+                release_tire_stage_memos()
+        finally:
+            self.seconds = time.perf_counter() - self.started
+            self._result_ready.set()
+            self._done.set()
+
+    def warm_wheels_early(self, mesh: str, vehicle_archive: str) -> None:
+        """車体の変換が済んだ時（車体の形の段の前）に、ホイールの画像の下ごしらえを始める（2026-11-23）。
+
+        本番の初めに同じ車体の GLB と車の ZIP で始めるはずだった物を、先に始めるだけ（結果は同じ。本番の
+        attach_original_wheel_textures は、この糸が終わってから覚えた値を使う）。始めた組を覚え、本番では始め直さない。
+        """
+        if (_viewer_wheel_source(self.request) != "source-verified" or not mesh or not vehicle_archive
+                or self._provided.is_set()):
+            return
+        try:
+            from tools.livery.source_wheel_local_textures import start_wheel_texture_warm
+            path, archive = Path(mesh).resolve(), Path(vehicle_archive)
+            start_wheel_texture_warm(path, content=Path(_string(self.request.get("game_folder"))),
+                                     vehicle_archive=archive)
+            self._early_wheel_warm = (str(path), os.path.normcase(os.path.abspath(archive)))
+        except Exception:  # noqa: BLE001  下ごしらえ。本番が同じ処理を行う
+            pass
+
+    def _start_wheel_texture_warm(self) -> None:
+        if _viewer_wheel_source(self.request) != "source-verified" or not _string(self.summary.get("vehicle_archive")):
+            return
+        archive = Path(_string(self.summary.get("vehicle_archive")))
+        if getattr(self, "_early_wheel_warm", None) == (str(self.mesh_path), os.path.normcase(os.path.abspath(archive))):
+            return  # 車体の変換が済んだ時に、同じ GLB と ZIP で始めてある
+        try:
+            from tools.livery.source_wheel_local_textures import start_wheel_texture_warm
+            # タイヤの段（prepared_local_tire_mesh）が attach_original_wheel_textures に渡すのと同じ場所
+            start_wheel_texture_warm(self.mesh_path, content=Path(_string(self.request.get("game_folder"))),
+                                     vehicle_archive=Path(_string(self.summary.get("vehicle_archive"))))
+        except Exception:  # noqa: BLE001  下ごしらえ。本番が同じ処理を行う
+            pass
+
+    @staticmethod
+    def _warm_final_mesh(mesh_path: Path) -> None:
+        """結合した GLB の SHA と段の検査を、この糸で先に求めておく（同じプロセスで、ファイルの場所・大きさ・
+        更新日時が同じなら覚えた結果を使う。全部そろった中身を組み立てる手順で読み直さない）。結果はここでは使わない。"""
+        try:
+            from tools.livery.independent_chassis.source_paint_mesh_descriptor_stage import glb_sha256_for_file
+            from tools.livery.source_mesh_stage_guard import refuse_hidden_only_source
+            glb_sha256_for_file(mesh_path)
+            refuse_hidden_only_source(mesh_path)
+        except Exception:  # noqa: BLE001  先に求めるだけ。失敗は組み立ての手順が同じ処理で出す
+            pass
+
+    @property
+    def done(self) -> bool:
+        return self._done.is_set()
+
+    def finishes_within(self, seconds: float) -> bool:
+        """入力を受け取った糸の本番の結果が、seconds 秒のうちにできるか（できるまで待つ。入力の前・取りやめなら
+        待たずに False）。結果の後の SHA と段の検査（_warm_final_mesh）は、全部の段を組み立てる間に済む。"""
+        if not self.provided:
+            return False
+        return self._result_ready.wait(max(0.0, float(seconds)))
+
+    def matches(self, request: dict[str, Any] | None, summary: dict[str, Any], contract: dict[str, Any],
+                mesh_path: Path) -> bool:
+        """全部そろった中身のタイヤの段の入力が、先に始めた物と同じか（入力をまだ受け取っていなければ False）。"""
+        if not self.provided or self.tire_cache_root is None or request is not self.request:
+            return False
+        cache_value = _string(summary.get("vehicle_cache_root"))
+        if not cache_value or Path(cache_value).resolve() / "wheel-tire" != self.tire_cache_root:
+            return False
+        return _tire_stage_inputs(request, summary, contract, mesh_path) == self.inputs
+
+    def settle(self) -> None:
+        """結果を使わないときに、糸が終わるまで待つ（失敗していても例外は出さない。中身も持たない）。
+        入力をまだ受け取っていない糸（下ごしらえから始めた物）は、本番を行わずに終えさせる。"""
+        self.cancel()
+        self._done.wait()
+        self._result = None
+
+    def wait(self) -> tuple[Path, dict[str, Any], bytes | None]:
+        """終わるまで待ち、結合した GLB と目録へ足す項目と GLB の中身を返す（失敗していれば、その例外を出す）。"""
+        self._done.wait()
+        if self._error is not None:
+            raise self._error
+        assert self._result is not None
+        mesh_path, updates, data = self._result
+        self._result = (mesh_path, updates, None)  # 中身はサーバーへ渡したら持たない
+        return mesh_path, dict(updates), data
+
+
+class _ProgressiveDisplay:
+    """段階に分けた表示（2026-11-22）：窓で初めて開く車を、車体の形と塗装だけで先に見せる 1 件の状態。
+
+    準備の本体（vehicle_preview）は、車体の形を作る前（第 0 段 paint：ペイントの合成に要る物）と、車体の形と塗装が
+    そろった時（第 1 段 first）に知らせる（on_first_stage）。最初の知らせで、その要約と目録でサーバーを用意して
+    ページを開く（open_page）。ページは第 0 段でペイントの画像を GPU で先に作り、車体の形を待つ。第 1 段の中身は
+    別に組み立ててサーバーに預ける（ページが求めたときに入れ替わる）。準備の本体は同じ糸で、ホイールの塗装の
+    振り分けと部品の色の解析を続け、そのあと _configure_server が全部そろった中身を預ける。
+    タイヤの段は、第 1 段を預けた後に別の糸で始める（_TireStageJob。2026-11-23）。版 5・6 の Rust の部品・zlib・SHA・
+    ファイルの読み書きは GIL を外すので、部品の色の解析と並ぶ（初めての車で、全部そろうまでが約 1 秒縮んだ）。
+    第 1 段を預ける前に始めると最初の 1 枚が遅れる（2026-11-22 に試した）ので、預けた後に始める。部品の色の段は、
+    タイヤの段がまだ終わっていないときだけ先に預ける（終わっていれば全部の段と 1 回にまとめる）。
+    残りの準備は、ページ（別のプロセス）が読み込んで描く間に進む。
+    残りの準備がキャッシュにある車（初めてでない車）は、今までどおり全部をそろえてからページを開く。
+    """
+
+    def __init__(self, request: dict[str, Any], output_dir: Path,
+                 open_page: Callable[[LiveryInspectorServer, str], None], *, started: float | None = None,
+                 server: LiveryInspectorServer | None = None) -> None:
+        self.request = request
+        self.output_dir = output_dir
+        self._open_page = open_page
+        # 開いているページに渡しているサーバー（別の車へページを読み直さずに入れ替えるとき。2026-11-23）。渡されたら、
+        # 新しいサーバーを立てずにこのサーバーへ段を読み込む（同じ URL の元なので、ページは同じ場所から次の段を受け取る）
+        self.reuse_server = server
+        self.started = time.perf_counter() if started is None else float(started)
+        self.server: LiveryInspectorServer | None = None
+        self.url = ""
+        self.opened = False
+        self.first_stage_seconds: float | None = None
+        self.shape_stage_seconds: float | None = None
+        self.gpu_selection: dict[str, Any] | None = None
+        # 別の糸で先に始めたタイヤの段（2026-11-23）と、部品の色の段を先に足したか
+        self.tire_job: _TireStageJob | None = None
+        self.parts_staged = False
+        # 形の段だけに使った一時の車体の GLB（ホイールの位置合わせの前。2026-11-28）。全部の段を渡した後に消す
+        self.temporary_meshes: list[Path] = []
+
+    def discard_temporary_meshes(self) -> None:
+        """形の段だけに使った一時の車体の GLB を消す（ページが全部の段を受け取った後・件を終えるとき）。消せない物は
+        残す（車体の GLB の置き場の見回しが、古い物を消す）。"""
+        meshes, self.temporary_meshes = self.temporary_meshes, []
+        for path in meshes:
+            with contextlib.suppress(OSError):
+                path.unlink()
+
+    @staticmethod
+    def _temporary_mesh(first_stage: dict[str, Any]) -> str:
+        """形の段の要約が指す一時の車体の GLB（無ければ空。一時の GLB の段の中身はタイヤの段に使わない）。"""
+        return _string((first_stage.get("summary") or {}).get("first_stage_temporary_mesh"))
+
+    def _start_tire_job(self, first_stage: dict[str, Any]) -> None:
+        """車体の形の段（first）の要約と目録で、タイヤの段を別の糸で始める（始められなければ、今までどおり後で行う）。
+
+        第 0 段（paint）では、糸を先に始めてタイヤの段の下ごしらえを済ませる（2026-11-23）。車体の形の段で、その糸へ
+        入力を渡す（provide）。
+        """
+        if _viewer_wheel_source(self.request) != "source-verified" or _string(self.request.get("pr76_tire_model")):
+            return
+        stage = first_stage.get("stage")
+        summary = first_stage.get("summary") or {}
+        if stage == "paint":
+            if self.tire_job is not None or not _string(summary.get("vehicle_cache_root")):
+                return
+            prefetch = {"summary": dict(summary), "assembly": (first_stage.get("tire_prefetch") or {}).get("assembly")}
+            try:
+                job = _TireStageJob(self.request, prefetch=prefetch)
+                job.start()
+            except Exception as exc:  # noqa: BLE001  始められなければ、車体の形の段で始める
+                _append_bridge_log(f"progressive display: tire stage could not start at the paint stage: "
+                                   f"{type(exc).__name__}: {exc}")
+                return
+            self.tire_job = job
+            _append_bridge_log(f"progressive display: tire stage prefetch started {time.perf_counter() - self.started:.2f}s")
+            return
+        if stage != "first":
+            return
+        contract = first_stage.get("contract") or {}
+        if not _string(summary.get("mesh")) or not _string(summary.get("vehicle_cache_root")) or not contract:
+            if self.tire_job is not None:
+                self.tire_job.cancel()
+            return
+        if self.tire_job is not None:
+            if self.tire_job.provide(summary, contract):
+                _append_bridge_log(f"progressive display: tire stage inputs provided "
+                                   f"{time.perf_counter() - self.started:.2f}s (prefetch "
+                                   f"{(self.tire_job.prefetch_report or {}).get('seconds', 'running')})")
+            return
+        try:
+            job = _TireStageJob(self.request, summary, contract)
+            job.start()
+        except Exception as exc:  # noqa: BLE001  始められなければ、全部そろった中身を組み立てるときに行う
+            _append_bridge_log(f"progressive display: tire stage could not start early: {type(exc).__name__}: {exc}")
+            return
+        self.tire_job = job
+        _append_bridge_log(f"progressive display: tire stage started early {time.perf_counter() - self.started:.2f}s")
+
+    def on_first_stage(self, first_stage: dict[str, Any]) -> None:
+        """準備の本体からの段の知らせ（準備の本体と同じ糸で呼ばれる）。
+
+        stage が chassis の知らせ（車体の変換が済んだ。変換の糸から呼ばれる。2026-11-23）は、ホイールの画像の
+        下ごしらえを先に始めるだけ（ページと段の状態は変えない）。
+        """
+        if first_stage.get("stage") == "chassis":
+            job = self.tire_job
+            if job is not None:
+                job.warm_wheels_early(_string(first_stage.get("mesh")), _string(first_stage.get("vehicle_archive")))
+            return
+        if first_stage.get("stage") == "shape-final":
+            # 形の段をホイールの位置合わせの前の GLB で出した後の、位置合わせの済んだ要約と目録（2026-11-28）。ページの段は
+            # 変えず、タイヤの段の入力にだけ使う
+            if self.opened:
+                self._start_tire_job({**first_stage, "stage": "first"})
+            return
+        if first_stage.get("stage") == "first" and self._temporary_mesh(first_stage):
+            self.temporary_meshes.append(Path(self._temporary_mesh(first_stage)))
+        if self.opened:
+            if first_stage.get("stage") == "first":
+                self._stage_shape(first_stage)
+            return
+        reason = _progressive_skip_reason(self.request, first_stage)
+        if reason:
+            _append_bridge_log(f"progressive display: not used ({reason})")
+            return
+        server: LiveryInspectorServer | None = None
+        try:
+            server, url = _configure_server(self.output_dir, self.request, None, first_stage=first_stage,
+                                            server=self.reuse_server)
+            try:
+                self.gpu_selection = json.loads(
+                    (self.output_dir / "gpu-livery-runtime-selection.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                self.gpu_selection = None
+            self._open_page(server, url)
+        except Exception as exc:  # noqa: BLE001  第 1 段で開けなければ、今までどおり全部をそろえてから開く
+            _append_bridge_log(f"progressive display: first stage failed, opening after full preparation: "
+                               f"{type(exc).__name__}: {exc}")
+            # 開いているページのサーバーを使い回しているときは閉じない（全部そろった中身をそのサーバーへ読み込む）
+            if server is not None and server is not self.reuse_server:
+                with contextlib.suppress(Exception):
+                    server.close()
+            return
+        self.server, self.url, self.opened = server, url, True
+        self.first_stage_seconds = time.perf_counter() - self.started
+        if first_stage.get("stage") != "paint":
+            self.shape_stage_seconds = self.first_stage_seconds
+        _append_bridge_log(f"progressive display: page opened at stage {first_stage.get('stage') or 'first'} "
+                           f"{self.first_stage_seconds:.2f}s (the rest follows)")
+        if not self._temporary_mesh(first_stage):
+            self._start_tire_job(first_stage)
+
+    def stage_parts(self) -> None:
+        """準備の本体が全部済んだ（部品の色の解析・ホイールの塗装の振り分けがそろった）時に、タイヤの段の前に、
+        部品の色まで足した段（parts。車体の GLB は第 1 段と同じ）を預ける（ページは材質を作り直して当て直す）。"""
+        server = self.server
+        if server is None:
+            return
+        if (self.tire_job is not None and self.tire_job.provided
+                and (self.tire_job.done or self.tire_job.finishes_within(PARTS_MERGE_WAIT_SECONDS))):
+            # タイヤの段は済んだ（少し待てば済む）：部品の色とホイール・タイヤを 1 回で足す。部品の色の段を先に足すと、
+            # ページはその足し込み（材質の作り直し）を終えるまで全部の段を足せず、全部そろうのが遅れる（2026-11-23）
+            _append_bridge_log("progressive display: part colors join the complete stage (tire stage done)")
+            return
+        try:
+            from tools.livery import shared_contract_results
+            from tools.livery.material_runtime import shared_archive_reads
+            summary = read_summary(self.output_dir / "vehicle-preview-summary.json")
+            contract = json.loads(Path(summary["render_contract"]).read_text(encoding="utf-8"))
+            resolved = shared_contract_results.resolve(contract, summary.get("vehicle_cache_root"))
+            if resolved is None:
+                return
+            staged = LiveryInspectorServer(VIEWER_ROOT)
+            with shared_archive_reads():
+                _load_first_stage_into_server(staged, self.output_dir, self.request,
+                                              {"stage": "parts", "summary": summary, "contract": resolved})
+            staged.share_gpu_livery_runtime(server)
+            server.stage_progressive_state(staged, "parts")
+        except Exception as exc:  # noqa: BLE001  ページは全部そろった段を待つ（そのまま待たせる）
+            _append_bridge_log(f"progressive display: part colors could not be handed over: {type(exc).__name__}: {exc}")
+            return
+        self.parts_staged = True
+        _append_bridge_log(f"progressive display: part colors handed over {time.perf_counter() - self.started:.2f}s")
+
+    def _stage_shape(self, first_stage: dict[str, Any]) -> None:
+        """第 0 段で開いたページへ、車体の形と塗装の段（第 1 段）を預ける（ページを開き直さない）。"""
+        server = self.server
+        if server is None:
+            return
+        try:
+            staged = LiveryInspectorServer(VIEWER_ROOT)
+            from tools.livery.material_runtime import shared_archive_reads
+            with shared_archive_reads():
+                _load_first_stage_into_server(staged, self.output_dir, self.request, first_stage)
+            staged.share_gpu_livery_runtime(server)
+            server.stage_progressive_state(staged, "first")
+        except Exception as exc:  # noqa: BLE001  ページは全部そろった段を待つ（そのまま待たせる）
+            _append_bridge_log(f"progressive display: shape stage could not be handed over: {type(exc).__name__}: {exc}")
+            return
+        self.shape_stage_seconds = time.perf_counter() - self.started
+        _append_bridge_log(f"progressive display: shape stage handed over {self.shape_stage_seconds:.2f}s")
+        if not self._temporary_mesh(first_stage):
+            self._start_tire_job(first_stage)
+
+
+def _wait_progressive_adoption(server: LiveryInspectorServer, closed: threading.Event,
+                               failed: threading.Event | None = None,
+                               timeout: float = PROGRESSIVE_ADOPT_TIMEOUT_SECONDS) -> bool:
+    """ページが全部そろった中身を求めて入れ替わるまで待つ（窓が閉じた・ページが失敗した・時間が過ぎたら False）。"""
+    deadline = time.monotonic() + max(0.0, float(timeout))
+    while time.monotonic() < deadline:
+        if server.wait_progressive_adopted(0.2):
+            return True
+        if closed.is_set() or (failed is not None and failed.is_set()):
+            return False
+    return server.wait_progressive_adopted(0.0)
 
 
 def launch_standalone_preview(
@@ -4103,6 +5334,9 @@ def launch_standalone_preview(
         import webview  # type: ignore
     except ImportError as exc:
         raise ValueError("Standalone viewer requires pywebview / WebView2 support.") from exc
+    # Viewer の窓で開く：保存したライトの入・切をページへ渡す
+    global _VIEWER_WINDOW_PREFERENCES
+    _VIEWER_WINDOW_PREFERENCES = True
 
     standby = standby_parent_pid is not None
     # 窓を閉じても、決めた時間（共有の設定 viewer_keep_alive_seconds、既定 10 分）は隠して残す（2026-11-20）。
@@ -4145,13 +5379,14 @@ def launch_standalone_preview(
         "gpu_livery_runtime_selection": initial_gpu_selection,
     }
     api = PreviewJsApi(request, output_dir or Path(), vinyl_cache_root or Path(), state)
+    # 窓の大きさと位置は、前に閉じたときの物を使う（2026-11-28）
+    geometry = _viewer_window_geometry(load_shared_settings(_settings_path()))
     window = webview.create_window(
         f"{title} - Livery Organizer for FH6",
         html=_loading_html(request),
         js_api=api,
-        width=1440,
-        height=900,
-        min_size=(960, 640),
+        min_size=VIEWER_WINDOW_MIN_SIZE,
+        **geometry,
     )
 
     def on_closed() -> None:
@@ -4162,13 +5397,18 @@ def launch_standalone_preview(
     except Exception:
         pass
     try:
-        window.events.closing += lambda: keep_alive.on_closing(window)
+        window.events.closing += lambda: (_remember_viewer_window(window), keep_alive.on_closing(window))[-1]
+    except Exception:
+        pass
+    try:
+        window.events.loaded += _clear_webview_history_once(window)
     except Exception:
         pass
     # ページの「Viewerを終了」：隠して残さず、すぐ終える（2026-11-22）
-    api._quit_handler = lambda: keep_alive.quit(window)
+    api._quit_handler = lambda: (_remember_viewer_window(window), keep_alive.quit(window))[-1]
 
     def worker() -> None:
+        memos_released = False
         while not closed.is_set():
             if keep_alive.expired():
                 keep_alive.finish(window)
@@ -4176,6 +5416,8 @@ def launch_standalone_preview(
             try:
                 job = jobs.get(timeout=0.5)
             except queue.Empty:
+                # 窓を隠して残している間は、同じ窓での入れ替えのために覚えた物を持ち続けない
+                memos_released = _release_memos_when_hidden(keep_alive, memos_released)
                 continue
             # 準備の間に続けて届いた依頼は、最後の 1 件だけ開く。
             while True:
@@ -4200,9 +5442,72 @@ def launch_standalone_preview(
     return 1 if state.get("error") is not None else 0
 
 
+# 中身を入れる前に開いたページが、目録を待てる秒（ページは読み込みの時間切れ 60 秒で失敗を出すので、その前に待たせるのを
+# やめる。やめたサーバーへ中身を入れたら、ページを読み直す）
+EARLY_PAGE_HOLD_SECONDS = 45.0
+
+
+def _open_early_page(window: Any, api: "PreviewJsApi", request: dict[str, Any]) -> tuple[LiveryInspectorServer, str] | None:
+    """準備の前に、表示のサーバー（中身はまだ空。目録と車体の GLB の求めを中身が入るまで待たせる）を立て、窓にページを
+    開く（2026-11-28）。ページの起動（viewer.js・Three.js の読み込み・WebGL の用意）を準備と並べる。
+
+    戻り値は (サーバー, ページの URL)。準備の後に、このサーバーへ中身を入れ、同じ URL なら release_content で答える
+    （読み直さない）。立てられなければ None（今までどおり、中身を入れたサーバーの URL で開く）。
+    """
+    server: LiveryInspectorServer | None = None
+    try:
+        from tools.livery.local_three_dependency import ensure as ensure_three_vendor
+        ensure_three_vendor(Path(__file__).resolve().parents[2])
+        server = LiveryInspectorServer(VIEWER_ROOT)
+        server.request_diagnostic = lambda stage: _append_bridge_log("viewer localhost: " + stage)
+        server.hold_content(EARLY_PAGE_HOLD_SECONDS)
+        url = _viewer_page_url(server.start(), request)
+        api._expect_progressive_page()
+        window.load_url(_viewer_reload_url(url))
+    except Exception as exc:  # noqa: BLE001  先に開けなければ、今までどおり準備の後に開く
+        _append_bridge_log(f"early page: not opened: {type(exc).__name__}: {exc}")
+        if server is not None:
+            with contextlib.suppress(Exception):
+                server.close()
+        return None
+    return server, url
+
+
+def _split_part_selection(url: str) -> tuple[str, dict[str, int]]:
+    """ページの URL から部品の選択（part-selection）を外した URL と、その選択を返す。"""
+    parts = urlsplit(str(url))
+    kept, selection = [], {}
+    for item in parts.query.split("&"):
+        if item.startswith("part-selection="):
+            with contextlib.suppress(ValueError, TypeError):
+                raw = json.loads(unquote(item[len("part-selection="):]))
+                if isinstance(raw, dict):
+                    selection = {str(k): int(v) for k, v in raw.items() if isinstance(v, int) and not isinstance(v, bool)}
+        elif item:
+            kept.append(item)
+    return urlunsplit(parts._replace(query="&".join(kept))), selection
+
+
+def _early_page_answers(early: tuple[LiveryInspectorServer, str] | None, server: LiveryInspectorServer, url: str) -> bool:
+    """先に開いたページへ、入れた中身で答えられるか（同じサーバー・部品の選択のほかは同じ URL・待ちが期限を過ぎていない）。
+    答えられれば待たせている求めに答えて True（部品の選択は目録で渡す。部品の選択は準備で決まるので、先に開いた URL には
+    入れていない）。答えられなければ False（呼び出し側がページを読み直す。そのサーバーの待ちは解く）。"""
+    if early is None or early[0] is not server:
+        return False
+    base_url, selection = _split_part_selection(url)
+    if base_url != early[1] or server.content_hold_expired:
+        server.release_content()
+        return False
+    server.release_content(selection)
+    return True
+
+
 def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any], job: dict[str, Any],
                          closed: threading.Event) -> None:
     """窓で 1 件を準備して開く。2 件目からは、前のサーバーを閉じて同じ窓を次のペイントに切り替える。"""
+    # 車体の形の変換の係を裏で立てる（立っていれば何もしない。立ち上がるまでの件は、このプロセスで変換する。
+    # chassis_worker_client。2026-11-23。2026-11-28 からは、窓で開く起動の初めにも立てる）
+    _start_background_warm((job.get("request") or {}).get("game_folder"))
     request = job["request"]
     output_dir = job["output_dir"]
     vinyl_cache_root = job["vinyl_cache_root"]
@@ -4210,12 +5515,17 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
     launch_started = float(job["started"])
     swap_server: LiveryInspectorServer | None = None
     previous_session: dict[str, Any] = {}
+    # 前の件と同じ車か（同じ車の差し替えは、全部そろった中身を同じ車体の GLB で入れ替える。別の車は、GLB を読み直す
+    # 入れ替えで、初めての車なら段階に分けて渡す。2026-11-23）
+    same_car = False
     if not job.get("first"):
         previous_server = state.get("server")
         previous_session = dict(state.get("session") or {})
-        # 同じ車・同じ品質・同じホイールの出所で、前の件が正常に開けていれば、ページを読み直さずに差し替えを試みる
-        # （同じ窓・同じサーバー）。最後は、同じ車体の GLB のファイルかを確かめてから差し替える。
-        swap_candidate = _paint_swap_candidate(previous_server, state.get("error"), previous_session, request)
+        # 同じ品質・同じホイールの出所で、前の件が正常に開けていれば、別の車でもページを読み直さずに入れ替えを試みる
+        # （同じ窓・同じサーバー。シェーダー・GPU の状態・覆いの仕組み・環境を持ち越す。2026-11-23）。
+        # 同じ車なら、最後に同じ車体の GLB のファイルかを確かめてから差し替える。
+        swap_candidate = _car_swap_candidate(previous_server, state.get("error"), previous_session, request)
+        same_car = swap_candidate and _paint_swap_candidate(previous_server, state.get("error"), previous_session, request)
         selection = _gpu_livery_runtime_selection()
         _write_gpu_livery_runtime_selection(output_dir, selection)
         state.clear()
@@ -4228,7 +5538,7 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
         if swap_candidate:
             swap_server = previous_server
             _bring_window_to_front(window)
-            _show_paint_swap_status(window, "次のペイントを準備しています...")
+            _show_paint_swap_status(window, "次のペイントを準備しています..." if same_car else "次の車を準備しています...")
         else:
             with contextlib.suppress(Exception):
                 window.load_html(_loading_html(request))
@@ -4241,12 +5551,27 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
         # 温めておいた起動の最初の件は、Organizer のリンクから渡った依頼。窓をほかの窓の上に出す（2026-11-21）
         _bring_window_to_front(window)
     initial_gpu_selection = state.get("gpu_livery_runtime_selection")
-    if swap_server is not None:
+    # 新しくページを開く件は、準備の前にページを開く（中身は準備の後に入れる。_open_early_page。2026-11-28）
+    early_page = _open_early_page(window, api, request) if swap_server is None else None
+    if early_page is not None:
+        state["server"] = early_page[0]
+    if early_page is not None:
         def status_callback(message: str) -> None:
-            _show_paint_swap_status(window, message)
+            # 開いたページの状態の欄に出す。窓への命令はページの読み込みが済むまで待つので、準備の糸を止めないよう
+            # 別の糸で送る
+            if not state.get("progressive_page_open"):
+                threading.Thread(target=_show_paint_swap_status, args=(window, message),
+                                 name="lo4fh6-viewer-status", daemon=True).start()
+    elif swap_server is not None:
+        def status_callback(message: str) -> None:
+            # 別の車を段階に分けて渡し、ページが最初の段を受け取った後は、ページが自分で状態を出す
+            if not state.get("progressive_page_open"):
+                _show_paint_swap_status(window, message)
     else:
         def status_callback(message: str) -> None:
-            _set_window_status(window, message)
+            # 段階に分けた表示で第 1 段のページを開いた後は、ページの表示を上書きしない（ページが自分で状態を出す）
+            if not state.get("progressive_page_open"):
+                _set_window_status(window, message)
     try:
         # 登録済みr122のURI起動は安定したLocalAppDataのpythonwへ直接入る。
         # Cache処理より前に読み込み画面を明示し、初回起動の進捗を必ず見せる。
@@ -4254,21 +5579,69 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
             window.show()
         except Exception:
             pass
-        state["vinyl_resource_root"] = _prepare_for_viewer(
-            request,
-            output_dir,
-            vinyl_cache_root,
-            rebuild=rebuild,
-            status=status_callback,
-            hide_subprocess_window=True,
-        )
+        # 段階に分けた表示（2026-11-22）：初めて開く車は、車体の形と塗装の準備ができた時点でページを開き、
+        # 残り（ホイール・タイヤ・部品の色）は、ページを開き直さずに後から足す（同じ車の差し替えでは使わない）。
+        # 別の車を開いているページがあれば（swap_server）、最初の段をそのページに届けて入れ替える（ページを読み直さない。
+        # 2026-11-23）。ページが断ったら（応答しない・表示の設定が変わった等）、今までどおりページを読み直す。
+        progressive: _ProgressiveDisplay | None = None
+        if swap_server is None or not same_car:
+            def open_first_stage(first_server: LiveryInspectorServer, first_url: str) -> None:
+                state["server"] = first_server
+                if closed.is_set():
+                    raise RuntimeError("the window was closed")
+                if _early_page_answers(early_page, first_server, first_url):
+                    state["progressive_page_open"] = True
+                    return
+                api._expect_progressive_page()
+                if swap_server is None or not _try_paint_swap(window, api, first_url, kind="car"):
+                    window.load_url(_viewer_reload_url(first_url))
+                state["progressive_page_open"] = True
+            progressive = _ProgressiveDisplay(request, output_dir, open_first_stage, started=launch_started,
+                                              server=swap_server or (early_page[0] if early_page else None))
+        import vehicle_preview
+        with vehicle_preview.first_stage_listener(progressive.on_first_stage if progressive is not None else None):
+            state["vinyl_resource_root"] = _prepare_for_viewer(
+                request,
+                output_dir,
+                vinyl_cache_root,
+                rebuild=rebuild,
+                status=status_callback,
+                hide_subprocess_window=True,
+            )
         prepare_elapsed = time.perf_counter() - launch_started
         _append_bridge_log(f"startup prepare complete: {prepare_elapsed:.2f}s")
         if closed.is_set():
+            if progressive is not None and progressive.tire_job is not None:
+                progressive.tire_job.cancel()  # 入力を待つ下ごしらえの糸を終えさせる
+            if progressive is not None:
+                progressive.discard_temporary_meshes()
             return
-        status_callback("Viewerを起動しています...")
-        server, url = _configure_server(output_dir, request, state.get("vinyl_resource_root"), server=swap_server)
+        progressive_opened = progressive is not None and progressive.opened
+        if not progressive_opened:
+            if progressive is not None:
+                progressive.discard_temporary_meshes()
+            progressive = None
+            status_callback("Viewerを起動しています...")
+        else:
+            # 部品の色がそろった。タイヤの段の前に、ページへ部品の色を足す段を預ける
+            progressive.stage_parts()
+        server, url = _configure_server(output_dir, request, state.get("vinyl_resource_root"),
+                                        server=swap_server or (progressive.server if progressive else None)
+                                        or (early_page[0] if early_page else None),
+                                        progressive=progressive)
         state["server"] = server
+        if progressive is not None:
+            # ページが全部そろった中身を求めて入れ替えるまで待つ（次の件の準備と重ねない）。ページが求めないまま
+            # 時間が過ぎた・ページが失敗したときは、入れ替えてからページを読み直す（全部をそろえて開いたときと同じ表示）。
+            if not _wait_progressive_adoption(server, closed, api._progressive_page_failed) and not closed.is_set():
+                server.adopt_progressive_state()
+                _append_bridge_log("progressive display: the page did not take the complete stage; reloading")
+                window.load_url(_viewer_reload_url(url))
+            _append_bridge_log(
+                f"progressive display: complete stage handed over {time.perf_counter() - launch_started:.2f}s "
+                f"(first stage {progressive.first_stage_seconds:.2f}s)")
+            # 形の段だけに使った一時の車体の GLB は、ページが全部の段を受け取ったのでもう渡さない
+            progressive.discard_temporary_meshes()
         mesh_identity = _served_mesh_identity(server)
         state["session"] = _paint_swap_session(request, mesh_identity)
         # ブランチ差分を唯一の実行隔離境界とし、localhostのセッションURLを
@@ -4321,6 +5694,13 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
             "bridge_prepare_seconds": round(prepare_elapsed, 4),
             "bridge_ready_seconds": round(ready_elapsed, 4),
             "viewer_window_reused": not bool(job.get("first")),
+            # 段階に分けた表示：ページを開いた秒と、車体の形と塗装の段を渡した秒（分けなかったときは null）
+            "progressive_first_stage_seconds": (round(progressive.first_stage_seconds, 4)
+                                                if progressive is not None and progressive.first_stage_seconds is not None
+                                                else None),
+            "progressive_shape_stage_seconds": (round(progressive.shape_stage_seconds, 4)
+                                                if progressive is not None and progressive.shape_stage_seconds is not None
+                                                else None),
             "performance_target": {
                 "goal": "paint-download-complete-to-viewer-ready",
                 "target_seconds": 5.0,
@@ -4360,10 +5740,12 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
         _append_bridge_log(f"viewer started: {url}")
         if not closed.is_set():
             swapped = False
-            if (swap_server is not None and mesh_identity is not None
-                    and mesh_identity == previous_session.get("mesh_identity")):
-                swapped = _try_paint_swap(window, api, url)
-            if not swapped:
+            if swap_server is not None and progressive is None:
+                # 同じ車体の GLB なら同じ車の差し替え（GLB を読み直さない）。違えば別の車への入れ替え（GLB を読み直す）。
+                # 段階に分けて渡した件（progressive）は、最初の段でページに届けてある
+                same_mesh = mesh_identity is not None and mesh_identity == previous_session.get("mesh_identity")
+                swapped = _try_paint_swap(window, api, url, kind="paint" if same_mesh else "car")
+            if not swapped and progressive is None and not _early_page_answers(early_page, server, url):
                 # 同じ URL でも必ず読み直すよう、毎回違う印を付ける（差し替えが断られたとき、URL が今のページと同じになる）
                 window.load_url(_viewer_reload_url(url))
             _retain_recent_paint_folders_later(output_dir.parent, output_dir)
@@ -4448,6 +5830,9 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    if not (args.prepare_only or args.no_open or args.window_mode == "browser"):
+        # 窓で開く：変換の係を、窓を作る前に裏で立てる（2026-11-28）
+        _start_background_warm(request.get("game_folder"))
     output_dir, vinyl_cache_root = _standalone_paths(args, request)
     if args.prepare_only:
         _prepare_for_viewer(request, output_dir, vinyl_cache_root, rebuild=args.rebuild)

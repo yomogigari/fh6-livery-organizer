@@ -24,10 +24,12 @@ from pathlib import Path
 from collections import Counter, OrderedDict
 from xml.etree import ElementTree as ET
 
+from .chunked_write import write_bytes_chunked
 from . import wheel_morph_internal as wm
 from .fh6_swatch import decode_swatch_image
 from .png_settings import PNG_COMPRESS_LEVEL
 from .swatch_png_store import INDEX_DIR as SWATCH_PNG_INDEX_DIR, remembered_swatch_png, swatch_png_store
+from . import swatch_passthrough
 from .material_runtime import _game_refs_from_material, _open_zip, zip_crc_failure, zip_infos_ending_with, zip_infos_named
 from .source_tire_texture_bridge import _texture_member
 from .source_tire_glb_bridge import read_glb
@@ -59,6 +61,8 @@ MAX_SWATCH = 32 * 1024 * 1024
 # Normalとして受け付けるSwatch encoding。5/6=BC5、9=BC7、13=非圧縮RGBA8（DXGI 28）。
 UNCOMPRESSED_NORMAL_ENCODING = 13
 NORMAL_SWATCH_ENCODINGS = (5, 6, 9, UNCOMPRESSED_NORMAL_ENCODING)
+# 標準タイヤの法線・複合の画像を、PNG にせず BC のまま Viewer の GPU へ渡す（swatch_passthrough。2026-11-23）
+SWATCH_PASSTHROUGH = True
 
 
 class OriginalTireNormalError(ValueError):
@@ -104,7 +108,7 @@ def _parent_materialbin_normal(materials_zip: Path, member: str, parameter: str,
     欠損時に仮Normalを生成しない。非Tire scopeや型不一致は安全停止。
     """
     from .source_tire_shader_binding import (
-        _read_parameters, shader_xml_ids, TireBindingError,
+        read_parameters as _read_parameters, shader_xml_ids, TireBindingError,
     )
     if not materials_zip.is_file() or materials_zip.name.casefold() != "materials.zip":
         raise OriginalTireNormalError("元Tire Materials.zipが見つかりません")
@@ -160,7 +164,7 @@ def _parent_materialbin_param(materials_zip: Path, member: str, parameter: str,
                               shader_xml: bytes, kind: int) -> tuple[object | None, str]:
     """親MaterialBin MTPRの指定型（2=Float、3=Bool、11=Vector2）の値を読む。無ければNone。"""
     from .source_tire_shader_binding import (
-        _read_parameters, shader_xml_ids, TireBindingError,
+        read_parameters as _read_parameters, shader_xml_ids, TireBindingError,
     )
     if not materials_zip.is_file() or materials_zip.name.casefold() != "materials.zip":
         raise OriginalTireNormalError("元Tire Materials.zipが見つかりません")
@@ -224,6 +228,93 @@ def tire_unique_map_tiling(mati_bindings_map: dict, *, role: str,
             return {"scale": _valid_tiling(value), "origin": "parent_materialbin",
                     "parent_materialbin_sha256": parent_sha}
     return {"scale": (1.0, 1.0), "origin": "unresolved-no-source"}
+
+
+# タイヤの凹凸（2026-11-29）。Legacy のタイヤの材質（tires_pg_*_legacy）は高さの画像（LegacyHeightAO。BC5 の R が高さ）と
+# 視差の強さ（ParallaxStrength）を持つ。PG のタイヤの法線（UniqueNorm）は BC5 で高さを持たない（全 197 個の ZIP の原本で確認）
+# ので、凹凸は Legacy のタイヤだけに描く。値は MatI の上書き → 親 MaterialBin の順に引く。
+TIRE_LEGACY_HEIGHT_PARAMETER = "LegacyHeightAO_Tires_PG_LegacyTexture"
+TIRE_LEGACY_PARALLAX_PARAMETER = "ParallaxStrength_Tires_PG_Legacy_floatVal"
+
+
+def tire_legacy_relief(mati_values: dict, normal_binding: dict, *, materials_zip: Path | None,
+                       shader_xml: bytes) -> dict | None:
+    """Legacy のタイヤの高さの画像の参照と視差の強さ。Legacy でない・高さの画像が無いなら None。"""
+    if normal_binding.get("source_family") != "pg_legacy":
+        return None
+    member = normal_binding.get("material_member")
+    height = mati_values.get(TIRE_LEGACY_HEIGHT_PARAMETER)
+    origin = "modelbin_mati"
+    if height is not None:
+        if height.get("type") != 6 or not isinstance(height.get("value"), str):
+            raise OriginalTireNormalError("元MatIのLegacyHeightAOがTexture2Dではありません")
+        reference = _texture_member(height["value"])
+    elif materials_zip is not None and member:
+        try:
+            reference, _parent_sha = _parent_materialbin_normal(
+                materials_zip, member, TIRE_LEGACY_HEIGHT_PARAMETER, shader_xml)
+        except TireParentNormalMissingError:
+            return None
+        origin = "parent_materialbin"
+    else:
+        return None
+    strength = None
+    override = mati_values.get(TIRE_LEGACY_PARALLAX_PARAMETER)
+    if override is not None and override.get("type") == 2:
+        strength = override.get("value")
+    elif materials_zip is not None and member:
+        strength, _parent_sha = _parent_materialbin_param(
+            materials_zip, member, TIRE_LEGACY_PARALLAX_PARAMETER, shader_xml, 2)
+    if not isinstance(strength, (int, float)) or not math.isfinite(strength) or not 0 <= strength <= 1:
+        strength = None
+    return {"reference": reference, "origin": origin, "parallax_strength": strength}
+
+
+TIRE_LINE_MASK_PARAMETER = "UnqiueMasks_Tires_PGTexture"  # 原本の綴り
+
+
+def tire_line_mask_record(mati_values: dict, normal_binding: dict, role: str, shader_library: Path) -> dict | None:
+    """法線だけの経路のトレッドに、線の段のマスク（UnqiueMasks の B）と線 1〜3 の色を付ける記録。対象外なら None。
+
+    原本の PS は全部の PG の材質で線を混ぜるが、線の段（B が 0.25・0.5・0.75 の近く）を持つのはトレッドのマスク
+    だけ（側面のマスク 4 種は 0、2026-11-29 に全部のマスクで数えた）なので、トレッドにだけ付ける。複合の経路は
+    マスクを既に roughnessMap に付けるので、この記録を使わない（呼び出し元が分ける）。
+    """
+    if role != "tread" or normal_binding.get("source_family") != "pg":
+        return None
+    mask = mati_values.get(TIRE_LINE_MASK_PARAMETER)
+    if mask is None:
+        return None
+    if mask.get("type") != 6 or not isinstance(mask.get("value"), str):
+        raise OriginalTireNormalError("元MatIのUnqiueMasksがTexture2Dではありません")
+    from .source_tire_composite import SourceTireCompositeError, tire_line_colors
+    try:
+        colors = tire_line_colors(mati_values, shader_library)
+    except SourceTireCompositeError as exc:
+        raise OriginalTireNormalError("元MatIの線の色が不正: " + str(exc)) from exc
+    return {"reference": _texture_member(mask["value"]), "colors": colors}
+
+
+def _original_height_images(textures_zip: Path, refs: set[str]) -> dict:
+    """高さの画像を BC のまま渡す記録（swatch_passthrough の rgba。R が高さ）。渡せない形の画像は入れない（凹凸を描かない）。"""
+    found = {}
+    if not refs:
+        return found
+    with _open_zip(textures_zip) as z:
+        for ref in sorted(refs):
+            hits = zip_infos_ending_with(z, ref)
+            if len(hits) != 1:
+                raise OriginalTireNormalError(f"元の高さの画像の原本参照が一意でありません: {ref} count={len(hits)}")
+            item = hits[0]
+            if item.flag_bits & 1 or not 0 < item.file_size <= MAX_SWATCH:
+                raise OriginalTireNormalError("原本Swatchに暗号化/異常サイズあり")
+            raw = z.read(item)  # 読んだエントリのCRCを検証する
+            location = dict(swatch_passthrough.zip_location(textures_zip, item), member=item.filename)
+            entry = swatch_passthrough.source_entry(raw, ref, location, _sha(raw))
+            if entry is None:
+                continue
+            found[ref] = {"passthrough": swatch_passthrough.descriptor("rgba", [entry]), "source_sha256": _sha(raw)}
+    return found
 
 
 def tire_original_normal_variant(mati_bytes: bytes, shader_xml: bytes, *,
@@ -377,7 +468,7 @@ def source_original_tire_base_color(materials_zip: Path, shader_xml: bytes) -> t
     仮の黒色定数は使わない。元値は線形RGBAでglTF baseColorFactorに渡す。
     これは元Shaderの入力値であり、最終Xboxシェーディング同値ではない。
     """
-    from .source_tire_shader_binding import shader_xml_ids, _read_parameters
+    from .source_tire_shader_binding import shader_xml_ids, read_parameters as _read_parameters
     key = zlib.crc32(b"BaseTyreColourColorParam")
     if shader_xml_ids(shader_xml).get(key) != ("BaseTyreColourColorParam", -1):
         raise OriginalTireNormalError("Tire既定のBaseTyreColour元Shaderパラメータ不一致")
@@ -436,7 +527,25 @@ def _original_models(model_zip: Path):
         return _sha(raw), result
 
 
-def _original_swatch_images(textures_zip: Path, refs: set[str]):
+def _normal_passthrough(raw: bytes, ref: str, location: dict) -> dict | None:
+    """法線の原本を BC のまま渡せるなら、その記録（swatch_passthrough.descriptor の kind＝normal）。渡せない形（符号つき・
+    段が欠けている等）なら None（今までどおり PNG にする）。非圧縮 RGBA8 は接空間の法線であることを今までどおり確かめる。"""
+    raw_sha256 = _sha(raw)
+    entry = swatch_passthrough.source_entry(raw, ref, location, raw_sha256)
+    if entry is None or entry["encoding"] not in NORMAL_SWATCH_ENCODINGS:
+        return None
+    if entry["encoding"] == UNCOMPRESSED_NORMAL_ENCODING:
+        image, _meta = decode_swatch_image(raw)
+        if image is None or image.mode != "RGB":
+            return None
+        _require_tangent_normal(image, ref)
+    return {"passthrough": swatch_passthrough.descriptor("normal", [entry]), "source_sha256": raw_sha256,
+            "size": [entry["width"], entry["height"]], "encoding": entry["encoding"]}
+
+
+def _original_swatch_images(textures_zip: Path, refs: set[str], *, passthrough: bool = False):
+    """法線の原本の画像（参照 → {png か passthrough, source_sha256, size, encoding}）。passthrough なら、渡せる画像は
+    PNG にせず BC のまま渡す記録にする（2026-11-23。標準タイヤの GLB を作る所）。"""
     if not textures_zip.is_file() or textures_zip.name.casefold() != "textures.zip":
         raise OriginalTireNormalError("原本media/cars/_library/Textures.zipが見つかりません")
     image_map = {}
@@ -450,6 +559,19 @@ def _original_swatch_images(textures_zip: Path, refs: set[str]):
             item = hits[0]
             if item.flag_bits & 1 or not 0 < item.file_size <= MAX_SWATCH:
                 raise OriginalTireNormalError("原本Swatchに暗号化/異常サイズあり")
+            if passthrough:
+                def passthrough_entry(item=item, ref=ref):
+                    location = dict(swatch_passthrough.zip_location(textures_zip, item), member=item.filename)
+                    return _normal_passthrough(z.read(item), ref, location)  # 読んだエントリのCRCを検証する
+                # 同じプロセスで同じ Textures.zip（識別）の同じ項目なら、前に読んだ記録を使う（下ごしらえが先に読む。
+                # 2026-11-28）
+                from .process_file_memo import remembered
+                found = remembered("tire-normal-passthrough", [textures_zip],
+                                   (ref, item.filename, item.header_offset, item.CRC, item.file_size),
+                                   passthrough_entry, limit=64)
+                if found is not None:
+                    image_map[ref] = found
+                    continue
             def compute(item=item, ref=ref):
                 raw = z.read(item)  # 読んだエントリのCRCを検証する
                 entry = _normal_swatch_entry(raw, ref)
@@ -572,10 +694,69 @@ def _verify_tire_lod0_material_slots(selected: list[tuple], models: dict,
 def build_original_tire_normal_glb(source_glb: bytes, model_zip: Path,
                                    materials_zip: Path, shader_library: Path,
                                    textures_zip: Path,
-                                   *, source_signed_normal_auto: bool = False) -> tuple[bytes, dict]:
-    """署名済み原本4輪×実LOD0材質をGLBへ接続。車体・FEOWは変更しない。"""
-    doc, base_bin = read_glb(source_glb)
-    before = json_tree_deepcopy(doc)
+                                   *, source_signed_normal_auto: bool = False,
+                                   tire_line_mask: bool = False) -> tuple[bytes, dict]:
+    """署名済み原本4輪×実LOD0材質をGLBへ接続。車体・FEOWは変更しない。
+
+    自前の部品（native_glb、部品の版 6、2026-11-22）が使えれば、車体の GLB の文書を部品に持たせ、タイヤの部分だけを
+    Python で扱う（出来上がりのバイト列は同じ。作った GLB と元の比べも部品が同じ判定で行う）。部品が扱わない形・
+    部品が持つ部分に触れたときは、今までの処理でやり直す。
+    """
+    from .native_glb import run_native_first
+    return run_native_first(_build_original_tire_normal_glb, source_glb, model_zip, materials_zip, shader_library,
+                            textures_zip, source_signed_normal_auto=source_signed_normal_auto,
+                            tire_line_mask=tire_line_mask)
+
+
+def _build_original_tire_normal_glb(source_glb: bytes, model_zip: Path,
+                                    materials_zip: Path, shader_library: Path,
+                                    textures_zip: Path,
+                                    *, source_signed_normal_auto: bool = False, tire_line_mask: bool = False,
+                                    session=None) -> tuple[bytes, dict]:
+    opened = session.open_view(source_glb, reader="read_glb", kind="tire") if session is not None else None
+    if opened is not None:
+        native_doc, doc, base_bin = opened
+        # 元の文書のうち、後で使うのは材質だけ（作った GLB と元の比べは部品が行う）
+        before = {"materials": json_tree_deepcopy(doc.get("materials"))}
+    else:
+        native_doc = None
+        doc, base_bin = read_glb(source_glb)
+        before = json_tree_deepcopy(doc)
+    binary, info = _edit_original_tire_normal(doc, base_bin, before, model_zip, materials_zip, shader_library,
+                                              textures_zip, source_signed_normal_auto=source_signed_normal_auto,
+                                              tire_line_mask=tire_line_mask)
+    doc["buffers"][0]["byteLength"] = len(binary)
+    if native_doc is not None:
+        # _glb と同じく BIN を 4 バイトの境目まで詰め、全体を独立した名前に戻して書く（部品）。作った GLB を読み直して
+        # 元と比べる確かめも、下の Python の処理と同じ判定で部品が行う。違えば今までの処理でやり直す（例外もそこで出る）。
+        padded = bytearray(binary)
+        padded.extend(b"\0" * (-len(padded) % 4))
+        doc["buffers"][0]["byteLength"] = len(padded)
+        out = native_doc.commit(doc, padded, seal=True)
+        if out is None or not native_doc.check("normal"):
+            from .native_glb import NativeRetry
+            raise NativeRetry("原本Tire Normal GLBを部品で組み立てられません")
+    else:
+        out = _glb(doc, bytes(binary))
+        after, decoded = read_glb(out)
+        if bytes(decoded[:len(base_bin)]) != bytes(base_bin):
+            raise OriginalTireNormalError("元GLB BINの先頭バイトが変更されました")
+        for key in ("nodes", "accessors"):
+            if after.get(key) != before.get(key):
+                raise OriginalTireNormalError(f"元車体GLB構造を変更しました: {key}")
+        for old, new in zip(before["meshes"], after["meshes"]):
+            if old.get("extras", {}).get("lo4_part_type") != "Tire" and old != new:
+                raise OriginalTireNormalError("タイヤ以外のMesh変更を拒否")
+    return out, _original_tire_normal_proof(source_glb, out, info)
+
+
+def _edit_original_tire_normal(doc: dict, base_bin, before: dict, model_zip: Path, materials_zip: Path,
+                               shader_library: Path, textures_zip: Path,
+                               *, source_signed_normal_auto: bool,
+                               tire_line_mask: bool = False) -> tuple[bytearray, dict]:
+    """法線の段の書き換え（文書に画像と材質を足し、タイヤの部品の材質を差し替える）。組み立てる前の BIN と、証拠に
+    使う値を返す。法線の段だけで組み立てるとき（_build_original_tire_normal_glb）と、複合の段と 1 回にまとめて
+    組み立てるとき（build_original_tire_standard_glb。2026-11-23）で同じ処理を使う。"""
     model_sha, models = _original_models(model_zip)
     shader_sha, shader_xml = _source_shader_proof(shader_library, return_xml=True)
     material_sha = _source_material_proof(materials_zip)
@@ -626,6 +807,14 @@ def build_original_tire_normal_glb(source_glb: bytes, model_zip: Path,
         tiling = tire_unique_map_tiling(
             mati_values, role=role, materials_zip=materials_zip,
             material_member=normal_binding.get('material_member'), shader_xml=shader_xml)
+        # 凹凸の高さの画像（Legacy のタイヤだけ。2026-11-29）。法線と同じ UV・繰り返しで引く。
+        if source_signed_normal_auto:
+            normal_binding = dict(normal_binding, relief=tire_legacy_relief(
+                mati_values, normal_binding, materials_zip=materials_zip, shader_xml=shader_xml))
+        # 線の段のマスク（法線だけの経路のトレッドだけ。複合の経路はマスクを roughnessMap に付ける。2026-11-29）
+        if source_signed_normal_auto and tire_line_mask:
+            normal_binding = dict(normal_binding, line_mask=tire_line_mask_record(
+                mati_values, normal_binding, role, shader_library))
         if source_signed_normal_auto:
             base_override = mati_values.get("BaseTyreColourColorParam")
             tire_color = list(source_tire_color)
@@ -647,7 +836,12 @@ def build_original_tire_normal_glb(source_glb: bytes, model_zip: Path,
     signed_counts = _verify_tire_lod0_material_slots(selected, models, expected_wheels)
     if any(row[-1]['source_family'] == 'pg_legacy' for row in selected):
         material_sha = _source_material_proof(materials_zip, include_legacy=True)
-    sources = _original_swatch_images(textures_zip, refs)
+    sources = _original_swatch_images(textures_zip, refs, passthrough=SWATCH_PASSTHROUGH)
+    heights = _original_height_images(textures_zip, {
+        row[-1]["relief"]["reference"] for row in selected if (row[-1].get("relief") or {}).get("reference")})
+    # 線の段のマスクも BC のまま渡す（高さの画像と同じ記録。渡せない形なら線を描かない）
+    line_masks = _original_height_images(textures_zip, {
+        row[-1]["line_mask"]["reference"] for row in selected if (row[-1].get("line_mask") or {}).get("reference")})
     doc.setdefault("images", [])
     doc.setdefault("textures", [])
     doc.setdefault("bufferViews", [])
@@ -657,6 +851,13 @@ def build_original_tire_normal_glb(source_glb: bytes, model_zip: Path,
     binary = bytearray(base_bin)
     texture_ids = {}
     for ref, img in sorted(sources.items()):
+        if "passthrough" in img:
+            # BC のまま渡す（image は 1×1 の置き換え、texture に原本の記録。2026-11-23）
+            texture_ids[ref] = swatch_passthrough.add_texture(
+                doc, binary, img["passthrough"],
+                image_extras={"original_swatch_sha256": img["source_sha256"], "original_texture_reference": ref,
+                              "lo4fh6_swatch_passthrough": True})
+            continue
         binary.extend(b"\0" * (-len(binary) % 4))
         offset = len(binary)
         binary.extend(img["png"])
@@ -668,6 +869,18 @@ def build_original_tire_normal_glb(source_glb: bytes, model_zip: Path,
                                          "original_texture_reference": ref}})
         texture_ids[ref] = len(doc["textures"])
         doc["textures"].append({"source": index})
+    height_ids = {}
+    for ref, img in sorted(heights.items()):
+        height_ids[ref] = swatch_passthrough.add_texture(
+            doc, binary, img["passthrough"],
+            image_extras={"original_swatch_sha256": img["source_sha256"], "original_texture_reference": ref,
+                          "lo4fh6_swatch_passthrough": True, "lo4fh6_tire_relief_height": True})
+    line_mask_ids = {}
+    for ref, img in sorted(line_masks.items()):
+        line_mask_ids[ref] = swatch_passthrough.add_texture(
+            doc, binary, img["passthrough"],
+            image_extras={"original_swatch_sha256": img["source_sha256"], "original_texture_reference": ref,
+                          "lo4fh6_swatch_passthrough": True, "lo4fh6_tire_line_mask": True})
     for mesh, prim, ref, source_sha, material_id, wheel, role, blob, affine, tire_color, tiling, normal_binding in selected:
         uoffset, uscale, voffset, vscale = affine
         tile_u, tile_v = tiling["scale"]
@@ -719,26 +932,48 @@ def build_original_tire_normal_glb(source_glb: bytes, model_zip: Path,
             "xbox_approved": False,
             "product_default_changed": bool(source_signed_normal_auto),
         }
+        relief = normal_binding.get("relief") or {}
+        if relief.get("reference") in height_ids:
+            # 凹凸の高さの画像（R）。ページが読み込んだ後に GLB の texture の番号で取り、法線と同じ UV で引く。
+            mat["extras"].update({
+                "lo4fh6_tire_relief_height_texture": height_ids[relief["reference"]],
+                "lo4fh6_tire_relief_parallax_strength": relief.get("parallax_strength"),
+                "source_tire_relief_height_reference": relief["reference"],
+                "source_tire_relief_height_origin": relief.get("origin"),
+                "source_tire_relief_height_swatch_sha256": heights[relief["reference"]]["source_sha256"],
+            })
+        line_mask = normal_binding.get("line_mask") or {}
+        if line_mask.get("reference") in line_mask_ids:
+            # 線の段のマスク（B）と線 1〜3 の色。ページが法線と同じ UV で引き、原本の式で地の色に混ぜる。
+            mat["extras"].update({
+                "lo4fh6_tire_line_mask_texture": line_mask_ids[line_mask["reference"]],
+                "lo4fh6_tire_line_colors": line_mask["colors"],
+                "source_tire_line_mask_reference": line_mask["reference"],
+                "source_tire_line_mask_swatch_sha256": line_masks[line_mask["reference"]]["source_sha256"],
+            })
         prim["material"] = len(doc["materials"])
         doc["materials"].append(mat)
-    doc["buffers"][0]["byteLength"] = len(binary)
-    out = _glb(doc, bytes(binary))
-    after, decoded = read_glb(out)
-    if bytes(decoded[:len(base_bin)]) != bytes(base_bin):
-        raise OriginalTireNormalError("元GLB BINの先頭バイトが変更されました")
-    for key in ("nodes", "accessors"):
-        if after.get(key) != before.get(key):
-            raise OriginalTireNormalError(f"元車体GLB構造を変更しました: {key}")
-    for old, new in zip(before["meshes"], after["meshes"]):
-        if old.get("extras", {}).get("lo4_part_type") != "Tire" and old != new:
-            raise OriginalTireNormalError("タイヤ以外のMesh変更を拒否")
+    info = {"model_sha": model_sha, "shader_sha": shader_sha, "material_sha": material_sha, "sources": sources,
+            "selected_count": len(selected), "role_counts": dict(Counter(row[6] for row in selected)),
+            "signed_counts": signed_counts, "source_signed_normal_auto": source_signed_normal_auto,
+            "source_tire_color": source_tire_color, "source_tire_color_material_sha": source_tire_color_material_sha}
+    return binary, info
+
+
+def _original_tire_normal_proof(source_glb: bytes, out: bytes, info: dict) -> dict:
+    """法線の段の証拠（元の GLB と出来上がりの SHA と、書き換えで使った値）。"""
+    model_sha, shader_sha, material_sha = info["model_sha"], info["shader_sha"], info["material_sha"]
+    sources, signed_counts = info["sources"], info["signed_counts"]
+    source_signed_normal_auto = info["source_signed_normal_auto"]
+    source_tire_color = info["source_tire_color"]
+    source_tire_color_material_sha = info["source_tire_color_material_sha"]
     proof = {
         "schema": SCHEMA, "source_glb_sha256": _sha(source_glb),
         "output_glb_sha256": _sha(out), "source_tire_zip_sha256": model_sha,
         "source_shaderbin_sha256": shader_sha, "source_materials_sha256": material_sha,
         "source_normals": {k: {"sha256": v["source_sha256"], "size": v["size"],
                                 "encoding": v["encoding"]} for k, v in sources.items()},
-        "four_wheel_tire_materials": len(selected), "normal_role_counts": dict(Counter(row[6] for row in selected)),
+        "four_wheel_tire_materials": info["selected_count"], "normal_role_counts": dict(info["role_counts"]),
         "source_wheel_material_counts": signed_counts,
         "old_bin_prefix_unchanged": True, "other_meshes_unchanged": True,
         "uv_channel": 0, "affine": "native-MeshBlob", "shader_equivalent": False,
@@ -748,7 +983,76 @@ def build_original_tire_normal_glb(source_glb: bytes, model_zip: Path,
         "source_original_base_tire_linear_rgba": source_tire_color,
         "product_default_changed": bool(source_signed_normal_auto),
     }
-    return out, proof
+    return proof
+
+
+def build_original_tire_standard_glb(source_glb: bytes, model_zip: Path, library: Path,
+                                     *, compound_signed: bool) -> tuple[bytes, dict, dict | None, str | None]:
+    """標準タイヤの GLB（法線の段と、複合の署名が合えば複合の段）を作る。
+
+    戻り値：(GLB, 法線の段の証拠, 複合の段の証拠（複合でなければ None）, 法線の段だけの GLB の SHA-256)。
+    複合のときは、自前の部品が使えれば、法線の段と複合の段の書き換えを 1 つの文書に続けて行い、1 回だけ組み立てて
+    確かめる（2026-11-23。以前は法線の段の GLB を組み立てて SHA を求め、複合の段がそれを開き直していた。中間の GLB
+    の組み立て・確かめ・SHA が 1 回減る）。出来上がりは 2 回に分けて組み立てた物とバイト列が同じ。法線の段だけの
+    GLB を作らないので、その SHA は None。部品が無い・扱わない形・身代わりの外に触れたときは、今までどおり 2 回に
+    分けて組み立てる。
+    """
+    materials_zip, textures_zip = library / "Materials.zip", library / "Textures.zip"
+    if compound_signed:
+        fused = _build_standard_tire_in_one_assembly(source_glb, model_zip, library)
+        if fused is not None:
+            return fused
+    data, proof = build_original_tire_normal_glb(source_glb, model_zip, materials_zip, library, textures_zip,
+                                                 source_signed_normal_auto=True, tire_line_mask=not compound_signed)
+    if not compound_signed:
+        return data, proof, None, None
+    normal_sha = proof["output_glb_sha256"]
+    from .source_tire_composite import build_original_tire_compound_research
+    data, compound = build_original_tire_compound_research(data, model_zip, materials_zip, library, textures_zip)
+    return data, proof, compound, normal_sha
+
+
+def _build_standard_tire_in_one_assembly(source_glb: bytes, model_zip: Path, library: Path):
+    """法線の段と複合の段の書き換えを部品の 1 つの文書に続けて行い、1 回だけ組み立てる。作れなければ None。
+
+    書き換えは 2 回に分けるときと同じ関数（_edit_original_tire_normal・_edit_original_tire_compound）で、組み立ては
+    複合の段と同じく seal をせずに書く。確かめは部品が行う（法線の段の確かめと、複合の段の「研究の印の無い材質は
+    同じ」。"standard"）。書き換えの例外（原本の不適合など）は、2 回に分けたときと同じくそのまま出す。
+    """
+    from .native_glb import NativeRetry, NativeSession, NativeStubAccess, available
+    from .source_tire_composite import _edit_original_tire_compound, _original_tire_compound_evidence
+    if not available():
+        return None
+    materials_zip, textures_zip = library / "Materials.zip", library / "Textures.zip"
+    session = NativeSession()
+    try:
+        opened = session.open_view(source_glb, reader="read_glb", kind="tire")
+        if opened is None:
+            return None
+        native_doc, doc, base_bin = opened
+        before = {"materials": json_tree_deepcopy(doc.get("materials"))}
+        binary, info = _edit_original_tire_normal(doc, base_bin, before, model_zip, materials_zip, library,
+                                                  textures_zip, source_signed_normal_auto=True)
+        # 法線の段の組み立てと同じく BIN を 4 バイトの境目まで詰める（複合の段は、その BIN の後ろに足す）
+        binary.extend(b"\0" * (-len(binary) % 4))
+        doc["buffers"][0]["byteLength"] = len(binary)
+        compound_info = _edit_original_tire_compound(doc, binary, model_zip, materials_zip, library, textures_zip)
+        binary.extend(b"\0" * (-len(binary) % 4))
+        doc["buffers"][0]["byteLength"] = len(binary)
+        out = native_doc.commit(doc, binary, seal=False)
+        if out is None or not native_doc.check("standard"):
+            return None
+        proof = _original_tire_normal_proof(source_glb, out, info)
+        evidence = _original_tire_compound_evidence(None, out, None, model_zip, materials_zip, compound_info)
+        return out, proof, evidence, None
+    except (NativeStubAccess, NativeRetry):
+        return None
+    except Exception:
+        if session.clean:
+            raise
+        return None
+    finally:
+        session.close()
 
 
 def _original_tire_active_lod0_material_ids(tire_zip: Path, models: dict) -> dict[str, set[int]]:
@@ -870,7 +1174,15 @@ def _original_tire_normal_signed_eligible_uncached(tire_zip: Path, game_cars_dir
 # r4: 側面文字あり（TextSwitch=1、FEOW等）のTireでも、トレッドと刻印の2役割へ
 #     複合を適用（文字の側面MatIはNormalのみ）（2026-11-17）。
 # r5: UniqueMapTilingをNormal段階で原本MatI→親MaterialBinの順に解決（2026-11-17）。
-STANDARD_TIRE_NORMAL_CACHE_REVISION = 6
+# r7: 複合のときは法線と複合を 1 回の組み立てにまとめ、証拠の original_normal_glb_sha256_before_compound（法線の段
+#     だけの GLB の SHA）を None にし、normal_and_compound_single_assembly を足した（2026-11-23）。タイヤの GLB は
+#     r6 とバイトが同じ。
+# r8: 法線と複合の画像を PNG にせず、BC のまま渡す記録（texture の拡張 LO4FH6_swatch_texture、image は 1×1 の
+#     置き換え）にした（2026-11-23。swatch_passthrough）。
+# r9: Legacy のタイヤの材質に、凹凸の高さの画像（LegacyHeightAO、BC のまま）と視差の強さを足した（2026-11-29）。
+# r10: 複合のタイヤの材質に、線 1〜3 の色（lo4fh6_tire_line_colors。MatI → ShaderBin の既定）を足した（2026-11-29）。
+# r11: 法線だけの経路の PG のトレッドに、線の段のマスク（UnqiueMasks、BC のまま）と線の色を足した（2026-11-29）。
+STANDARD_TIRE_NORMAL_CACHE_REVISION = 11
 # 入力 → 標準Tireの保存先の索引（保存先の名前は出来上がりの SHA なので、索引が無いと毎回作り直して探すしかない）。
 # 作り方を変えたときは、上の版を上げる（索引の鍵にも版が入る）。
 STANDARD_TIRE_INPUT_INDEX_DIR = "Original-Tire-Source-Signed-Standard-Index"
@@ -1048,22 +1360,17 @@ def _build_cached_original_tire_normal_glb(source_glb: Path, tire_zip: Path, gam
     from .glb_delta import SHARED_DIR
     swatch_store = (output_dir / SHARED_DIR, output_dir / SWATCH_PNG_INDEX_DIR)
     with swatch_png_store(*swatch_store):
-        data, proof = build_original_tire_normal_glb(
-            original, tire_zip,
-            library / "Materials.zip", library, library / "Textures.zip",
-            source_signed_normal_auto=True,
-        )
+        # 既存Windows受入の複合テクスチャを、新LOD0・Normal・原本色の後段へ統合（複合の署名が合うとき）。
+        # AO/粗さへの割当は原本FH6 Shader全式と同値と主張しない。法線の段と複合の段は、部品が使えれば 1 回の
+        # 組み立てにまとめる（build_original_tire_standard_glb。出来上がりは同じ。2026-11-23）
+        data, proof, compound, normal_sha = build_original_tire_standard_glb(
+            original, tire_zip, library, compound_signed=compound_signed)
     proof["source_integrated_compound_standard"] = compound_signed
     proof["source_signed_auto_compound"] = compound_signed
     if compound_signed:
-        # 既存Windows受入の複合テクスチャを、新LOD0・Normal・原本色の後段へ統合。
-        # AO/粗さへの割当は原本FH6 Shader全式と同値と主張しない。
-        with swatch_png_store(*swatch_store):
-            data, compound = build_original_tire_compound_research(
-                data, tire_zip,
-                library / "Materials.zip", library, library / "Textures.zip",
-            )
-        proof["original_normal_glb_sha256_before_compound"] = proof["output_glb_sha256"]
+        # 法線の段だけの GLB の SHA（1 回の組み立てにまとめたときは、その GLB を作らないので None）
+        proof["original_normal_glb_sha256_before_compound"] = normal_sha
+        proof["normal_and_compound_single_assembly"] = normal_sha is None
         proof["output_glb_sha256"] = _sha(data)
         proof["compound_rgba_research"] = {
             "schema": compound["schema"],
@@ -1074,9 +1381,14 @@ def _build_cached_original_tire_normal_glb(source_glb: Path, tire_zip: Path, gam
             "xbox_approved": False,
             "windows_user_accepted_at_head": "2bef683fb4786afbac7fdefa45f4d6028bb0da10",
         }
-        merged, _ = read_glb(data)
+        # 材質だけを読む（自前の部品があれば、JSON の全部を Python の辞書にしない。2026-11-22）
+        from .native_glb import glb_section
+        merged_materials = glb_section(data, "materials")
+        if merged_materials is NotImplemented or merged_materials is None:
+            merged, _ = read_glb(data)
+            merged_materials = merged.get("materials", [])
         merged_mats = [
-            mat for mat in merged.get("materials", [])
+            mat for mat in merged_materials
             if mat.get("extras", {}).get("lo4fh6_tire_source_rgba_compound_research") is True
         ]
         source_color = proof.get("source_original_base_tire_linear_rgba")
@@ -1130,19 +1442,19 @@ def _build_cached_original_tire_normal_glb(source_glb: Path, tire_zip: Path, gam
             materialized = _materialized_standard_tire(folder, delta_base)
             if materialized is not None:
                 return materialized, folder
-            write_delta_file(delta, data, delta_base.read_bytes(),
+            write_delta_file(delta, data, read_file(delta_base),
                              shared_store_beside(_standard_tire_store(folder)))
             return place_materialized(_standard_tire_store(folder), data, proof["output_glb_sha256"], delta_base), folder
-        result.write_bytes(data)
+        write_bytes_chunked(result, data)
         return result, folder
     folder.mkdir(parents=True, exist_ok=False)
     if delta_base is not None:
-        manifest = write_delta_file(delta, data, delta_base.read_bytes(),
+        manifest = write_delta_file(delta, data, read_file(delta_base),
                                     shared_store_beside(_standard_tire_store(folder)))
         proof["stored_as_glb_delta"] = True
         proof["glb_delta_base_sha256"] = manifest["base_sha256"]
         report.write_text(json.dumps(proof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return place_materialized(_standard_tire_store(folder), data, proof["output_glb_sha256"], delta_base), folder
-    result.write_bytes(data)
+    write_bytes_chunked(result, data)
     report.write_text(json.dumps(proof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result, folder

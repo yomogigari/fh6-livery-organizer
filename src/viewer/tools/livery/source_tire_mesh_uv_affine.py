@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse,copy,hashlib,json,math,struct,zipfile,sys
 from pathlib import Path
 import numpy as np
+from tools.livery import native_tire_uv
 from tools.livery import wheel_morph_internal as wm
 from tools.livery.source_tire_uv_bridge import _attrs
 
@@ -65,12 +66,16 @@ def mesh_affines(blobs,sidewall_material_id,glb_prim,doc,binary,*,source_meshblo
         affine=np.frombuffer(data,dtype='<f4',count=20,offset=len(data)-112).reshape(5,4).copy()
         if not np.isfinite(affine).all() or np.abs(affine).max()>=1e6:
             raise ValueError('Nonfinite/native affine unsafe')
-        try:
-            indices,first,count,chans=_attrs(blobs,mesh,blob.index)
-        except Exception:continue
-        if count!=len(expected_uvs[0]):continue
-        if not all(np.allclose(chans[ch],expected_uvs[ch],atol=1e-6,rtol=0) for ch in range(4)):
-            continue
+        # UV 4 ch の合わせは自前の部品（native_tire_uv、tire_uv.rs。2026-11-23）。部品が無い・扱わない入力なら
+        # 今までどおり _attrs（頂点ごとの Python の読み取り）と np.allclose で決める（結果は同じ）。
+        matched=native_tire_uv.mesh_uv_matches(blobs,mesh,expected_uvs)
+        if matched is None:
+            try:
+                indices,first,count,chans=_attrs(blobs,mesh,blob.index)
+            except Exception:continue
+            if count!=len(expected_uvs[0]):continue
+            matched=all(np.allclose(chans[ch],expected_uvs[ch],atol=1e-6,rtol=0) for ch in range(4))
+        if not matched:continue
         candidates.append((blob,affine))
     if len(candidates)!=1:raise ValueError(f'原本Sidewall LOD0 MeshBlob crosswalk not unique: {len(candidates)}')
     return candidates[0]

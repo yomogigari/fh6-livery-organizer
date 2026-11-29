@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 FORMAT = "lo4fh6.vehicle-analysis-cache.v1"
+# これより大きな結果のファイルは gzip で圧縮して置く（cache_gzip。以前の形（圧縮していない JSON）もそのまま読む）
+COMPRESS_OVER_BYTES = 100 * 1024
 LAST_USED_FIELD = "last_used"
 
 
@@ -160,18 +162,69 @@ _MARKED_AT: dict[str, int] = {}
 _MARK_INTERVAL_NS = 600 * 10**9
 
 
+_KERNEL32 = None
+
+
+def _windows_set_access_time(path: str, now_ns: int) -> bool | None:
+    """Windows で、最終アクセス日時だけを now_ns にする（更新日時は変えない）。Windows でなければ None。
+
+    os.utime は、Windows ではファイルの時刻を書く所（SetFileTime）と閉じる所（CloseHandle）で GIL を持ったままに
+    なり、大きな GLB では 1 回 10〜40 ms ほど、ほかの糸を止めていた（差し替えの準備で 1 件 0.14 秒。2026-11-23）。
+    ctypes で同じ API を呼ぶと、呼んでいる間は GIL を外す。開き方は os.utime と同じ（属性を書く権利・
+    FILE_FLAG_BACKUP_SEMANTICS）で、ほかの読み手と重なっても開けるように共有を許す。
+    """
+    global _KERNEL32
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    if _KERNEL32 is None:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                         wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.SetFileTime.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        kernel32.SetFileTime.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        _KERNEL32 = kernel32
+    kernel32 = _KERNEL32
+    handle = kernel32.CreateFileW(path, 0x100, 0x7, None, 3, 0x02000000, None)
+    if handle is None or handle == ctypes.c_void_p(-1).value:
+        return False
+    try:
+        # os.utime と同じ換算（1601 年からの 100 ns の数）
+        stamp = ctypes.c_uint64(now_ns // 100 + 116444736000000000)
+        return bool(kernel32.SetFileTime(handle, None, ctypes.byref(stamp), None))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def set_access_time_now(path: Path | str, now_ns: int | None = None) -> bool:
+    """最終アクセス日時を今（now_ns）にし、更新日時は保つ。できれば True（失敗は例外にしない）。"""
+    now = time.time_ns() if now_ns is None else now_ns
+    try:
+        done = _windows_set_access_time(os.fspath(path), now)
+    except (OSError, AttributeError, ValueError):
+        done = False
+    if done is not None:
+        return done
+    try:
+        stat = os.stat(path)
+        os.utime(path, ns=(now, stat.st_mtime_ns))
+        return True
+    except OSError:
+        return False
+
+
 def mark_used(path: Path | str) -> None:
     """最後に使った日時として、最終アクセス日時を今にする。更新日時は保つ（失敗しても準備は止めない）。"""
     key = os.fspath(path)
     now = time.time_ns()
     if now - _MARKED_AT.get(key, -_MARK_INTERVAL_NS) < _MARK_INTERVAL_NS:
         return
-    try:
-        stat = os.stat(path)
-        os.utime(path, ns=(now, stat.st_mtime_ns))
+    if set_access_time_now(key, now):
         _MARKED_AT[key] = now
-    except OSError:
-        pass
 
 
 def cached_analysis(cache_root: Path | str, kind: str, key: str, build: Callable[[], dict], *,
@@ -188,9 +241,10 @@ def cached_analysis(cache_root: Path | str, kind: str, key: str, build: Callable
             # 同じプロセスの中で、同じ結果のファイル（場所・機器と番号・大きさ・更新日時）の読み取りは覚えて、marshal の
             # 写しを返す（2026-11-20。準備のたびに、内装の色の約 400 KB などの JSON を読み直していた）。
             from .process_file_memo import remembered
+            from .cache_gzip import read_text
             saved = remembered("vehicle-analysis-file", [path], None,
-                               lambda: json.loads(path.read_text(encoding="utf-8")), copy="marshal", limit=16)
-        except (OSError, ValueError):
+                               lambda: json.loads(read_text(path)), copy="marshal", limit=16)
+        except (OSError, ValueError, EOFError):
             saved = None
         if (isinstance(saved, dict) and saved.get("format") == FORMAT and saved.get("kind") == kind
                 and saved.get("key") == key and isinstance(saved.get("result"), dict)
@@ -201,9 +255,16 @@ def cached_analysis(cache_root: Path | str, kind: str, key: str, build: Callable
     folder.mkdir(parents=True, exist_ok=True)
     temporary = folder / f".{key}.{os.getpid()}.tmp"
     try:
-        temporary.write_text(json.dumps({"format": FORMAT, "kind": kind, "key": key,
-                                         "metadata": dict(metadata or {}), "created": time.time(),
-                                         "result": result}, ensure_ascii=False), encoding="utf-8")
+        text = json.dumps({"format": FORMAT, "kind": kind, "key": key,
+                           "metadata": dict(metadata or {}), "created": time.time(),
+                           "result": result}, ensure_ascii=False).encode("utf-8")
+        # 大きな結果（部品の色の解析は 1 台 約 0.6 MB）は gzip で圧縮して置く（約 18%。読む所は cache_gzip.read_text で
+        # 展開する。小さな物は圧縮しない。2026-11-29）
+        if len(text) > COMPRESS_OVER_BYTES:
+            from .cache_gzip import write as write_compressed
+            write_compressed(temporary, text)
+        else:
+            temporary.write_bytes(text)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)

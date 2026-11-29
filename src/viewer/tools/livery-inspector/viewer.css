@@ -343,6 +343,19 @@ button[aria-pressed="true"], button.active {
 .demo-privacy-body input { accent-color: var(--lo4-accent); }
 .demo-privacy-body select { color: var(--lo4-text); background: var(--lo4-control-solid); border: 1px solid var(--lo4-line-control); border-radius: 4px; }
 #viewport.demo-vehicle-pending #canvas, #viewport.demo-vehicle-failed #canvas { visibility: hidden; }
+/* 初めて開く車は、全部そろうまで途中の段を画面に出さない（裏で描いて温めるだけ。2026-11-28） */
+#viewport.progressive-stage-hidden #canvas { visibility: hidden; }
+/* 別の車へ段に分けて入れ替える間の、前の車の最後の 1 枚（高さを窓に合わせ、横は中央。比率は写した画面のまま） */
+.progressive-freeze-frame {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 100%;
+  width: auto;
+  max-width: none;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
 
 /* 公開用の通常操作と、旧r485由来の研究UIを安全に分離する。 */
 .lo4fh6-research-controls {
@@ -397,6 +410,9 @@ button[aria-pressed="true"], button.active {
 .viewer-menu-fields .part-controls { padding: 0; border: 0; background: none; max-height: none; }
 .viewer-menu-fields .setting-control > select { width: 210px; max-width: 60%; }
 .demo-privacy-body.viewer-menu-body { width: min(440px, 88vw); max-width: none; padding: 10px; }
+/* 照明の欄は、研究用の項目の枠を中に入れ子にしても横にはみ出さない幅にする（2026-11-28） */
+#viewer-lighting-settings .viewer-menu-fields { width: min(440px, 88vw); }
+#viewer-lighting-settings .viewer-menu-fields .viewer-menu-fields { width: auto; }
 .lo4fh6-research-fields .diagnostic-controls { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; padding: 8px 0 0; border: 0; border-top: 1px solid var(--lo4-line); border-radius: 0; background: none; }
 .viewer-menu-heading { flex-basis: 100%; color: var(--lo4-text-muted); font-weight: 700; }
 .lo4fh6-status-panel .lo4fh6-status-actions { margin-top: 5px; }
@@ -405,6 +421,8 @@ button[aria-pressed="true"], button.active {
 .viewer-quit:hover, .viewer-quit:focus-visible { color: white; border-color: var(--lo4-danger); background: var(--lo4-danger); }
 .viewer-quit:disabled { opacity: .6; cursor: default; }
 .viewer-quit.hidden { display: none; }
+/* 研究・診断用の欄と描画情報・診断（2026-11-28）：表示の調整の「研究・診断用の欄を表示」が切のときは出さない */
+.lo4fh6-research-only.hidden { display: none; }
 @media (max-width: 720px) {
   .viewer-quit { margin-left: 0; }
   .viewer-menus { justify-content: flex-start; }

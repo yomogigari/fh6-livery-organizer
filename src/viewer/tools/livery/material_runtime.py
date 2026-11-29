@@ -2,6 +2,7 @@ from __future__ import annotations
 from .png_settings import PNG_COMPRESS_LEVEL
 
 import contextlib
+import copy
 import contextvars
 import threading
 from collections import OrderedDict
@@ -26,6 +27,8 @@ FOCUS_NEEDLES = (
     "UserColor", "PaintColor", "FlakeColor", "FlakeRoughness", "FlakeCoverage",
     "Glitter", "Iridescence", "Glancing", "Roughness_Shift", "ClearCoat",
     "Aniso", "Metal", "NormalMap00", "NormalMap0", "UVChoice", "Weave",
+    # メーカーのカメレオン塗装の切り替え（ColorFlopSwitchBool。2026-11-29）
+    "ColorFlop",
 )
 
 
@@ -137,14 +140,19 @@ def semantic_external_user_color_evidence(root: ET.Element, resolved_parameter_i
     This is semantic routing evidence only; it does not claim a compiled constant-
     buffer offset or an instruction-level shader equation.
     """
+    return _semantic_user_colors([elem.attrib for elem in root.findall(".//Parameter")], resolved_parameter_ids)
+
+
+def _semantic_user_colors(parameter_attribs: list[dict], resolved_parameter_ids: dict[str, dict]) -> dict:
+    """semantic_external_user_color_evidence の本体（XML の .//Parameter の属性の一覧、文書の順）。"""
     rows: list[dict] = []
-    for elem in root.findall(".//Parameter"):
-        name = str(elem.attrib.get("parametername") or "")
+    for attrib in parameter_attribs:
+        name = str(attrib.get("parametername") or "")
         match = GLOBAL_USER_COLOR_RE.fullmatch(name)
         if match is None:
             continue
-        size = int(elem.attrib.get("size", "0") or 0)
-        referenced = str(elem.attrib.get("referenced", "")).casefold() == "true"
+        size = int(attrib.get("size", "0") or 0)
+        referenced = str(attrib.get("referenced", "")).casefold() == "true"
         if not referenced or size != 4 or name in resolved_parameter_ids:
             continue
         rows.append({
@@ -278,6 +286,142 @@ def _shader_texture_parameter_ids_uncached(shader_data: bytes, root: ET.Element)
                 "name_offset": name_pos,
             }
     return resolved
+
+
+class _ShaderValues:
+    """1 つのシェーダーの引数の番号・既定値と、材質の上書き・テクスチャの割当（2026-11-22）。
+
+    自前の部品があれば、XML と ShaderBin を部品で読んだ表（native_material.shader_plan。同じシェーダーはプロセスの中で
+    1 回）を使う。無い・部品が扱わない XML なら、今までどおり ElementTree と shader_parameter_ids で求める。
+    どちらも同じ辞書・同じ値（既定値と上書きの値は、今までと同じ decode_shader_default・_override_value_at の式）。
+    """
+
+    def __init__(self, shader_data: bytes, xml_data: bytes) -> None:
+        from . import native_material
+        self.shader_data = shader_data
+        self.xml_data = xml_data
+        self.plan = native_material.shader_plan(shader_data, xml_data)
+        self._root = None
+        if self.plan is None:
+            self._root = ET.fromstring(xml_data)
+            self.ids = shader_parameter_ids(shader_data, self._root)
+            self.texture_ids = shader_texture_parameter_ids(shader_data, self._root)
+        else:
+            self.ids = self.plan.parameter_ids
+            self.texture_ids = self.plan.texture_ids
+
+    @property
+    def root(self) -> ET.Element:
+        if self._root is None:
+            self._root = ET.fromstring(self.xml_data)
+        return self._root
+
+    def defaults(self) -> dict:
+        """名前 → decode_shader_default の値（None も含む。ids の順）。部品の表では、表ごとに 1 回だけ求める。"""
+        def compute() -> dict:
+            return {name: decode_shader_default(self.shader_data, meta["default_record_offset"], meta["size"])
+                    for name, meta in self.ids.items()}
+        if self.plan is None:
+            return compute()
+        with self.plan.lock:
+            if self.plan.defaults is None:
+                self.plan.defaults = compute()
+            found = self.plan.defaults
+        # 一覧の値は写す（今までは呼ぶたびに新しい一覧だった）
+        return {name: list(value) if isinstance(value, list) else value for name, value in found.items()}
+
+    def overrides(self, material_data: bytes) -> dict:
+        """名前 → decode_material_override の値（値のあるものだけ、ids の順）。"""
+        if self.plan is not None:
+            positions = self.plan.override_positions(material_data)
+            if positions is not None:
+                found = {}
+                for (name, meta), pos in zip(self.ids.items(), positions):
+                    if pos >= 0:
+                        value = _override_value_at(material_data, pos, meta["size"])
+                        if value is not None:
+                            found[name] = value
+                return found
+        found = {}
+        for name, meta in self.ids.items():
+            value = decode_material_override(material_data, meta["parameter_id_hex"], meta["size"])
+            if value is not None:
+                found[name] = value
+        return found
+
+    def texture_bindings(self, material_data: bytes) -> list[dict]:
+        """material_texture_bindings と同じ一覧。"""
+        if self.plan is not None:
+            rows = self.plan.texture_bindings(material_data)
+            if rows is not None:
+                return rows
+        return material_texture_bindings(material_data, self.shader_data, self.root)
+
+    def semantic_user_colors(self) -> dict:
+        """semantic_external_user_color_evidence と同じ。部品の表があれば、表ごとに 1 回だけ求めて写しを返す
+        （2026-11-23。材質ごとに求め直していた）。"""
+        if self.plan is not None:
+            with self.plan.lock:
+                found = self.plan.user_colors
+                if found is None:
+                    found = self.plan.user_colors = _semantic_user_colors(self.plan.parameter_attribs, self.ids)
+            # 写し（中は文字列・数・真偽と、inputs の辞書の一覧）。deepcopy と同じ値で、ずっと速い
+            return {**found, "inputs": [dict(row) for row in found["inputs"]]}
+        return semantic_external_user_color_evidence(self.root, self.ids)
+
+    def sha256(self) -> tuple[str, str]:
+        """(ShaderBin の SHA-256, XML の SHA-256)。部品の表があれば、表ごとに 1 回だけ求める。"""
+        if self.plan is None:
+            return _sha256_bytes(self.shader_data), _sha256_bytes(self.xml_data)
+        with self.plan.lock:
+            if self.plan.sha256 is None:
+                self.plan.sha256 = (_sha256_bytes(self.shader_data), _sha256_bytes(self.xml_data))
+            return self.plan.sha256
+
+    def resolve_embedded(self, base_data: bytes, parameter_blobs: list[bytes]) -> tuple | None:
+        """親の材質 base_data と MTPR の本体から、材質 1 つの引数とテクスチャの割当を部品で 1 回で解く（2026-11-23）。
+
+        返す物は (親の上書きの数, MTPR の上書きの数, どちらかのある数, base_overrides_focus, inline_overrides_focus,
+        overrides_focus, effective_focus, テクスチャの割当)。inspect_embedded_material_instance_runtime の今までの
+        引数ごとの読みと同じ値（既定値・親・MTPR の順に効く値を選び、後ろの MTPR が勝つ。辞書は focus の名前だけ作る。
+        focus でない名前の値は結果に出ないので、数にしない）。部品が無い・扱わないときは None（今までの処理で求める）。
+        """
+        if self.plan is None:
+            return None
+        resolved = self.plan.resolve(self.shader_data, base_data, parameter_blobs)
+        if resolved is None:
+            return None
+        texture_bindings = resolved.texture_bindings()
+        if texture_bindings is None:
+            return None
+        with self.plan.lock:
+            focus = self.plan.focus_indices
+            if focus is None:
+                focus = self.plan.focus_indices = [index for index, name in enumerate(self.ids) if _focus_key(name)]
+        names = self.plan._parameter_names
+        base_focus: dict[str, dict] = {}
+        inline_focus: dict[str, dict] = {}
+        effective_focus: dict[str, dict] = {}
+        for index in focus:
+            flags = resolved.flags(index)
+            if not flags:
+                continue
+            name = names[index]
+            base_override = resolved.value(index, 1) if flags & 2 else None
+            inline_override = resolved.value(index, 2) if flags & 4 else None
+            if base_override is not None:
+                base_focus[name] = {"value": base_override}
+            if inline_override is not None:
+                inline_focus[name] = {"value": inline_override}
+            value = inline_override if inline_override is not None else base_override if base_override is not None \
+                else resolved.value(index, 0)
+            if value is not None:
+                effective_focus[name] = {"value": value}
+        overrides_focus = dict(base_focus)
+        overrides_focus.update(inline_focus)
+        base_count, inline_count, override_count = resolved.counts()
+        return (base_count, inline_count, override_count, base_focus, inline_focus, overrides_focus, effective_focus,
+                texture_bindings)
 
 
 def _read_7bit_uint(data: bytes, offset: int) -> tuple[int, int] | None:
@@ -515,6 +659,11 @@ def decode_material_override(material_data: bytes, parameter_id_hex: str, parame
     pos = material_data.find(prefix)
     if pos < 0:
         return None
+    return _override_value_at(material_data, pos, parameter_size)
+
+
+def _override_value_at(material_data: bytes, pos: int, parameter_size: int):
+    """decode_material_override の、記録の位置 pos からの値（Rust の部品が探した位置にも使う）。"""
     type_pos = pos + 7
     value_pos = pos + 24
     value_size = 16 if int(parameter_size) == 4 else 4
@@ -530,6 +679,10 @@ def decode_material_override(material_data: bytes, parameter_id_hex: str, parame
 
 
 def shader_family_from_material(data: bytes) -> str:
+    from . import native_material
+    found = native_material.material_refs(data)  # 自前の部品があれば部品で探す（同じ規則。2026-11-22）
+    if found is not None:
+        return found[0]
     for value in ascii_strings(data):
         if ".shaderbin" in value.casefold():
             parts = value.replace("\\", "/").split("/")
@@ -538,11 +691,26 @@ def shader_family_from_material(data: bytes) -> str:
     return ""
 
 
+# focus_parameters の名前ごとの判定（引数の名前はシェーダーの数だけ。材質ごとに 4 回、名前ごとに 16 の語を casefold して
+# 探していた。部品の色の解析で 1 台 約 0.04 秒。2026-11-23）。判定は今までと同じ式で、名前ごとに 1 回だけ求める。
+_FOCUS_NEEDLES_FOLDED = tuple(needle.casefold() for needle in FOCUS_NEEDLES)
+_FOCUS_KEYS: dict[str, bool] = {}
+_FOCUS_KEYS_LIMIT = 65536
+
+
+def _focus_key(key: str) -> bool:
+    found = _FOCUS_KEYS.get(key)
+    if found is None:
+        folded = key.casefold()
+        found = any(needle in folded for needle in _FOCUS_NEEDLES_FOLDED)
+        if len(_FOCUS_KEYS) >= _FOCUS_KEYS_LIMIT:
+            _FOCUS_KEYS.clear()
+        _FOCUS_KEYS[key] = found
+    return found
+
+
 def focus_parameters(params: dict[str, dict]) -> dict[str, dict]:
-    return {
-        key: value for key, value in params.items()
-        if any(needle.casefold() in key.casefold() for needle in FOCUS_NEEDLES)
-    }
+    return {key: value for key, value in params.items() if _focus_key(key)}
 
 
 # 部品の色付けのように多数の材質を続けて読む解析では、材質ごとに Materials.zip・Textures.zip
@@ -557,13 +725,16 @@ _SHARED_MEMOS: contextvars.ContextVar = contextvars.ContextVar("lo4fh6_shared_me
 
 
 @contextlib.contextmanager
-def shared_archive_reads():
+def shared_archive_reads(*, memos: dict | None = None):
+    """memos（current_scoped_memos で得た、別の糸の範囲の覚え）を渡すと、開く ZIP はこの糸だけの物にしたまま、
+    覚えだけを共有する（2026-11-23。部品の色の解析を糸に分けるとき。覚えの値は原本から読んだバイト列・解読の
+    結果・有無で、糸ごとの物（開いた ZIP）は入れない）。"""
     if _SHARED_ARCHIVES.get() is not None:
         yield
         return
     opened: dict[str, zipfile.ZipFile] = {}
     token = _SHARED_ARCHIVES.set(opened)
-    memo_token = _SHARED_MEMOS.set({})
+    memo_token = _SHARED_MEMOS.set(memos if memos is not None else {})
     try:
         yield
     finally:
@@ -584,6 +755,41 @@ def scoped_memo(kind: str, key: Any, compute: Callable[[], Any]) -> Any:
     value = compute()
     memos[full] = value
     return value
+
+
+def current_scoped_memos() -> dict | None:
+    """今の shared_archive_reads の範囲の覚え（範囲の外なら None）。別の糸で shared_archive_reads(memos=…) に渡す。"""
+    return _SHARED_MEMOS.get()
+
+
+def scoped_memo_items(kind: str) -> list[tuple[Any, Any]]:
+    """今の shared_archive_reads の範囲で覚えた kind の (key, 値) の一覧（範囲の外なら空）。"""
+    memos = _SHARED_MEMOS.get()
+    if memos is None:
+        return []
+    return [(full[1], value) for full, value in list(memos.items()) if full[0] == kind]
+
+
+def adopt_scoped_memo_items(kind: str, items: list[tuple[Any, Any]]) -> None:
+    """別の糸の範囲で覚えた値（scoped_memo_items）を、今の範囲へ移す（範囲の外なら何もしない。同じ鍵は上書きしない）。
+
+    原本は準備の間に変わらない（範囲の決まり）ので、同じ準備の別の糸が読んだ値を使ってよい（2026-11-23）。
+    """
+    memos = _SHARED_MEMOS.get()
+    if memos is None:
+        return
+    for key, value in items:
+        memos.setdefault((kind, key), value)
+
+
+def shared_member_bytes(archive_path: Path | str, member: str, read: Callable[[], bytes]) -> bytes:
+    """shared_archive_reads の中なら、同じ ZIP（場所）の同じ項目の展開した中身を覚えて返す（外では毎回 read）。
+
+    準備の本体では、車体の変換が展開した ModelBin を、部品の色の解析が同じ ZIP から展開し直していた（1 台 約 0.17 秒。
+    2026-11-23）。read は ZIP の読み（CRC を確かめる）。範囲の中では原本は変わらない（範囲を抜けると捨てる）。
+    """
+    key = (os.path.normcase(os.path.abspath(str(archive_path))), str(member))
+    return scoped_memo("zip-member-bytes", key, read)
 
 
 def _scoped_is_file(path: Path) -> bool:
@@ -791,6 +997,11 @@ def _normalized_game_relative(game_ref: str) -> str:
 def _game_refs_from_material(data: bytes, extension: str) -> list[str]:
     """Extract clean Game:\\... references ending at the requested extension."""
     suffix = str(extension or "").casefold()
+    if suffix in (".shaderbin", ".swatchbin"):
+        from . import native_material
+        found = native_material.material_refs(data)  # 自前の部品があれば部品で探す（同じ規則。2026-11-22）
+        if found is not None:
+            return list(found[1] if suffix == ".shaderbin" else found[2])
     refs: list[str] = []
     seen: set[str] = set()
     pattern = re.compile(rf"(?i)game:\\[^\x00\r\n]*?{re.escape(suffix)}")
@@ -905,30 +1116,42 @@ def inspect_material_texture_assets(
     *,
     vehicle_archive: Path | None = None,
 ) -> list[dict]:
-    """Resolve material-referenced swatches without assigning unproven semantics."""
-    rows: list[dict] = []
-    for ref in texture_refs:
-        row = {
-            "reference": ref,
-            "role_candidate": _texture_role_candidate(ref),
-            "available": False,
-            "error": None,
-        }
-        try:
-            data, source = _texture_source(content, ref, vehicle_archive)
-            surface = read_swatch_surface(data)
-            surface.pop("pixels", None)
-            row.update({
-                "available": True,
-                "source": source,
-                "size": len(data),
-                "sha256": _sha256_bytes(data),
-                "surface": surface,
-            })
-        except Exception as exc:
-            row["error"] = f"{type(exc).__name__}: {exc}"
-        rows.append(row)
-    return rows
+    """Resolve material-referenced swatches without assigning unproven semantics.
+
+    shared_archive_reads の中（準備の間）では、同じ参照の行を覚えて写しを返す（2026-11-22。ホイールの材質ごとに同じ
+    画像を Textures.zip から読み、SHA-256 を求め直していた）。外では毎回読む。
+    """
+    if _SHARED_MEMOS.get() is None:
+        return [_material_texture_asset_row(content, ref, vehicle_archive) for ref in texture_refs]
+    import copy
+    key_root = (str(content), None if vehicle_archive is None else str(vehicle_archive))
+    return [copy.deepcopy(scoped_memo("material-texture-asset", (*key_root, str(ref)),
+                                      lambda ref=ref: _material_texture_asset_row(content, ref, vehicle_archive)))
+            for ref in texture_refs]
+
+
+def _material_texture_asset_row(content: Path, ref: str, vehicle_archive: Path | None) -> dict:
+    """inspect_material_texture_assets の 1 つの参照の行。"""
+    row = {
+        "reference": ref,
+        "role_candidate": _texture_role_candidate(ref),
+        "available": False,
+        "error": None,
+    }
+    try:
+        data, source = _texture_source(content, ref, vehicle_archive)
+        surface = read_swatch_surface(data)
+        surface.pop("pixels", None)
+        row.update({
+            "available": True,
+            "source": source,
+            "size": len(data),
+            "sha256": _sha256_bytes(data),
+            "surface": surface,
+        })
+    except Exception as exc:
+        row["error"] = f"{type(exc).__name__}: {exc}"
+    return row
 
 
 
@@ -1004,6 +1227,18 @@ def derived_swatch_png(source: Path, member: str | None, load: Callable[[], byte
     return remembered("derived-swatch-png", [source], member, compute, limit=16)
 
 def _material_source(content: Path, game_ref: str, vehicle_archive: Path | None) -> tuple[bytes, dict]:
+    """原本の材質（MaterialBin）のバイト列と出典。
+
+    shared_archive_reads の中（準備の間）では、同じ参照の結果を覚える（2026-11-22。部品の色の解析では、多くの MatI が
+    同じ親の MaterialBin を使い、材質ごとに Materials.zip から読み直して解凍していた）。外では毎回読む。
+    """
+    key = (str(content), str(game_ref), None if vehicle_archive is None else str(vehicle_archive))
+    data, source = scoped_memo("material-source", key,
+                               lambda: _material_source_uncached(content, game_ref, vehicle_archive))
+    return data, dict(source)
+
+
+def _material_source_uncached(content: Path, game_ref: str, vehicle_archive: Path | None) -> tuple[bytes, dict]:
     relative = _safe_game_asset_relative(game_ref)
     direct = content / Path(relative)
     if _scoped_is_file(direct):
@@ -1069,6 +1304,58 @@ def _shader_bundle(content: Path, family: str, shader_refs: list[str] | None = N
     source, shader_member, xml_member, shader_data, xml_data = scoped_memo(
         "shader_bundle", key, lambda: _shader_bundle_uncached(content, family, shader_refs))
     return dict(source), shader_member, xml_member, shader_data, xml_data
+
+
+# シェーダーの ZIP（cars/_library/shaders・_library/shaders の下。中身はゲームの更新まで変わらない）の目録と、読んだ
+# ShaderBin・XML の中身を、同じファイル（場所・機器と番号・大きさ・更新日時）のあいだプロセスで使い回す（2026-11-28）。
+# 以前は準備のたびに、車が使う系統ごとに ZIP を開いて目次を読み、2 つの項目を解凍していた（29 系統で約 85 ms）。
+# 覚える所は process_file_memo（最後まで終わった結果だけを鍵の中で入れる。窓を隠したら捨てる）。ZIP は 1 つ数十 KB
+# （車の全系統の ShaderBin と XML を合わせて約 0.5 MB）なので、数で上限を付ける。ファイルは掴んだままにしない。
+_SHADER_ZIP_NAMES_LIMIT = 96     # 目録を覚える ZIP の数（車の系統の ZIP は 32 個。無い系統を探すと全部を見る）
+_SHADER_ZIP_MEMBERS_LIMIT = 128  # 中身を覚える項目の数（1 系統で ShaderBin と XML の 2 つ）
+
+
+class _RememberedShaderZip:
+    """シェーダーの ZIP の、読むだけの写し（namelist と read だけ。目録と読んだ中身はプロセスで使い回す）。
+
+    作るときに目録を読めなければ、zipfile.ZipFile と同じ例外（OSError・BadZipFile）を出す（その結果は覚えない）。
+    """
+
+    def __init__(self, path: Path) -> None:
+        from .process_file_memo import remembered
+        self._path = path
+
+        def directory() -> tuple[tuple[str, ...], dict[str, list[str]]]:
+            with zipfile.ZipFile(path) as archive:
+                names = tuple(archive.namelist())
+            index: dict[str, list[str]] = {}
+            for name in names:
+                index.setdefault(name.replace("\\", "/").casefold(), []).append(name)
+            return names, index
+        # 目録と、_zip_member_casefold が引く辞書（_casefold_index の slash=True と同じ作り。読むだけ）
+        self._names, self._lo4fh6_casefold_slash_index = remembered(
+            "shader-zip-directory", [path], None, directory, copy="none", limit=_SHADER_ZIP_NAMES_LIMIT)
+
+    def namelist(self) -> list[str]:
+        return list(self._names)
+
+    def read(self, member: str) -> bytes:
+        from .process_file_memo import remembered
+
+        def read() -> bytes:
+            with zipfile.ZipFile(self._path) as archive:
+                return archive.read(member)
+        return remembered("shader-zip-member", [self._path], str(member), read, copy="none",
+                          limit=_SHADER_ZIP_MEMBERS_LIMIT)
+
+
+def remembered_shader_zip_value(archive: Path, kind: str, compute: Callable[[], Any]) -> Any:
+    """シェーダーの ZIP 1 つから求めた、変えられない値（バイト列・None）を、同じファイルのあいだプロセスで使い回す。
+
+    kind は求め方の名前。ファイルが無ければ覚えずに毎回 compute する（process_file_memo.remembered の決まり）。
+    """
+    from .process_file_memo import remembered
+    return remembered("shader-zip-value", [archive], str(kind), compute, copy="none", limit=_SHADER_ZIP_NAMES_LIMIT)
 
 
 def _shader_bundle_uncached(content: Path, family: str, shader_refs: list[str] | None = None) -> tuple[dict, str, str, bytes, bytes]:
@@ -1137,8 +1424,13 @@ def _shader_bundle_uncached(content: Path, family: str, shader_refs: list[str] |
                     candidates.insert(0, candidate)
     else:
         candidates.append(shader_root / 'usercustomizable.zip')
-        if shader_root.is_dir():
-            candidates.extend(path for path in sorted(shader_root.glob('*.zip')) if path not in candidates)
+
+    def archives_in_order():
+        # 候補の順は今までと同じ。フォルダーの全部の ZIP は、先の候補に無かったときだけ並べる（以前は呼ぶたびに
+        # フォルダーの一覧を作っていた。多くの系統は 1 つ目の <系統>.zip で見つかる。2026-11-28）
+        yield from candidates
+        if not global_scope and shader_root.is_dir():
+            yield from (path for path in sorted(shader_root.glob('*.zip')) if path not in candidates)
 
     # The shipped shader archives observed by the research prototype do not
     # guarantee a family-name directory inside the ZIP. Match by file-name
@@ -1147,34 +1439,34 @@ def _shader_bundle_uncached(content: Path, family: str, shader_refs: list[str] |
     bin_suffix = f"{family}.shaderbin"
     xml_suffix = f"{family}.shaderbin.xml"
     searched_archives: list[str] = []
-    for archive in candidates:
+    for archive in archives_in_order():
         if not archive.is_file():
             continue
         searched_archives.append(str(archive))
         try:
-            with zipfile.ZipFile(archive) as z:
-                if global_scope:
-                    allowed_bin = {bin_suffix.casefold(),
-                                   (family + '/' + bin_suffix).casefold()}
-                    allowed_xml = {xml_suffix.casefold(),
-                                   (family + '/' + xml_suffix).casefold()}
-                    shader_candidates = [n for n in z.namelist() if n.casefold() in allowed_bin]
-                    xml_candidates = [n for n in z.namelist() if n.casefold() in allowed_xml]
-                    if len(shader_candidates) > 1 or len(xml_candidates) > 1:
-                        raise ValueError('FH6 global Shader family ZIP has ambiguous members')
-                    shader_member = shader_candidates[0] if shader_candidates else None
-                    xml_member = xml_candidates[0] if xml_candidates else None
-                else:
-                    shader_member = _zip_member_casefold(z, bin_suffix)
-                    xml_member = _zip_member_casefold(z, xml_suffix)
-                if shader_member and xml_member:
-                    return (
-                        {"kind": "shader_zip", "path": str(archive)},
-                        shader_member,
-                        xml_member,
-                        z.read(shader_member),
-                        z.read(xml_member),
-                    )
+            z = _RememberedShaderZip(archive)
+            if global_scope:
+                allowed_bin = {bin_suffix.casefold(),
+                               (family + '/' + bin_suffix).casefold()}
+                allowed_xml = {xml_suffix.casefold(),
+                               (family + '/' + xml_suffix).casefold()}
+                shader_candidates = [n for n in z.namelist() if n.casefold() in allowed_bin]
+                xml_candidates = [n for n in z.namelist() if n.casefold() in allowed_xml]
+                if len(shader_candidates) > 1 or len(xml_candidates) > 1:
+                    raise ValueError('FH6 global Shader family ZIP has ambiguous members')
+                shader_member = shader_candidates[0] if shader_candidates else None
+                xml_member = xml_candidates[0] if xml_candidates else None
+            else:
+                shader_member = _zip_member_casefold(z, bin_suffix)
+                xml_member = _zip_member_casefold(z, xml_suffix)
+            if shader_member and xml_member:
+                return (
+                    {"kind": "shader_zip", "path": str(archive)},
+                    shader_member,
+                    xml_member,
+                    z.read(shader_member),
+                    z.read(xml_member),
+                )
         except (OSError, zipfile.BadZipFile):
             continue
     raise FileNotFoundError(
@@ -1270,15 +1562,17 @@ def _inspect_game_material_runtime_uncached(
         if not family:
             raise ValueError("material contains no shaderbin family reference")
         shader_source, shader_member, xml_member, shader_data, xml_data = _shader_bundle(content, family, shader_refs)
-        root = ET.fromstring(xml_data)
-        ids = shader_parameter_ids(shader_data, root)
-        texture_ids = shader_texture_parameter_ids(shader_data, root)
+        values = _ShaderValues(shader_data, xml_data)
+        ids = values.ids
+        texture_ids = values.texture_ids
         defaults: dict[str, dict] = {}
         overrides: dict[str, dict] = {}
         effective: dict[str, dict] = {}
-        for name, meta in ids.items():
-            default = decode_shader_default(shader_data, meta["default_record_offset"], meta["size"])
-            override = decode_material_override(material_data, meta["parameter_id_hex"], meta["size"])
+        default_values = values.defaults()
+        override_values = values.overrides(material_data)
+        for name in ids:
+            default = default_values[name]
+            override = override_values.get(name)
             if default is not None:
                 defaults[name] = {"value": default}
             if override is not None:
@@ -1286,9 +1580,9 @@ def _inspect_game_material_runtime_uncached(
             value = override if override is not None else default
             if value is not None:
                 effective[name] = {"value": value}
-        semantic_user_colors = semantic_external_user_color_evidence(root, ids)
-        texture_bindings = material_texture_bindings(material_data, shader_data, root)
-        texture_defaults = shader_texture_defaults(shader_data, root) if include_shader_default_textures else []
+        semantic_user_colors = values.semantic_user_colors()
+        texture_bindings = values.texture_bindings(material_data)
+        texture_defaults = shader_texture_defaults(shader_data, values.root) if include_shader_default_textures else []
         texture_assets = list(result.get("material_texture_assets") or [])
         for asset in texture_assets:
             if not isinstance(asset, dict):
@@ -1403,15 +1697,17 @@ def inspect_material_runtime_bytes(
         shader_source, shader_member, xml_member, shader_data, xml_data = _shader_bundle(
             content, family, shader_refs
         )
-        root = ET.fromstring(xml_data)
-        ids = shader_parameter_ids(shader_data, root)
-        texture_ids = shader_texture_parameter_ids(shader_data, root)
+        values = _ShaderValues(shader_data, xml_data)
+        ids = values.ids
+        texture_ids = values.texture_ids
         defaults: dict[str, dict] = {}
         overrides: dict[str, dict] = {}
         effective: dict[str, dict] = {}
-        for name, meta in ids.items():
-            default = decode_shader_default(shader_data, meta["default_record_offset"], meta["size"])
-            override = decode_material_override(data, meta["parameter_id_hex"], meta["size"])
+        default_values = values.defaults()
+        override_values = values.overrides(data)
+        for name in ids:
+            default = default_values[name]
+            override = override_values.get(name)
             if default is not None:
                 defaults[name] = {"value": default}
             if override is not None:
@@ -1419,8 +1715,8 @@ def inspect_material_runtime_bytes(
             value = override if override is not None else default
             if value is not None:
                 effective[name] = {"value": value}
-        semantic_user_colors = semantic_external_user_color_evidence(root, ids)
-        texture_bindings = material_texture_bindings(data, shader_data, root)
+        semantic_user_colors = values.semantic_user_colors()
+        texture_bindings = values.texture_bindings(data)
         texture_assets = list(result.get("material_texture_assets") or [])
         for asset in texture_assets:
             if not isinstance(asset, dict):
@@ -1471,6 +1767,12 @@ def _embedded_bundle_payloads(data: bytes) -> list[dict]:
     MaterialInstance diagnostics. Compressed children fail closed.
     """
     payload = bytes(data or b"")
+    from . import native_material
+    fast = native_material.grub_rows(payload, metadata=False, max_count=4096)  # 自前の部品（同じ検査。2026-11-22）
+    if fast is not None:
+        return [{"index": index, "tag": int(tag), "major": int(major), "minor": int(minor),
+                 "data": payload[offset:offset + size]}
+                for index, tag, major, minor, offset, size, _meta in fast]
     if len(payload) < 16 or struct.unpack_from("<I", payload, 0)[0] != _TAG_GRUB_BUNDLE:
         raise ValueError("embedded material instance is not a supported Grub bundle")
     major, minor = int(payload[4]), int(payload[5])
@@ -1583,9 +1885,15 @@ def inspect_embedded_material_instance_runtime(
 
         resource_path = resource_paths[0]
         base_data, base_source = _material_source(content, resource_path, vehicle_archive)
-        family = shader_family_from_material(base_data)
-        shader_refs = _shader_refs_from_material(base_data)
-        base_texture_refs = _texture_refs_from_material(base_data)
+        # 親の材質から求める値（シェーダーの種類と参照・画像の参照・SHA）は、同じ親の材質では同じ。準備の範囲
+        # （shared_archive_reads）の中では、親の材質の中身の SHA ごとに 1 回だけ求め、写しを使う（2026-11-23。
+        # 部品の色の解析では約 300 の材質が数十の親を共有し、材質ごとに求め直していた）
+        base_sha256 = _sha256_bytes(base_data)
+        family, shader_refs, base_texture_refs = scoped_memo(
+            "material-base-facts", base_sha256,
+            lambda: (shader_family_from_material(base_data), _shader_refs_from_material(base_data),
+                     _texture_refs_from_material(base_data)))
+        shader_refs, base_texture_refs = list(shader_refs), list(base_texture_refs)
         inline_texture_refs: list[str] = []
         for blob in parameter_blobs:
             for ref in _texture_refs_from_material(blob):
@@ -1599,7 +1907,7 @@ def inspect_embedded_material_instance_runtime(
             "resolved_material_path": resource_path,
             "resolved_material_source": base_source,
             "resolved_material_size": len(base_data),
-            "resolved_material_sha256": _sha256_bytes(base_data),
+            "resolved_material_sha256": base_sha256,
             "shader_family": family,
             "material_shader_refs": shader_refs,
             "material_texture_refs": texture_refs,
@@ -1610,39 +1918,57 @@ def inspect_embedded_material_instance_runtime(
         shader_source, shader_member, xml_member, shader_data, xml_data = _shader_bundle(
             content, family, shader_refs
         )
-        root = ET.fromstring(xml_data)
-        ids = shader_parameter_ids(shader_data, root)
-        texture_ids = shader_texture_parameter_ids(shader_data, root)
-        defaults: dict[str, dict] = {}
-        base_overrides: dict[str, dict] = {}
-        inline_overrides: dict[str, dict] = {}
-        effective: dict[str, dict] = {}
-        for name, meta in ids.items():
-            default = decode_shader_default(shader_data, meta["default_record_offset"], meta["size"])
-            base_override = decode_material_override(base_data, meta["parameter_id_hex"], meta["size"])
-            inline_override = None
-            for blob in parameter_blobs:
-                candidate = decode_material_override(blob, meta["parameter_id_hex"], meta["size"])
-                if candidate is not None:
-                    inline_override = candidate
-            if default is not None:
-                defaults[name] = {"value": default}
-            if base_override is not None:
-                base_overrides[name] = {"value": base_override}
-            if inline_override is not None:
-                inline_overrides[name] = {"value": inline_override}
-            value = inline_override if inline_override is not None else base_override if base_override is not None else default
-            if value is not None:
-                effective[name] = {"value": value}
+        values = _ShaderValues(shader_data, xml_data)
+        ids = values.ids
+        texture_ids = values.texture_ids
+        shader_sha256, xml_sha256 = values.sha256()
+        resolved = values.resolve_embedded(base_data, parameter_blobs)  # 自前の部品で 1 回で解く（2026-11-23）
+        if resolved is not None:
+            (base_override_count, inline_override_count, override_count, base_overrides_focus, inline_overrides_focus,
+             overrides_focus, effective_focus, texture_bindings) = resolved
+        else:
+            # 今までの処理（部品が無い・扱わない材質）。引数ごとに既定値・親の上書き・MTPR の上書きを読む
+            base_overrides: dict[str, dict] = {}
+            inline_overrides: dict[str, dict] = {}
+            effective: dict[str, dict] = {}
+            default_values = values.defaults()
+            shader_key = (shader_sha256, xml_sha256)
+            base_values = {name: (list(value) if isinstance(value, list) else value)
+                           for name, value in scoped_memo("material-base-overrides", (shader_key, base_sha256),
+                                                          lambda: values.overrides(base_data)).items()}
+            inline_values = [values.overrides(blob) for blob in parameter_blobs]
+            for name in ids:
+                default = default_values[name]
+                base_override = base_values.get(name)
+                inline_override = None
+                for found in inline_values:
+                    candidate = found.get(name)
+                    if candidate is not None:
+                        inline_override = candidate
+                if base_override is not None:
+                    base_overrides[name] = {"value": base_override}
+                if inline_override is not None:
+                    inline_overrides[name] = {"value": inline_override}
+                value = inline_override if inline_override is not None else base_override if base_override is not None else default
+                if value is not None:
+                    effective[name] = {"value": value}
 
-        base_texture_bindings = material_texture_bindings(base_data, shader_data, root)
-        inline_texture_bindings: list[dict] = []
-        for blob in parameter_blobs:
-            inline_texture_bindings.extend(material_texture_bindings(blob, shader_data, root))
-        by_name = {str(row.get("parameter_name") or ""): dict(row) for row in base_texture_bindings}
-        for row in inline_texture_bindings:
-            by_name[str(row.get("parameter_name") or "")] = dict(row)
-        texture_bindings = [by_name[key] for key in sorted(by_name) if key]
+            base_texture_bindings = [dict(row) for row in scoped_memo(
+                "material-base-texture-bindings", (shader_key, base_sha256), lambda: values.texture_bindings(base_data))]
+            inline_texture_bindings: list[dict] = []
+            for blob in parameter_blobs:
+                inline_texture_bindings.extend(values.texture_bindings(blob))
+            by_name = {str(row.get("parameter_name") or ""): dict(row) for row in base_texture_bindings}
+            for row in inline_texture_bindings:
+                by_name[str(row.get("parameter_name") or "")] = dict(row)
+            texture_bindings = [by_name[key] for key in sorted(by_name) if key]
+            merged_overrides = dict(base_overrides)
+            merged_overrides.update(inline_overrides)
+            base_override_count, inline_override_count, override_count = (
+                len(base_overrides), len(inline_overrides), len(merged_overrides))
+            base_overrides_focus, inline_overrides_focus, overrides_focus, effective_focus = (
+                focus_parameters(base_overrides), focus_parameters(inline_overrides), focus_parameters(merged_overrides),
+                focus_parameters(effective))
         texture_assets = (inspect_material_texture_assets(content, texture_refs, vehicle_archive=vehicle_archive)
                           if include_texture_assets else [])
         for asset in texture_assets:
@@ -1657,27 +1983,25 @@ def inspect_embedded_material_instance_runtime(
             if names:
                 asset["shader_texture_parameters"] = names
 
-        merged_overrides = dict(base_overrides)
-        merged_overrides.update(inline_overrides)
         result.update({
             "available": True,
             "shader_available": True,
             "shader_source": {**shader_source, "member": shader_member, "xml_member": xml_member},
-            "shader_sha256": _sha256_bytes(shader_data),
-            "shader_xml_sha256": _sha256_bytes(xml_data),
+            "shader_sha256": shader_sha256,
+            "shader_xml_sha256": xml_sha256,
             "parameter_count": len(ids),
             "texture_parameter_count": len(texture_ids),
             "shader_texture_parameters": list(texture_ids),
             "material_texture_bindings": texture_bindings,
             "material_texture_assets": texture_assets,
-            "semantic_external_user_color_inputs": semantic_external_user_color_evidence(root, ids),
-            "base_override_count": len(base_overrides),
-            "inline_override_count": len(inline_overrides),
-            "override_count": len(merged_overrides),
-            "base_overrides_focus": focus_parameters(base_overrides),
-            "inline_overrides_focus": focus_parameters(inline_overrides),
-            "overrides_focus": focus_parameters(merged_overrides),
-            "effective_focus": focus_parameters(effective),
+            "semantic_external_user_color_inputs": values.semantic_user_colors(),
+            "base_override_count": base_override_count,
+            "inline_override_count": inline_override_count,
+            "override_count": override_count,
+            "base_overrides_focus": base_overrides_focus,
+            "inline_overrides_focus": inline_overrides_focus,
+            "overrides_focus": overrides_focus,
+            "effective_focus": effective_focus,
         })
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
@@ -1688,6 +2012,19 @@ def _number(effective: dict, name: str) -> float | None:
     if isinstance(value, (int, float)) and math.isfinite(float(value)):
         return float(value)
     return None
+
+
+def _linear_rgb(effective: dict, name: str) -> list[float] | None:
+    """色の引数（4 成分）の RGB。値が無い・数でない・有限でなければ None。"""
+    value = ((effective.get(name) or {}).get("value"))
+    if not isinstance(value, list) or len(value) < 3:
+        return None
+    rgb = []
+    for component in value[:3]:
+        if not isinstance(component, (int, float)) or isinstance(component, bool) or not math.isfinite(float(component)):
+            return None
+        rgb.append(round(max(0.0, float(component)), 9))
+    return rgb
 
 
 def _bool(effective: dict, name: str) -> bool | None:
@@ -1801,6 +2138,10 @@ def release_safe_viewer_candidate(
     user_color_swap = _bool(effective_focus, "UserColorSwapPrimarySecondaryBool")
     user_color_flop_switch1 = _bool(effective_focus, "UserColorFlopSwitch1Bool")
     user_color_flop_switch2 = _bool(effective_focus, "UserColorFlopSwitch2Bool")
+    # カメレオン塗装（2026-11-29）：シェーダーに使う人の色の角度の切り替え（UserColorFlopSwitch1/2）が無い
+    # car_automotive_paint では、ColorFlopSwitchBool が真なら、見る角度が浅いほど GlancingFlopColor（線形の RGB）へ移る。
+    color_flop_switch = _bool(effective_focus, "ColorFlopSwitchBool")
+    glancing_flop_color = _linear_rgb(effective_focus, "GlancingFlopColorColorParam")
     clearcoat_normal_u2_tiling = _number(effective_focus, "ClearCoatNormalU2_Tiling_floatVal")
     clearcoat_normal_v2_tiling = _number(effective_focus, "ClearCoatNormalV2_Tiling_floatVal")
     anisotropy_strength = _number(effective_focus, "AnisoStrength_floatVal")
@@ -1821,6 +2162,8 @@ def release_safe_viewer_candidate(
             "user_color_swap_primary_secondary": user_color_swap,
             "user_color_flop_switch1": user_color_flop_switch1,
             "user_color_flop_switch2": user_color_flop_switch2,
+            "color_flop_switch": color_flop_switch,
+            "glancing_flop_color": glancing_flop_color,
             "clearcoat_normal_u2_tiling": clearcoat_normal_u2_tiling,
             "clearcoat_normal_v2_tiling": clearcoat_normal_v2_tiling,
             "anisotropy_strength": anisotropy_strength,

@@ -9,14 +9,44 @@ import mimetypes
 import re
 import secrets
 import threading
+import time
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import http.client as _http_client
+from functools import lru_cache
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
+from .evidence_mode import evidence_enabled
+
+
+@lru_cache(maxsize=4096)
+def _resolved_path(value: str) -> Path:
+    """場所の文字列を正規化した Path（同じプロセスでは覚える）。
+
+    Windows の Path.resolve は場所ごとにファイルを開いて本当の名前を問い合わせるので、ゲームのフォルダー
+    （C:/XboxGames の下）では 1 回が重い。画像を 1 枚渡すたびに同じ ZIP の場所を正規化していた（2026-11-28 の測りで、
+    初めて開く車 1 台あたり 1 秒近く）。同じプロセスの中で、ゲームのフォルダーの中の場所の結び付きは変わらない。
+    """
+    return Path(value).resolve()
 from .package import FullLiveryPackageError, read_package_member, validate_livery_inspection_artifact
 from .render_contract import MASK_PAGE_COUNT, RENDER_CONTRACT_FORMAT
+
+# 部品の画像の束（api/local-render/texture-bundle）の形：印と版（8 バイト）・数（4 バイト）、続けて項目ごとに
+# 名前の長さ（2 バイト）・名前（ASCII）・中身の長さ（4 バイト）・中身（1 枚ごとの受け口が返すのと同じバイト列）。
+TEXTURE_BUNDLE_MAGIC = b"LO4BDL\0\1"
+TEXTURE_BUNDLE_LIMIT = 512  # 1 回の束に入れる最大の数（1 台は 約 250 枚）
+TEXTURE_BUNDLE_THREADS = 4  # 束 1 つの原本を並行に読む糸の数（ページは束を 24 枚ずつに分けて最大 6 つ同時に頼む）
+_SHA256_NAME = re.compile(r"[0-9a-f]{64}")
+
+
+def original_matches(data: bytes, sha256: str) -> bool:
+    """記録した位置から読んだ原本が記録と同じか。普段は、位置から読めた（大きさが合った）ことで足りるとし、SHA-256 の
+    照合は開発用（LO4FH6_EVIDENCE=1）のときだけ行う（1 台で原本 約 16 MB を毎回照合していた。2026-11-23）。"""
+    if not evidence_enabled():
+        return True
+    return hashlib.sha256(data).hexdigest() == sha256
 
 
 
@@ -35,6 +65,7 @@ def git_checkout_identity(static_root: Path) -> dict | None:
     if revision is None:
         return None
     commit = revision["commit"]
+    date = ""
     if revision["source_type"] == "git-archive":
         branch = ""
         date = revision["committed"][:10]
@@ -48,6 +79,8 @@ def git_checkout_identity(static_root: Path) -> dict | None:
         "display_label": label,
         "source_commit": commit,
         "source_branch": branch,
+        # display_label は日本語の文。ページは言語に合わせて、番号・ブランチ・日付から文を組み立て直す（2026-11-29）。
+        "source_committed_date": date,
         "source_type": revision["source_type"],
         # 作業ツリーの変更の有無は git に比べさせないと分からないので出さない。
         "worktree_modified": None,
@@ -56,6 +89,58 @@ def git_checkout_identity(static_root: Path) -> dict | None:
     }
 
 
+# 段階に分けた表示で、ページが次の段を 1 回の問い合わせで待つ最長の秒（来なければページがもう一度求める）。
+PROGRESSIVE_WAIT_SECONDS = 20.0
+
+
+class _InspectorHTTPServer(ThreadingHTTPServer):
+    # ページは viewer.js と数十の部品を同時に読み込む。段階に分けた表示では、その間も準備の計算が続き、受付の糸が
+    # GIL を待つので、受付の待ち行列を広げる（既定の 5 件では接続が断られ、viewer.js の読み込みが失敗した。2026-11-22）。
+    request_queue_size = 128
+
+
+
+# ---- 要求の見出しの速い読み（2026-11-23） ----
+# http.server は要求の見出しを email のパーサー（Python で書かれた物）で読み、ページが画像・GLB を頼むたびに 1 回
+# 約 0.2 ms、初めて開く車で 1 台 約 0.05 秒、GIL を持っていた。この窓口の糸の要求だけ、1 行ずつ「名前: 値」に分けて
+# 同じ HTTPMessage を作る（名前はそのまま、値は compat32 の header_source_parse と同じく前の空白と後ろの改行を除く）。
+# 続きの行・名前に使えない文字・行の途中の改行など、見慣れない形の見出しは今までどおり email のパーサーで読む。
+_FAST_HEADER_THREAD = threading.local()
+_HEADER_NAME = re.compile(r"[\x21-\x39\x3b-\x7e]+")
+_ORIGINAL_PARSE_HEADERS = _http_client.parse_headers
+
+
+def _fast_header_message(lines: list[bytes], message_class):
+    pairs = []
+    for raw in lines:
+        if raw in (b"\r\n", b"\n", b""):
+            break
+        line = raw.decode("iso-8859-1")
+        body = line[:-2] if line.endswith("\r\n") else line[:-1] if line.endswith("\n") else None
+        if body is None or "\r" in body or "\n" in body:
+            return None
+        name, colon, value = body.partition(":")
+        if not colon or not _HEADER_NAME.fullmatch(name):
+            return None
+        pairs.append((name, value.lstrip(" \t\r\n").rstrip("\r\n")))
+    message = message_class()
+    for name, value in pairs:
+        message[name] = value
+    message.set_payload("")
+    return message
+
+
+def _parse_headers(fp, _class=_http_client.HTTPMessage):
+    if not getattr(_FAST_HEADER_THREAD, "active", False):
+        return _ORIGINAL_PARSE_HEADERS(fp, _class)
+    lines = _http_client._read_headers(fp)  # 同じ行の長さ・数の上限と例外
+    message = _fast_header_message(lines, _class)
+    return message if message is not None else _http_client._parse_header_lines(lines, _class)
+
+
+if _http_client.parse_headers is _ORIGINAL_PARSE_HEADERS:
+    _http_client.parse_headers = _parse_headers
+
 class LiveryInspectorServer:
     """埋込みLivery Inspector専用のトークン保護付きlocalhostサーバー。"""
 
@@ -63,6 +148,9 @@ class LiveryInspectorServer:
         self.static_root = Path(static_root).resolve()
         self._package: Path | None = None
         self._local_mesh: Path | None = None
+        # 準備で書いたばかりの車の GLB の中身（ファイルの識別と一緒）。ページが最初に求めたときに、ディスクから
+        # 読み直さずに渡し、渡したら持たない（2026-11-23）
+        self._local_mesh_bytes: tuple[tuple, bytes] | None = None
         self._local_body_kit_mesh: Path | None = None
         self._local_body_kit: dict = {}
         self._local_body_kit_variants: list[dict] = []
@@ -89,7 +177,29 @@ class LiveryInspectorServer:
         self._body_trim_bc7_cache: dict[str, bytes] = {}
         # 元の 2 枚のまま渡すラベル（<入力の SHA-256>.label → 大きさ・上書きの色・各画像の参照と位置。2026-11-21）
         self._body_trim_labels: dict[str, dict] = {}
+        # BC のまま渡すゲームの画像（GLB の texture の拡張 LO4FH6_swatch_texture）。ページへ渡す GLB の文書から、
+        # 渡してよい原本（SHA-256 → 参照・位置）を集める（GLB の識別ごとに 1 回。2026-11-23）
+        self._swatch_registry: tuple | None = None
+        # 部品の色の記録（body_trim_colors）にある、BC のまま渡す画像の原本（SHA-256 → {reference, location}）
+        self._body_trim_swatches: dict[str, dict] = {}
         self._body_trim_bc7_lock = threading.Lock()
+        # 段階に分けた表示（2026-11-22）。第 1 段（車体の形と塗装だけ）を見せている間に、残りをそろえた状態を預かり
+        # （_progressive_staged。別に組み立てた、起動していないサーバー）、ページが次の段を求めたとき（api/progressive）に
+        # 入れ替える。ページは第 1 段の読み込みを終えてから求めるので、読み込みの途中で中身が変わらない。
+        self._progressive: dict = {"stage": "complete", "generation": 0}
+        self._progressive_staged: LiveryInspectorServer | None = None
+        self._progressive_staged_stage = "complete"
+        self._progressive_condition = threading.Condition()
+        self._progressive_adopted = threading.Event()
+        # 中身を入れる前にページを開いたとき（2026-11-28）：中身が入る（release_content）まで、目録と車体の GLB の求めを
+        # 待たせる。ページは準備と並んで起動し（viewer.js・Three.js の読み込み・WebGL の用意）、中身が入ったらすぐ受け取る。
+        # 待ちが期限を過ぎたら待たせるのをやめ（content_hold_expired）、呼び出し側はページを読み直す。
+        self._content_ready = threading.Event()
+        self._content_ready.set()
+        self._content_hold_deadline = 0.0
+        self.content_hold_expired = False
+        # 先に開いたページ（URL に部品の選択が無い）へ、目録で渡す部品の選択（part-selection と同じ形。2026-11-28）
+        self._requested_part_selection: dict[str, int] = {}
         self._token = secrets.token_urlsafe(18)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -105,6 +215,31 @@ class LiveryInspectorServer:
     def package_path(self) -> Path | None:
         return self._package
 
+    def hold_content(self, seconds: float) -> None:
+        """中身が入るまで（release_content）、目録と車体の GLB の求めを最大 seconds 秒待たせる（start の前に呼ぶ）。"""
+        self.content_hold_expired = False
+        self._content_hold_deadline = time.monotonic() + max(0.0, float(seconds))
+        self._content_ready.clear()
+
+    def release_content(self, part_selection: dict | None = None) -> None:
+        """待たせている求めに、今の中身で答える。part_selection（部品の選択）は目録の requested_part_selection で渡す
+        （ページは URL に部品の選択が無いときに使う）。"""
+        self._requested_part_selection = {
+            str(key): int(value) for key, value in (part_selection or {}).items()
+            if str(key).strip() and isinstance(value, int) and not isinstance(value, bool)}
+        self._content_ready.set()
+
+    def _wait_content(self) -> None:
+        if self._content_ready.is_set():
+            return
+        while not self._content_ready.is_set() and self._server is not None:
+            remaining = self._content_hold_deadline - time.monotonic()
+            if remaining <= 0:
+                self.content_hold_expired = True
+                self._content_ready.set()
+                return
+            self._content_ready.wait(min(remaining, 0.5))
+
     def set_capture_caption(self, caption: dict | None) -> None:
         """保存する画像（現在視点・6方向）の下の帯に書く、ペイントの情報を受け取る（2026-11-21）。
 
@@ -118,21 +253,150 @@ class LiveryInspectorServer:
         }
 
     def set_viewer_preferences(self, preferences: dict | None) -> None:
-        """Viewer の画面の好み（自動回転の速さの倍率）を受け取る（2026-11-22）。
+        """Viewer の画面の好み（自動回転の速さの倍率、ライトの入・切）を受け取る（2026-11-22・23）。
 
-        ページは /api/manifest の viewer_preferences で受け取る。倍率は 1〜3 の数だけを渡し、ほかは渡さない。
+        ページは /api/manifest の viewer_preferences で受け取る。倍率は 1〜3 の数、ライトは真偽、照明は standard・xbox・
+        studio、自動回転の入・切とデモ用保護は真偽（モザイクの強さは 12・24・40）だけを渡し、ほかは渡さない。
         """
         source = preferences if isinstance(preferences, dict) else {}
         speed = source.get("auto_rotate_speed")
         valid = isinstance(speed, (int, float)) and not isinstance(speed, bool) and 1.0 <= float(speed) <= 3.0
         self._viewer_preferences = {"auto_rotate_speed": float(speed)} if valid else {}
+        if isinstance(source.get("lights"), bool):
+            self._viewer_preferences["lights"] = source["lights"]
+        # 研究・診断用の欄の表示の入・切（2026-11-28）。真偽だけを渡す
+        if isinstance(source.get("show_research_menu"), bool):
+            self._viewer_preferences["show_research_menu"] = source["show_research_menu"]
+        # 照明の組（照明：ゲーム風／Xbox風／スタジオ風。2026-11-28）は決まった名前だけを渡す
+        if source.get("lighting") in ("standard", "xbox", "studio"):
+            self._viewer_preferences["lighting"] = source["lighting"]
+        # 自動回転の入・切とデモ用保護（2026-11-28）。真偽と、モザイクの強さは決まった数だけを渡す
+        # 照明の欄の「HDR の見え方に寄せる」（2026-11-29）も真偽だけを渡す
+        for key in ("auto_rotate", "demo_hide_title", "demo_hide_source", "demo_mosaic", "hdr_look"):
+            if isinstance(source.get(key), bool):
+                self._viewer_preferences[key] = source[key]
+        if source.get("language") in ("ja", "en"):
+            self._viewer_preferences["language"] = source["language"]
+        strength = source.get("demo_mosaic_strength")
+        if type(strength) is int and strength in (12, 24, 40):
+            self._viewer_preferences["demo_mosaic_strength"] = strength
+
+    # 次の段へ入れ替えるときに、預かった状態から写す項目（ページへ渡す中身のすべて。受付・鍵・糸は写さない）。
+    PROGRESSIVE_STATE_FIELDS = (
+        "_package", "_manifest", "_local_mesh", "_local_mesh_bytes", "_local_body_kit_mesh", "_local_body_kit",
+        "_local_body_kit_variants", "_local_body_kit_variant_meshes", "_local_body_kit_deferred",
+        "_local_body_kit_convert", "_local_render", "_capture_caption", "_viewer_preferences",
+        "_gpu_livery_runtime", "_stock_body_only", "_private_wheel_research", "_private_wheel_png",
+        "_part_options", "_body_trim_source", "_body_trim_bc7_refs", "_body_trim_bc7_locations",
+        "_body_trim_bc7_cache", "_body_trim_labels", "_body_trim_swatches", "_swatch_registry",
+    )
+
+    # 段の名前：paint（ペイントの合成に要る物だけ。車体の形はまだ）、first（車体の形と塗装。ホイール・タイヤ・部品の色は
+    # まだ）、parts（部品の色まで。ホイール・タイヤはまだ）、complete（全部）。
+    PROGRESSIVE_STAGES = ("paint", "first", "parts", "complete")
+
+    @property
+    def progressive_stage(self) -> str:
+        """ページへ渡している段（paint・first・parts・complete）。"""
+        return str(self._progressive.get("stage") or "complete")
+
+    def set_progressive_first_stage(self, stage: str = "first") -> None:
+        """今の中身を途中の段として渡す（ページは次の段を api/progressive で待つ）。"""
+        if stage not in ("paint", "first"):
+            raise ValueError(f"unknown progressive stage: {stage}")
+        with self._progressive_condition:
+            generation = int(self._progressive.get("generation") or 0) + 1
+            self._progressive = {"stage": stage, "generation": generation}
+            self._progressive_staged = None
+            self._progressive_adopted.clear()
+            self._progressive_condition.notify_all()
+
+    def stage_progressive_state(self, staged: "LiveryInspectorServer", stage: str = "complete") -> None:
+        """次の段の中身（別に組み立てた、起動していないサーバー）を預ける。ページが求めたときに入れ替える。
+
+        ページが求める前に、さらに後の段を預けたときは、後の段だけを渡す（間の段は飛ばす）。
+        """
+        if stage not in self.PROGRESSIVE_STAGES:
+            raise ValueError(f"unknown progressive stage: {stage}")
+        with self._progressive_condition:
+            self._progressive_staged = staged
+            self._progressive_staged_stage = stage
+            self._progressive_condition.notify_all()
+
+    def adopt_progressive_state(self) -> bool:
+        """預かった状態があれば、ページを待たずに入れ替える（ページが求めないまま時間が過ぎたときなど）。"""
+        with self._progressive_condition:
+            return self._adopt_progressive_locked()
+
+    def wait_progressive_adopted(self, timeout: float) -> bool:
+        """全部そろった段（complete）へ入れ替わるまで待つ（入れ替わったら True）。"""
+        return self._progressive_adopted.wait(max(0.0, float(timeout)))
+
+    def share_gpu_livery_runtime(self, other: "LiveryInspectorServer") -> None:
+        """ペイントの GPU の入力を、別のサーバーと同じ物にする（同じペイントの次の段で作り直さない）。"""
+        self._gpu_livery_runtime = other._gpu_livery_runtime
+
+    def _adopt_progressive_locked(self) -> bool:
+        staged = self._progressive_staged
+        if staged is None:
+            return False
+        for name in self.PROGRESSIVE_STATE_FIELDS:
+            setattr(self, name, getattr(staged, name))
+        stage = self._progressive_staged_stage
+        self._progressive_staged = None
+        self._progressive = {"stage": stage, "generation": int(self._progressive.get("generation") or 0) + 1}
+        if stage == "complete":
+            self._progressive_adopted.set()
+        self._progressive_condition.notify_all()
+        return True
+
+    def _local_mesh_id(self) -> str:
+        path = self._local_mesh
+        if path is None:
+            return ""
+        try:
+            stat = path.stat()
+        except OSError:
+            return ""
+        return f"{stat.st_size}:{stat.st_mtime_ns}"
+
+    def _progressive_request(self, request: BaseHTTPRequestHandler) -> None:
+        """api/progressive?after=<段の番号>：その番号より新しい段になるまで待って、今の段を返す。
+
+        第 1 段を描き終えたページが求める。残りがそろっていれば（預かっていれば）ここで入れ替えて返す。そろうまで
+        最大 PROGRESSIVE_WAIT_SECONDS 秒待ち、来なければ今の段のまま返す（ページはもう一度求める）。
+        """
+        try:
+            after = int((parse_qs(urlsplit(request.path).query).get("after") or ["0"])[0])
+        except (TypeError, ValueError):
+            after = 0
+        deadline = time.monotonic() + PROGRESSIVE_WAIT_SECONDS
+        with self._progressive_condition:
+            while True:
+                if int(self._progressive.get("generation") or 0) > after:
+                    break
+                if self._progressive_staged is not None:
+                    self._adopt_progressive_locked()
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or self._server is None:
+                    break
+                self._progressive_condition.wait(min(remaining, 0.5))
+            payload = dict(self._progressive)
+        self._send(request, json.dumps(payload).encode("utf-8"), "application/json")
 
     def set_package(self, package: Path | str) -> dict:
         path = Path(package).resolve()
         manifest = validate_livery_inspection_artifact(path)
+        with self._progressive_condition:
+            # 新しいペイントの中身は全部そろった物として渡す（段の番号は戻さない）。
+            self._progressive = {"stage": "complete",
+                                 "generation": int(self._progressive.get("generation") or 0)}
+            self._progressive_staged = None
         self._package = path
         self._manifest = manifest
         self._local_mesh = None
+        self._local_mesh_bytes = None
         self._local_body_kit_mesh = None
         self._local_body_kit = {}
         self._local_body_kit_variants = []
@@ -144,6 +408,9 @@ class LiveryInspectorServer:
         self._stock_body_only = {}
         self._private_wheel_research = {}
         self._private_wheel_png = None
+        # 同じサーバーで別の車へ入れ替えるとき（2026-11-23）、前の車の部品の選択肢を次の車の目録に残さない
+        # （途中の段では部品の選択肢を登録しないので、ここで空にしないと前の車の一覧がページに出る）
+        self._part_options = {}
         return manifest
 
     def set_verified_stock_body(self, mesh: Path | str, *, car_id: int, model_code: str,
@@ -168,7 +435,8 @@ class LiveryInspectorServer:
             path, require_product_accepted=True,
             required_firstparty_scope="ORIGINAL_STOCK_STATIC__VIEWER_FUNCTIONAL_CANDIDATE",
         )
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        from .cache_gzip import read as read_cached  # SHA は中身の値（gzip で置いた物は展開する。2026-11-29）
+        digest = hashlib.sha256(read_cached(path)).hexdigest()
         if digest != expected_sha256:
             raise FullLiveryPackageError("Stock GLBのSHAが準備記録と異なります")
         self.set_local_mesh(path)
@@ -186,12 +454,28 @@ class LiveryInspectorServer:
                        "title": "原本Stock車体（Liveryなし）"},
         }
 
-    def set_local_mesh(self, mesh: Path | str | None) -> None:
+    @staticmethod
+    def _file_identity(path: Path) -> tuple | None:
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        return (stat.st_size, stat.st_mtime_ns, getattr(stat, "st_ino", 0))
+
+    def set_local_mesh(self, mesh: Path | str | None, *, data: bytes | None = None) -> None:
+        """ページへ渡す車の GLB。data（準備で書いたばかりの中身）を渡すと、ページが最初に求めたときに、ファイルの
+        識別（大きさ・更新日時）が今と同じならディスクから読み直さずに渡す（2026-11-23）。
+
+        車体の形の GLB と差分だけで持つ GLB（<名前>.deltaglb、delta_glb_file。2026-11-28）も受け取る。ページが求めたら、
+        車体の形の GLB と差分からメモリーで組み立てて渡す（ディスクには書かない）。"""
+        from . import delta_glb_file
+        self._local_mesh_bytes = None
         if mesh is None:
             self._local_mesh = None
             return
         path = Path(mesh).resolve()
-        if not path.is_file() or path.suffix.casefold() != ".glb":
+        delta = delta_glb_file.is_delta_glb(path)
+        if not path.is_file() or not (delta or path.suffix.casefold() == ".glb"):
             raise FullLiveryPackageError("The local inspection mesh is not a readable GLB file.")
         # 元r485正常経路と完成NORMALは保全。研究中のhidden-only GLBだけ
         # GPU-onlyアトラス準備の前に拒否し、WIPを完成資産と誤認しない。
@@ -201,6 +485,49 @@ class LiveryInspectorServer:
         except ValueError as exc:
             raise FullLiveryPackageError(str(exc)) from exc
         self._local_mesh = path
+        identity = self._file_identity(path)
+        try:
+            length = delta_glb_file.target_length(path) if delta else (identity[0] if identity else None)
+            if not delta and identity is not None and type(data) is bytes and length != len(data):
+                from . import cache_gzip  # gzip で置いた GLB は中身の長さで比べる（2026-11-29）
+                length = cache_gzip.content_length(path)
+        except OSError as exc:
+            raise FullLiveryPackageError("The local inspection mesh is not a readable GLB file.") from exc
+        if type(data) is bytes and identity is not None and length == len(data):
+            self._local_mesh_bytes = (identity, data)
+
+    def _local_mesh_payload(self) -> bytes:
+        """ページへ渡す車の GLB の中身（覚えた中身が今のファイルと同じなら、それを 1 回だけ使う）。
+
+        差分だけで持つ GLB は、車体の形の GLB と差分からメモリーで組み立てる（組み立てた中身は渡したら手放す）。
+        gzip で置いた GLB（cache_gzip。2026-11-29）は、置いたままのバイト列（圧縮したまま）を返す。渡す所
+        （_send_glb）が、ブラウザーが受けるなら Content-Encoding: gzip で、受けなければ展開して渡す。"""
+        from . import delta_glb_file
+        held = self._local_mesh_bytes
+        path = self._local_mesh
+        delta = path is not None and delta_glb_file.is_delta_glb(path)
+        if held is not None and path is not None:
+            self._local_mesh_bytes = None
+            if self._file_identity(path) == held[0]:
+                if delta:
+                    delta_glb_file.forget(path)
+                return held[1]
+        if delta:
+            try:
+                return delta_glb_file.take(path)
+            except OSError as exc:
+                raise FullLiveryPackageError("車体の形の GLB が無い・変わったため、車の GLB を組み立てられません。"
+                                             "開き直してください") from exc
+        return path.read_bytes()
+
+    def _local_mesh_read(self) -> bytes:
+        """ページへ渡す車の GLB の中身を読む（渡す前の確かめ用。預かった中身は手放さない。gzip で置いた物は展開する）。"""
+        from . import bytes_memo, cache_gzip, delta_glb_file
+        held = self._local_mesh_bytes
+        path = self._local_mesh
+        if held is not None and self._file_identity(path) == held[0]:
+            return held[1]
+        return bytes_memo.read_file(path) if delta_glb_file.is_delta_glb(path) else cache_gzip.read(path)
 
     def set_private_source_wheel_research(
         self, rgba_png: Path | str, source_proof: Path | str, material_proof: Path | str,
@@ -254,7 +581,7 @@ class LiveryInspectorServer:
             raise FullLiveryPackageError("Wheel原本RGBAのサイズ・色形式が署名と違います")
         from .source_bound_material import glb_source_primitives
         matched = glb_source_primitives(
-            self._local_mesh.read_bytes(),
+            self._local_mesh_read(),
             str(source["source_entry"]),
             int(material["wheel_material_id"]),
         )
@@ -406,7 +733,10 @@ class LiveryInspectorServer:
         """色の解析の記録から、原本から直接渡す飾りの画像（.bc7）とラベル（.label）の参照・位置を覚える。"""
         if not isinstance(groups, dict):
             return
+        from .swatch_passthrough import desc_sources, record_swatches
+        swatches = desc_sources(record_swatches(groups))
         with self._body_trim_bc7_lock:
+            self._body_trim_swatches.update(swatches)
             for record in groups.values():
                 texture = record.get("texture") if isinstance(record, dict) else None
                 name = str((texture or {}).get("file") or "") if isinstance(texture, dict) else ""
@@ -431,9 +761,9 @@ class LiveryInspectorServer:
         content_root, vehicle_archive = source
         try:
             if "file" in location:
-                path = Path(str(location["file"])).resolve()
+                path = _resolved_path(str(location["file"]))
             else:
-                path = Path(str(location["archive"])).resolve()
+                path = _resolved_path(str(location["archive"]))
             if path != vehicle_archive and not path.is_relative_to(content_root):
                 return None
             if "file" in location:
@@ -498,6 +828,170 @@ class LiveryInspectorServer:
             return output.getvalue(), "image/png"
         return b"LO4BC7\0\1" + struct.pack("<II", width, height) + pixels, "application/octet-stream"
 
+    def _swatch_sources(self) -> dict:
+        """ページへ渡す GLB の texture の拡張にある原本（SHA-256 → {reference, location}）。GLB の文書だけを読む。"""
+        from . import delta_glb_file
+        from .swatch_passthrough import EXTENSION, part_ao_sources, texture_sources
+        path = self._local_mesh
+        if path is None:
+            return {}
+        identity = (str(path), self._file_identity(path))
+        held = self._swatch_registry
+        if held is not None and held[0] == identity:
+            return held[1]
+        found: dict = {}
+        try:
+            held = self._local_mesh_bytes
+            if held is not None and held[0] == identity[1]:
+                # 準備で書いたばかりの中身（ページがまだ求めていない）があれば、ディスクから読まない
+                header = held[1][:20]
+                body = held[1]
+            elif delta_glb_file.is_delta_glb(path):
+                # 差分だけで持つ GLB は、車体の形の GLB を読まずに差分から JSON の区画だけを取り出す（2026-11-28）
+                chunk = delta_glb_file.json_chunk(path)
+                header = struct.pack("<4sII", b"glTF", 2, 0) + struct.pack("<I4s", len(chunk), b"JSON")
+                body = header + chunk
+            else:
+                from .cache_gzip import open_content  # gzip で置いた車体の GLB は展開しながら読む（2026-11-29）
+                with open_content(path) as handle:
+                    header = handle.read(20)
+                    length = struct.unpack_from("<I", header, 12)[0] if len(header) == 20 else 0
+                    body = header + handle.read(length) if 0 < length <= 256 * 1024 * 1024 else b""
+            if len(header) == 20 and header[:4] == b"glTF" and header[16:20] == b"JSON":
+                length = struct.unpack_from("<I", header, 12)[0]
+                # 拡張の名前も部品の陰の記録（2026-11-29）も文書に無ければ解かない（車体だけの GLB など。2026-11-23）
+                if (0 < length <= 256 * 1024 * 1024 and len(body) >= 20 + length
+                        and (body.find(EXTENSION.encode("ascii"), 20, 20 + length) >= 0
+                             or body.find(b"lo4fh6_part_ao", 20, 20 + length) >= 0)):
+                    doc = json.loads(body[20:20 + length])
+                    found = texture_sources(doc)
+                    # 部品の陰の画像（場面の extras の lo4fh6_part_ao）も、同じく原本のまま渡してよい物にする
+                    for scene in doc.get("scenes") or []:
+                        if isinstance(scene, dict):
+                            found.update(part_ao_sources(scene.get("extras")))
+        except (OSError, ValueError, TypeError, struct.error):
+            found = {}
+        self._swatch_registry = (identity, found)
+        return found
+
+    def _load_swatch_original(self, sha256: str, sources: dict | None = None) -> bytes | None:
+        """BC のまま渡すゲームの画像の原本（GLB の拡張にある物だけ。SHA-256 が同じときだけ）。記録した位置から直接読み、
+        合わなければ ZIP の項目の名前で読む（場所はゲームのフォルダーか車の ZIP の中だけ）。
+
+        sources は束で先に作った原本の表（_swatch_sources）。渡されたときは、1 枚ごとに GLB の識別を取り直さない。"""
+        entry = (sources if sources is not None else self._swatch_sources()).get(sha256)
+        if entry is None:
+            with self._body_trim_bc7_lock:
+                entry = self._body_trim_swatches.get(sha256)
+        if entry is None:
+            return None
+        with self._body_trim_bc7_lock:
+            source = self._body_trim_source
+            data = self._body_trim_bc7_cache.get(sha256)
+        if data is not None:
+            return data
+        if source is None:
+            return None
+        location = entry.get("location")
+        if isinstance(location, dict):
+            located = self._read_body_trim_located(location, source)
+            if located is not None and original_matches(located, sha256):
+                data = located
+            elif isinstance(location.get("archive"), str) and isinstance(location.get("member"), str):
+                import zipfile
+                content_root, vehicle_archive = source
+                path = _resolved_path(str(location["archive"]))
+                if path == vehicle_archive or path.is_relative_to(content_root):
+                    try:
+                        with zipfile.ZipFile(path) as archive:
+                            read = archive.read(location["member"])
+                        if hashlib.sha256(read).hexdigest() == sha256:
+                            data = read
+                    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+                        data = None
+        if data is None:
+            data = self._load_body_trim_original(sha256, str(entry["reference"]), None)
+            return data
+        with self._body_trim_bc7_lock:
+            self._body_trim_bc7_cache[sha256] = data
+            while len(self._body_trim_bc7_cache) > 256:
+                self._body_trim_bc7_cache.pop(next(iter(self._body_trim_bc7_cache)))
+        return data
+
+    def _swatch_texture(self, sha256: str, sources: dict | None = None) -> tuple[bytes, str] | None:
+        """BC のまま渡すゲームの画像 1 枚（LO4TEX の形。swatch_passthrough.pack_lo4tex）。"""
+        from .swatch_passthrough import pack_lo4tex, surface_of
+        data = self._load_swatch_original(sha256, sources)
+        surface = surface_of(data) if data is not None else None
+        if surface is None:
+            return None
+        return pack_lo4tex(surface), "application/octet-stream"
+
+    def _swatch_png(self, kind: str, shas: list[str]) -> tuple[bytes, str] | None:
+        """BC を受け取れない GPU のため、今まで準備で作っていたのと同じ PNG を作る（作り方 kind ごと）。"""
+        datas = [self._load_swatch_original(sha) for sha in shas]
+        if any(data is None for data in datas):
+            return None
+        try:
+            if kind == "rgba" and len(datas) == 1:
+                from .source_tire_composite import decode_swatch_rgba
+                return decode_swatch_rgba(datas[0])[0], "image/png"
+            if kind == "normal" and len(datas) == 1:
+                from .source_tire_original_normal import _build_normal_swatch_entry
+                return _build_normal_swatch_entry(datas[0], shas[0], shas[0])["png"], "image/png"
+            if kind == "wheel" and len(datas) == 2:
+                from .source_wheel_local_textures import wheel_png_from_originals
+                return wheel_png_from_originals(datas[0], datas[1]), "image/png"
+            if kind in ("rgb", "emission", "mask-r", "mask-a"):
+                # 部品の材質の画像（大きさは原本のまま。ページが縮めて使う）
+                from .swatch_passthrough import part_png
+                payload = part_png(kind, datas)
+                return (payload, "image/png") if payload is not None else None
+        except Exception:  # noqa: BLE001  作れなければ渡さない（ページは原本の画像なしで描く）
+            return None
+        return None
+
+    def _texture_bundle_item(self, name: str, sources: dict | None = None) -> bytes | None:
+        """束の項目 1 つの中身（1 枚ごとの受け口と同じ）。swatch/<sha>・bc7/<sha>・label/<sha>/<base|alpha>。
+        渡せない・名前の形が違うときは None。"""
+        parts = name.split("/")
+        try:
+            if len(parts) == 2 and parts[0] == "swatch" and _SHA256_NAME.fullmatch(parts[1]):
+                served = self._swatch_texture(parts[1], sources)
+            elif len(parts) == 2 and parts[0] == "bc7" and _SHA256_NAME.fullmatch(parts[1]):
+                served = self._body_trim_bc7(parts[1] + ".bc7", png=False)
+            elif (len(parts) == 3 and parts[0] == "label" and _SHA256_NAME.fullmatch(parts[1])
+                  and parts[2] in ("base", "alpha")):
+                served = self._body_trim_label(parts[1] + ".label", part=parts[2], png=False)
+            else:
+                return None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return served[0] if served is not None else None
+
+    def _texture_bundle(self, names: list[str]) -> bytes:
+        """部品の画像の束（TEXTURE_BUNDLE_MAGIC の形）。渡せない項目は入れない（ページは 1 枚ずつの道に戻る）。
+
+        項目の原本は何本かの糸で並行に読む（ZIP の読みと zlib の展開は GIL を外す。1 枚ずつの受け口では要求ごとの糸で
+        並行に読めていたのと同じ程度にする）。並びは頼まれた順。"""
+        from concurrent.futures import ThreadPoolExecutor
+        wanted = [name for name in dict.fromkeys(names) if 0 < len(name.encode("ascii", "ignore")) <= 255]
+        if not wanted:
+            return TEXTURE_BUNDLE_MAGIC + struct.pack("<I", 0)
+        # 原本の表（_swatch_sources）は先に 1 回作っておく（並行に作り始めない）
+        sources = self._swatch_sources()
+        with ThreadPoolExecutor(max_workers=min(TEXTURE_BUNDLE_THREADS, len(wanted))) as pool:
+            payloads = list(pool.map(lambda name: self._texture_bundle_item(name, sources), wanted))
+        chunks = []
+        count = 0
+        for name, payload in zip(wanted, payloads):
+            if payload is None:
+                continue
+            encoded = name.encode("ascii")
+            chunks.append(struct.pack("<H", len(encoded)) + encoded + struct.pack("<I", len(payload)) + payload)
+            count += 1
+        return TEXTURE_BUNDLE_MAGIC + struct.pack("<I", count) + b"".join(chunks)
+
     def _load_body_trim_original(self, sha256: str, ref: str, location: object) -> bytes | None:
         """飾りの画像の原本（SHA-256 が sha256 のときだけ）。同じプロセスでは覚える（最近の 256 個）。"""
         from .body_trim_default_color import _TextureReader
@@ -511,7 +1005,7 @@ class LiveryInspectorServer:
         if isinstance(location, dict):
             # 記録した位置から直接読む（要求のたびに 771 MB の Textures.zip の目次を読まない。2026-11-20）
             located = self._read_body_trim_located(location, source)
-            if located is not None and hashlib.sha256(located).hexdigest() == sha256:
+            if located is not None and original_matches(located, sha256):
                 data = located
         if data is None:
             # 位置が無い・合わない（ゲームの更新など）ときは、参照から読む（ZIP を開く）
@@ -538,8 +1032,8 @@ class LiveryInspectorServer:
     def _body_trim_label(self, name: str, *, part: str | None, png: bool) -> tuple[bytes, str] | None:
         """元の 2 枚のまま渡すラベルの画像 1 枚（part は base か alpha。2026-11-21）。
 
-        形：LO4TEX の印と版（8 バイト）・形（1＝BC7、2＝BC4、3＝RGBA8）・幅・高さ（各 4 バイト）と画素（BC7・BC4 は
-        1×1 までの全段、RGBA8 は一番上の段）。png なら 2 枚を合わせた PNG（色の解析が以前書いていた PNG と同じ作り方。
+        形：LO4TEX の印と版（8 バイト）・形（1＝BC7、2＝BC4、3＝RGBA8、5＝BC1、6＝BC3、7＝R8）・幅・高さ（各 4 バイト）と
+        画素（BC7・BC4・BC1・BC3 は 1×1 までの全段、RGBA8・R8 は一番上の段）。png なら 2 枚を合わせた PNG（色の解析が以前書いていた PNG と同じ作り方。
         BC7・BC4 を受け取れない GPU のため）。原本を読んで SHA-256 が記録と同じときだけ渡す。
         """
         from .body_trim_default_color import compose_label_image, passthrough_part_surface
@@ -575,7 +1069,8 @@ class LiveryInspectorServer:
         surface = passthrough_part_surface(data) if data is not None else None
         if surface is None:
             return None
-        code = {"bc7": 1, "bc4": 2, "rgba8": 3}[surface["format"]]
+        from .swatch_passthrough import LO4TEX_CODES_BY_NAME
+        code = LO4TEX_CODES_BY_NAME[surface["format"]]
         return (b"LO4TEX\0\1" + struct.pack("<III", code, surface["width"], surface["height"]) + surface["pixels"],
                 "application/octet-stream")
 
@@ -679,6 +1174,12 @@ class LiveryInspectorServer:
                 # 準備PASSでもHTTP側で消すと金色等のメッシュ別色が全て消える。
                 "source_paint_binding_diagnostics",
                 "source_paint_binding_diagnostics_unavailable",
+                # 仕上げの番号ごとの材質の値と画像（部品ごとの仕上げ・模様・筋目。2026-11-29）。HTTP側で欠落すると
+                # Viewerは今までどおり部品を車体の仕上げの光り方・単色で描く。
+                "finish_materials",
+                # 灯火の光と接地の陰（car_lights。2026-11-29）。HTTP側で欠落すると、Viewerは今までどおり材質の発光と
+                # 影の地図・接地の影だけで描く。
+                "car_lights",
                 # 覆いの画像の中身の SHA。同じ車の差し替えで、前のペイントと同じ覆いを読み直さずに使い回すため
                 # （viewer.js の paintSwapMaskTexture。2026-11-20）。
                 "file_sha256",
@@ -696,6 +1197,15 @@ class LiveryInspectorServer:
         body_trim_texture_dir = Path(trim_root_value).resolve() if trim_root_value else base / "body-trim-textures"
         self._remember_body_trim_bc7((contract.get("body_trim_colors") or {}).get("groups")
                                      if isinstance(contract.get("body_trim_colors"), dict) else None)
+        # 仕上げの模様・光り方・凹凸の画像（finish_materials。2026-11-29）も、BC のまま渡してよい原本に加える
+        from .swatch_passthrough import desc_sources, finish_swatches
+        finish_sources = desc_sources(finish_swatches(contract.get("finish_materials")))
+        # 接地の陰の画像（car_lights.ground_ao。2026-11-29）も同じく加える
+        from .car_lights import ground_ao_swatches
+        finish_sources.update(desc_sources(ground_ao_swatches(contract.get("car_lights"))))
+        if finish_sources:
+            with self._body_trim_bc7_lock:
+                self._body_trim_swatches.update(finish_sources)
         self._local_render = {
             "masks": masks,
             "body_trim_texture_dir": body_trim_texture_dir,
@@ -764,6 +1274,14 @@ class LiveryInspectorServer:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
+            def parse_request(self):
+                # この糸の要求の見出しだけ、速い読みを使う（_parse_headers）
+                _FAST_HEADER_THREAD.active = True
+                try:
+                    return super().parse_request()
+                finally:
+                    _FAST_HEADER_THREAD.active = False
+
             def do_GET(self):  # noqa: N802 - stdlib request-handler API
                 owner._handle(self)
 
@@ -773,7 +1291,7 @@ class LiveryInspectorServer:
             def log_message(self, _format, *_args):
                 return
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = _InspectorHTTPServer(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True
         server = self._server
         self._thread = threading.Thread(
@@ -788,6 +1306,9 @@ class LiveryInspectorServer:
         server, thread = self._server, self._thread
         self._server = None
         self._thread = None
+        self._content_ready.set()  # 中身を待たせている求めを終える
+        with self._progressive_condition:
+            self._progressive_condition.notify_all()  # 次の段を待っているページへの返事を止める
         if server is not None:
             server.shutdown()
             server.server_close()
@@ -809,6 +1330,8 @@ class LiveryInspectorServer:
                 return
             self._send(request, json.dumps(source_identity, ensure_ascii=False).encode("utf-8"), "application/json")
             return
+        if relative in ("api/manifest", "api/local-mesh"):
+            self._wait_content()
         if relative == "api/manifest":
             if self.request_diagnostic:
                 self.request_diagnostic("manifest_request_received")
@@ -839,6 +1362,12 @@ class LiveryInspectorServer:
                     "format": (self._gpu_livery_runtime.get("manifest") or {}).get("format"),
                     "adapter": (self._gpu_livery_runtime.get("manifest") or {}).get("adapter") or {},
                 },
+                # 段階に分けた表示（2026-11-22）：complete でなければ、残りを後から足す。
+                "progressive": dict(self._progressive),
+                # 渡している車体の GLB の識別（段が変わっても同じ GLB なら、ページは受け取り直さない）
+                "local_mesh_id": self._local_mesh_id(),
+                # 先に開いたページの部品の選択（URL の part-selection と同じ。無ければ空。2026-11-28）
+                "requested_part_selection": dict(self._requested_part_selection),
             }
             try:
                 data = json.dumps(runtime_manifest).encode("utf-8")
@@ -851,6 +1380,9 @@ class LiveryInspectorServer:
             if self.request_diagnostic:
                 self.request_diagnostic(f"manifest_response_sent bytes={len(data)}")
             return
+        if relative == "api/progressive":
+            self._progressive_request(request)
+            return
         if relative == "api/original-wheel-symbol/rgba":
             if self._private_wheel_png is None:
                 self._error(request, HTTPStatus.NOT_FOUND, "Wheel原本研究入力は未登録です")
@@ -861,18 +1393,25 @@ class LiveryInspectorServer:
             if self._local_mesh is None:
                 self._error(request, HTTPStatus.NOT_FOUND, "No matching local inspection mesh is ready.")
                 return
-            self._send(request, self._local_mesh.read_bytes(), "model/gltf-binary")
+            # 渡す GLB の識別（目録の local_mesh_id と同じ形）。ページは先に頼んだ GLB を、目録と同じときだけ使う
+            mesh_id = self._local_mesh_id()
+            try:
+                payload = self._local_mesh_payload()
+            except FullLiveryPackageError as exc:
+                self._error(request, HTTPStatus.CONFLICT, str(exc))
+                return
+            self._send_glb(request, payload, headers={"X-LO4FH6-Mesh-Id": mesh_id} if mesh_id else None)
             return
         if relative == "api/local-body-kit-mesh":
             if self._local_body_kit_mesh is None:
                 self._error(request, HTTPStatus.NOT_FOUND, "No matching local body-kit overlay is ready.")
                 return
-            self._send(request, self._local_body_kit_mesh.read_bytes(), "model/gltf-binary")
+            self._send_glb(request, self._local_body_kit_mesh.read_bytes())
             return
         if relative.startswith("api/local-part-option-mesh/"):
             prepared = self._part_option_request(request, relative, "api/local-part-option-mesh/")
             if prepared is not None:
-                self._send(request, prepared[2].read_bytes(), "model/gltf-binary")
+                self._send_glb(request, prepared[2].read_bytes())
             return
         if relative.startswith("api/local-part-option-meta/"):
             # 重ね合わせの部品の材質の色（部品の色付け）。Textureは車体と同じ共有のフォルダーに置く。
@@ -880,7 +1419,7 @@ class LiveryInspectorServer:
             if prepared is None:
                 return
             from .body_trim_default_color import cached_body_trim_colors
-            from .part_option_overlay import glb_document
+            from .part_option_overlay import OVERLAY_SPEC, glb_document
             family, option_id, mesh = prepared
             options = self._part_options
             texture_dir = self._local_render.get("body_trim_texture_dir") or (
@@ -891,7 +1430,8 @@ class LiveryInspectorServer:
                     cache_root=options["vehicle_cache_root"] / "vehicle-analysis", texture_dir=texture_dir)
             except Exception as exc:  # noqa: BLE001  色が求められなくても部品は描ける（中立色）。
                 trim = {"groups": {}, "error": f"{type(exc).__name__}: {exc}"}
-            overlay = (glb_document(mesh)["scenes"][0].get("extras") or {}).get("lo4fh6_part_option_overlay")
+            overlay = (glb_document(mesh, OVERLAY_SPEC)["scenes"][0].get("extras") or {}).get(
+                "lo4fh6_part_option_overlay")
             payload = {"family": family, "option_id": option_id, "overlay": overlay,
                        "body_trim_groups": trim.get("groups") or {}}
             self._remember_body_trim_bc7(trim.get("groups"))
@@ -911,7 +1451,7 @@ class LiveryInspectorServer:
             if mesh is None:
                 self._error(request, HTTPStatus.NOT_FOUND, "No matching local body-kit variant mesh is ready.")
                 return
-            self._send(request, mesh.read_bytes(), "model/gltf-binary")
+            self._send_glb(request, mesh.read_bytes())
             return
         if relative == "api/local-render/base-detail-normal":
             detail = self._local_render.get("detail_normal")
@@ -926,6 +1466,42 @@ class LiveryInspectorServer:
                 self._error(request, HTTPStatus.NOT_FOUND, "The local base-paint detail mask is unavailable.")
                 return
             self._send(request, detail.read_bytes(), "image/png")
+            return
+        if relative.startswith("api/local-render/swatch/"):
+            # BC のまま渡すゲームの画像（GLB の拡張 LO4FH6_swatch_texture と、部品の色の記録の swatch にある原本だけ。
+            # 2026-11-23）
+            name = relative.rsplit("/", 1)[-1]
+            served = self._swatch_texture(name) if re.fullmatch(r"[0-9a-f]{64}", name) else None
+            if served is None:
+                self._error(request, HTTPStatus.NOT_FOUND, "The game texture is unavailable.")
+                return
+            self._send(request, served[0], served[1])
+            return
+        if relative == "api/local-render/texture-bundle":
+            # 部品の画像を 1 回の束で渡す（?items=swatch/<sha>,bc7/<sha>,label/<sha>/base,…。2026-11-23）。
+            # 1 枚ごとの受け口（swatch・body-trim-texture の .bc7・.label）が返すのと同じ中身を、名前を付けて並べる。
+            # 渡せない物は束に入れない（ページは 1 枚ずつの道に戻る）。
+            query = urlsplit(request.path).query
+            items = next((item.split("=", 1)[1] for item in query.split("&") if item.startswith("items=")), "")
+            names = [name for name in unquote(items).split(",") if name]
+            if not names or len(names) > TEXTURE_BUNDLE_LIMIT:
+                self._error(request, HTTPStatus.NOT_FOUND, "The texture bundle request is invalid.")
+                return
+            self._send(request, self._texture_bundle(names), "application/octet-stream")
+            return
+        if relative.startswith("api/local-render/swatch-png/"):
+            # BC を受け取れない GPU のため、今までと同じ PNG（作り方/原本の SHA-256[/原本の SHA-256]）
+            parts = relative.split("/")[3:]
+            kind, shas = (parts[0], parts[1:]) if parts else ("", [])
+            served = None
+            from .swatch_passthrough import KINDS as swatch_kinds
+            if kind in swatch_kinds and 1 <= len(shas) <= 2 and all(
+                    re.fullmatch(r"[0-9a-f]{64}", sha) for sha in shas):
+                served = self._swatch_png(kind, shas)
+            if served is None:
+                self._error(request, HTTPStatus.NOT_FOUND, "The game texture is unavailable.")
+                return
+            self._send(request, served[0], served[1])
             return
         if relative.startswith("api/local-render/body-trim-texture/"):
             name = relative.rsplit("/", 1)[-1]
@@ -1033,7 +1609,7 @@ class LiveryInspectorServer:
             return
         if self.request_diagnostic and static_name in {"index.html", "viewer.js", "gpu-livery-production.js", "gpu-livery-capability-probe.mjs"}:
             self.request_diagnostic("static_request_" + static_name)
-        target = (self.static_root / static_name).resolve()
+        target = _resolved_path(str(self.static_root / static_name))
         try:
             target.relative_to(self.static_root)
         except ValueError:
@@ -1061,9 +1637,12 @@ class LiveryInspectorServer:
         self._error(request, HTTPStatus.NOT_FOUND, "No POST endpoint is available.")
 
     @staticmethod
-    def _send(request: BaseHTTPRequestHandler, data: bytes, content_type: str) -> None:
+    def _send(request: BaseHTTPRequestHandler, data: bytes, content_type: str,
+              headers: dict[str, str] | None = None) -> None:
         request.send_response(HTTPStatus.OK)
         request.send_header("Content-Type", content_type)
+        for name, value in (headers or {}).items():
+            request.send_header(name, value)
         request.send_header("Content-Length", str(len(data)))
         request.send_header("Cache-Control", "no-store")
         request.send_header("X-Content-Type-Options", "nosniff")
@@ -1073,6 +1652,52 @@ class LiveryInspectorServer:
             request.wfile.write(data)
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             pass
+
+    @staticmethod
+    def _accepts_gzip(request: BaseHTTPRequestHandler) -> bool:
+        """求めの Accept-Encoding が gzip を受けるか（q=0 は受けない。「*」も受けるとみなす）。"""
+        try:
+            value = str(request.headers.get("Accept-Encoding") or "")
+        except AttributeError:
+            return False
+        accepted = False
+        for item in value.split(","):
+            name, _, params = item.strip().partition(";")
+            name = name.strip().casefold()
+            if name not in ("gzip", "x-gzip", "*"):
+                continue
+            quality = 1.0
+            for param in params.split(";"):
+                key, _, number = param.strip().partition("=")
+                if key.strip().casefold() == "q":
+                    try:
+                        quality = float(number)
+                    except ValueError:
+                        quality = 0.0
+            if name == "*" and accepted:
+                continue
+            accepted = quality > 0
+            if name != "*":
+                return accepted
+        return accepted
+
+    def _send_glb(self, request: BaseHTTPRequestHandler, data: bytes,
+                  headers: dict[str, str] | None = None) -> None:
+        """GLB を渡す。gzip で置いたままのバイト列（cache_gzip。2026-11-29）は、ブラウザーが gzip を受けるなら
+        Content-Encoding: gzip で圧縮したまま渡し（展開はブラウザー）、受けなければここで展開して渡す。
+
+        Content-Length は送るバイト列（圧縮したまま渡すときは圧縮した長さ）。範囲の求め（Range）は扱わず、いつも
+        全体を 200 で返す。Cache-Control は no-store のまま（ETag・Last-Modified は出さない）なので、ブラウザーの
+        覚えとの食い違いは起きない。"""
+        from . import cache_gzip
+        extra = dict(headers or {})
+        if cache_gzip.is_compressed_bytes(data):
+            extra["Vary"] = "Accept-Encoding"
+            if self._accepts_gzip(request):
+                extra["Content-Encoding"] = "gzip"
+            else:
+                data = cache_gzip.decompress(data)
+        self._send(request, data, "model/gltf-binary", headers=extra or None)
 
     @staticmethod
     def _error(request: BaseHTTPRequestHandler, status: HTTPStatus, message: str) -> None:

@@ -88,7 +88,7 @@ def derive_text_sidewall_report(model_zip: Path, shader_zip: Path,
         OriginalTireNormalError, _parent_materialbin_param,
     )
     from .source_tire_shader_binding import (
-        TireBindingError, _read_parameters, shader_dfpr_scalar_default,
+        TireBindingError, read_parameters as _read_parameters, shader_dfpr_scalar_default,
     )
     from .source_tire_texture_bridge import _texture_member
     from . import wheel_morph_internal as wm
