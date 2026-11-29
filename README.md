@@ -278,7 +278,7 @@ Organizer・Viewer・Navigator Bridgeの利用者向け表示は、現在 **日�
 
 [Livery Organizer for FH6 動作デモ](https://yomogigari.github.io/fh6-livery-organizer/fh6-livery-organizer-demo.html)
 
-公開デモでは、安全のためNavigator Bridgeの起動とFH6へのキー入力を無効化しています。3Dプレビュー（Livery Viewer for FH6）は、公開デモでは使えません。デモの画面は、v0.4.62で生成したものです。
+公開デモでは、安全のためNavigator Bridgeの起動とFH6へのキー入力を無効化しています。3Dプレビュー（Livery Viewer for FH6）は、公開デモでは使えません。デモの画面は、v0.6.0で生成したものです。
 
 ## 動作環境
 
