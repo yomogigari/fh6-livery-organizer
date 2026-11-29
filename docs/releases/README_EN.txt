@@ -18,7 +18,7 @@ This distribution contains three tools:
 This release is a preview version.
 
 In v0.6.0, the 3D view of Livery Viewer for FH6 renders each part's material,
-the lamps, the window glass, the license plates, and more from the game's
+the lights, the window glass, the license plates, and more from the game's
 original values, and a car opened for the first time is shown faster. You can
 choose the lighting (Game style / Xbox style / Studio style), and the settings
 chosen in the window and the window size and position are used again the next

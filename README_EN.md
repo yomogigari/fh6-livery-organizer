@@ -14,7 +14,7 @@ This repository and the release package contain three tools:
 | **Livery Viewer for FH6** (optional) | Shows a report's livery in 3D on the FH6 car body. Bundled starting with v0.5.0. |
 | **Navigator Bridge for FH6** (optional) | Moves the FH6 My Designs cursor to a livery position selected in Organizer. |
 
-**v0.6.0 Preview** (release date 2026-11-29) makes the 3D view of **Livery Viewer for FH6** render each part's material, the lamps, the window glass, the license plates, and more from the game's original values, and shows a car opened for the first time faster. Organizer now finds similar candidates by how close the livery content is.
+**v0.6.0 Preview** (release date 2026-11-29) makes the 3D view of **Livery Viewer for FH6** render each part's material, the lights, the window glass, the license plates, and more from the game's original values, and shows a car opened for the first time faster. Organizer now finds similar candidates by how close the livery content is.
 
 > [!IMPORTANT]
 > This is a Preview release. FH6's internal save-data and asset formats are not public specifications, and some parsing behavior is based on observations from real data. The 3D rendering of Livery Viewer for FH6 does not exactly match the in-game appearance.
@@ -30,9 +30,9 @@ This repository and the release package contain three tools:
 
 ### Livery Viewer for FH6: look and speed
 
-- Part materials are rendered from the original values (lamp glass, cut-outs, mirrors, carbon weave, mesh and honeycomb patterns with their bumps, wheel badges, two-tone finishes, orange peel, and more). Window glass tint, part shading, and the light and ground shadows of the lamps are also drawn. Grilles and similar parts are no longer painted in the livery color by mistake.
-- The lamps are closer to the Xbox version, and the lit lamps can be turned on or off with **Lights**. **Lighting** offers Game style, Xbox style, and Studio style, and **Match HDR display look** can be turned on or off (off by default).
-- License plates (the car's original plate image on the top line and "LO4FH6" on the bottom line), tire line colors and tire bumps, metallic flake color that changes with the viewing angle, and chameleon paint are drawn.
+- Part materials are rendered from the original values (light glass, cut-outs, mirrors, carbon weave, mesh and honeycomb patterns with their bumps, wheel badges, two-tone finishes, orange peel, and more). Window glass tint, part shadows, the light cast by the lights, and the ground shadow under the car are also drawn. Grilles and similar parts are no longer painted in the livery color by mistake.
+- The lights are closer to the Xbox version, and the light they cast can be turned on or off with **Lights**. **Lighting** offers Game style, Xbox style, and Studio style, and **Match HDR display look** can be turned on or off (off by default).
+- License plates (the car's original plate image on the top line and "LO4FH6" on the bottom line), tire line colors and tire bumps, metallic flake color that changes with the viewing angle, and chameleon colors are drawn.
 - The menus are reorganized (display quality is a single **Image quality** setting, research and diagnostic controls are hidden by default, and **Reset view** is removed; double-click the car to reset the view). The settings and language chosen in the window, and the window size and position, are used again the next time.
 - A car opened for the first time is shown once everything is ready (about 3 seconds on the development PC). Switching to another car no longer reloads the page, and `preview-cache` is about half the size.
 
