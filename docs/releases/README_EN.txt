@@ -1,7 +1,7 @@
-Livery Organizer for FH6 v0.5.0 Preview
+Livery Organizer for FH6 v0.6.0 Preview
 =======================================
 
-Release date: 2026-11-22
+Release date: 2026-11-29
 
 Livery Organizer for FH6 is a Windows tool for listing, searching, and organizing
 paint designs (liveries) downloaded in the PC version of Forza Horizon 6.
@@ -11,33 +11,42 @@ This distribution contains three tools:
 - Livery Organizer for FH6 (main tool)
   Lists, searches, and organizes downloaded liveries and generates HTML / Excel reports.
 - Livery Viewer for FH6 (optional)
-  Shows a report's livery in 3D on the FH6 car body. Bundled starting with this version.
+  Shows a report's livery in 3D on the FH6 car body. Bundled since v0.5.0.
 - Navigator Bridge for FH6 (optional)
   Moves the FH6 My Designs cursor to a livery position selected in Organizer.
 
 This release is a preview version.
 
-v0.5.0 bundles the 3D preview tool, Livery Viewer for FH6. Each card in an
-Organizer report can open a 3D view of that livery applied to the car body.
-The rendering of Livery Viewer for FH6 does not exactly match the in-game
+In v0.6.0, the 3D view of Livery Viewer for FH6 renders each part's material,
+the lamps, the window glass, the license plates, and more from the game's
+original values, and a car opened for the first time is shown faster. You can
+choose the lighting (Game style / Xbox style / Studio style), and the settings
+chosen in the window and the window size and position are used again the next
+time. The rendering of Livery Viewer for FH6 does not exactly match the in-game
 appearance.
 
-The three tools now share settings such as the language, theme (Follow system /
-Light / Dark), and the FH6 installation and GameSave folders, and use the same
-window style.
+Organizer now finds similar candidates by how close the livery content is (a
+match of 70% or more), and the sort menu gains "Similar: highest first" and
+"Similar: lowest first". A match of creator + title is no longer a reason for a
+similar candidate.
+
+All three tools are v0.6.0. They share settings such as the language, theme
+(Follow system / Light / Dark), and the FH6 installation and GameSave folders.
+Navigator Bridge works the same as in v0.5.0.
 
 The release ZIP contains only the EXEs and the files they need to run. The Python
-version (python folder) included in earlier releases is no longer included. The
-source code is published in the GitHub repository.
+version (python folder) is not included. The source code is published in the
+GitHub repository.
 
-The bundled vehicle metadata is updated to the 2026-11 update with 667 vehicles
-and metadata package revision 4.
+The bundled vehicle metadata is the same as in v0.5.0: the 2026-11 update with
+667 vehicles and metadata package revision 4. See the bundled CHANGELOG.md
+(Japanese) for the detailed change history.
 
 
 ■ Release files
 
-Extracting the release ZIP (Livery-Organizer-for-FH6-v0.5.0-preview.zip) creates
-a folder named after the version (Livery-Organizer-for-FH6-v0.5.0-preview) that
+Extracting the release ZIP (Livery-Organizer-for-FH6-v0.6.0-preview.zip) creates
+a folder named after the version (Livery-Organizer-for-FH6-v0.6.0-preview) that
 contains the following files:
 
 Livery-Organizer-for-FH6.exe
@@ -74,10 +83,10 @@ The user-facing UI of Organizer, Viewer, and Navigator Bridge supports Japanese
 and English. The language and theme (Follow system / Light / Dark) are shared by
 the three tools. A language change takes effect on the next launch in Organizer
 and Navigator Bridge, and immediately in the Viewer settings window.
-The 3D preview screen starts in the Windows display language rather than the
-shared language setting (English unless it is Japanese), and you can switch it
-with "Language" in "Display" at the top right of the screen. It uses dark
-colors only.
+The 3D preview screen does not use the shared language setting. Switch it with
+"Language" in "Display" at the top right of the screen; the chosen language is
+used again the next time (until you choose one, it starts in the Windows display
+language, English unless it is Japanese). It uses dark colors only.
 
 Generated HTML and Excel reports use the Organizer language that is active when
 the report is generated.
@@ -114,8 +123,8 @@ on the FH6 car body. It reads the FH6 game assets and the GameSave livery
 
 - Open a livery from the "Preview" link on each report card.
 - You can also choose a Livery_* folder in the Viewer settings window.
-- The first time a car is shown, preparation takes about 10 seconds on the
-  development PC. The very first time the Viewer opens on a PC, it takes about
+- A car shown for the first time appears once everything is ready, which takes
+  about 3 seconds on the development PC. The very first time the Viewer opens on a PC, it takes about
   15-28 seconds because the rendering components are built for the first time.
   The prepared data is kept in preview-cache, so later views of the same car
   are faster.
@@ -132,6 +141,12 @@ on the FH6 car body. It reads the FH6 game assets and the GameSave livery
   above. Turn this on or off with the "Prepare the 3D preview when Organizer
   starts" check box in the Viewer settings window. It does nothing when the
   Organizer integration is not registered.
+- At the top right of the preview window, the frequently used controls (Auto
+  rotate, Lights, image saving, Quit Viewer) are always shown, and "Body &
+  parts", "Display" (Image quality, Auto-rotate speed, Language), "Lighting"
+  (Game style, Xbox style, Studio style, Match HDR display look), and "Demo
+  privacy" are grouped into collapsible sections. The settings chosen in the
+  window and the window size and position are used again the next time.
 - The rendering does not exactly match the in-game appearance. It has not been
   verified to match the Xbox or PC game screen.
 
@@ -476,10 +491,8 @@ To keep it from growing:
 - only the three most recent livery preparations are kept;
 - the body shapes of cars other than the three most recently used are deleted
   and rebuilt the next time the car is opened (which takes extra time);
-- data made by older Viewer versions is deleted automatically.
-
-Reference: on the developer's PC, after showing all 999 downloaded liveries in
-the GameSave one by one, preview-cache was about 0.7 GB.
+- data made by older Viewer versions is deleted automatically;
+- body shapes are stored compressed (since v0.6.0).
 
 No size limit is set by default. To set one, add a value in GB such as
 "vehicle_cache_limit_gb": 2 to preview-settings.json (below). When the cache
@@ -497,6 +510,9 @@ Viewer settings (preview-settings.json):
 - viewer_standby_with_organizer: Organizer startup preparation (true / false;
   default true; normally changed with the check box in the Viewer settings window)
 - vehicle_cache_limit_gb: size limit of preview-cache (GB; no limit by default)
+This file also stores the settings chosen in the preview window (Image quality,
+Lighting, Lights, Language, Auto rotate, Demo privacy, and so on) and the window
+size and position.
 
 If settings or caches from an older version are found, they are migrated as
 needed from the older FH6-Livery-Organizer locations and older localStorage keys

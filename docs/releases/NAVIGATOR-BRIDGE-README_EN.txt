@@ -1,19 +1,19 @@
-Navigator Bridge for FH6 v0.5.0
+Navigator Bridge for FH6 v0.6.0
 ===============================
-Release date: 2026-11-22
+Release date: 2026-11-29
 
-Navigator Bridge for FH6 v0.5.0 shares the language and theme (Follow system /
-Light / Dark) settings with Livery Organizer for FH6 and Livery Viewer for FH6,
-and lets you switch the UI language (Japanese / English) and theme. A language
-change takes effect on the next launch. The window style now matches the other
-two tools. FH6 window targeting (the exact "Forza Horizon 6" title, the
-forzahorizon6.exe owning process, and revalidation immediately before every
-normal movement key) is unchanged from v0.0.28.
-Starting with this version, Bridge uses the same version number as Livery
-Organizer for FH6 and Livery Viewer for FH6 (the previous release was v0.0.28;
-the three tools will keep sharing one version number).
-For new installs, the default Wait after RET is now 1000 ms (it was 800 ms);
-saved settings are not changed.
+Navigator Bridge for FH6 v0.6.0 keeps the same version number as Livery
+Organizer for FH6 and Livery Viewer for FH6. It works the same as v0.5.0 (the
+three tools have shared one version number since v0.5.0; the release before
+v0.5.0 was v0.0.28).
+
+Bridge shares the language and theme (Follow system / Light / Dark) settings
+with Livery Organizer for FH6 and Livery Viewer for FH6, and lets you switch the
+UI language (Japanese / English) and theme (since v0.5.0). A language change
+takes effect on the next launch. For new installs, the default Wait after RET is
+1000 ms (since v0.5.0; it was 800 ms). FH6 window targeting (the exact
+"Forza Horizon 6" title, the forzahorizon6.exe owning process, and revalidation
+immediately before every normal movement key) is unchanged from v0.0.28.
 
 This document describes the current behavior and usage of the optional Bridge.
 
@@ -210,15 +210,16 @@ If an EXE is replaced by a newer version at the same folder and filename, the
 absolute path does not change and registration normally does not need to be
 repeated.
 
-Example: the v0.5.0 release ZIP (Livery-Organizer-for-FH6-v0.5.0-preview.zip)
+Example: the v0.6.0 release ZIP (Livery-Organizer-for-FH6-v0.6.0-preview.zip)
 extracts into a folder named after the version
-(Livery-Organizer-for-FH6-v0.5.0-preview\), and Bridge is inside that folder.
-The v0.4.62 release ZIP did not have this folder, so Bridge's path changes even
+(Livery-Organizer-for-FH6-v0.6.0-preview\), and Bridge is inside that folder.
+The folder name changes with each version from v0.5.0 on, and release ZIPs up to
+v0.4.62 did not have this folder, so Bridge's path changes even
 if you extract the new ZIP to the same place as before. Start
 Navigator-Bridge-for-FH6.exe in the new folder by itself and run Register
 integration again.
 
-The v0.5.0 release ZIP does not include the Python version (python folder). If
+Release ZIPs from v0.5.0 on do not include the Python version (python folder). If
 you registered Bridge with python\navigator-bridge-for-fh6-v028.py from the
 v0.4.62 release ZIP, start the EXE Bridge (Navigator-Bridge-for-FH6.exe) by
 itself and run Register integration again.

@@ -1,16 +1,17 @@
-Navigator Bridge for FH6 v0.5.0
+Navigator Bridge for FH6 v0.6.0
 
-公開日: 2026-11-22
+公開日: 2026-11-29
 
-Navigator Bridge for FH6 v0.5.0 では、Livery Organizer for FH6・Livery Viewer for FH6 と
-言語・表示テーマ（システム設定 / ライト / ダーク）の設定を共有し、画面の言語（日本語 / 英語）と
-表示テーマを切り替えられるようにしました。言語の変更は次回起動時から反映されます。
-画面の見た目も、ほかの2つのツールとそろえました。
-新しく入れたときの「RET後の待ち時間」の初期値を 1000ms にしました（前は 800ms。保存済みの設定は変わりません）。
+Navigator Bridge for FH6 v0.6.0 は、Livery Organizer for FH6・Livery Viewer for FH6 と
+同じ版の番号にそろえるための版です。動きは v0.5.0 と同じです
+（3つのツールは、v0.5.0から同じ版の番号で公開しています。v0.5.0の前の公開は v0.0.28）。
+
+Livery Organizer for FH6・Livery Viewer for FH6 と言語・表示テーマ（システム設定 / ライト / ダーク）の
+設定を共有し、画面の言語（日本語 / 英語）と表示テーマを切り替えられます（v0.5.0から）。
+言語の変更は次回起動時から反映されます。
+新しく入れたときの「RET後の待ち時間」の初期値は 1000ms です（v0.5.0から。前は 800ms）。
 FH6ウィンドウの確認（タイトル完全一致と所有プロセスの確認、各移動キーの送信直前の再検証）は
 v0.0.28と同じです。
-この版から、版の番号を Livery Organizer for FH6・Livery Viewer for FH6 と同じにしました
-（前の公開は v0.0.28。3つのツールは、これからも同じ版の番号で公開します）。
 この文書では現在の仕様と利用方法を説明します。
 
 =================================
@@ -247,13 +248,13 @@ navigatorbridgeforfh6:// のWindows登録にはBridge本体の絶対パスが保
 通常は再登録不要:
 - 同じフォルダー・同じファイル名のEXEを新しい版で上書きした
 
-例: v0.5.0の配布ZIP（Livery-Organizer-for-FH6-v0.5.0-preview.zip）は、展開すると
-版の名前のフォルダー（Livery-Organizer-for-FH6-v0.5.0-preview\）ができ、その中にBridgeが入ります。
-v0.4.62の配布ZIPには、このフォルダーはありませんでした。そのため、前の版と同じ場所に展開しても、
-Bridgeの場所が変わります。新しいフォルダーのNavigator-Bridge-for-FH6.exeを単独起動し、
+例: v0.6.0の配布ZIP（Livery-Organizer-for-FH6-v0.6.0-preview.zip）は、展開すると
+版の名前のフォルダー（Livery-Organizer-for-FH6-v0.6.0-preview\）ができ、その中にBridgeが入ります。
+フォルダーの名前は版ごとに変わります（v0.4.62までの配布ZIPには、このフォルダーはありませんでした）。
+そのため、前の版と同じ場所に展開しても、Bridgeの場所が変わります。新しいフォルダーのNavigator-Bridge-for-FH6.exeを単独起動し、
 「連携を登録」をやり直してください。
 
-v0.5.0の配布ZIPには、Python版（pythonフォルダー）は入っていません。v0.4.62の配布ZIPの
+v0.5.0からの配布ZIPには、Python版（pythonフォルダー）は入っていません。v0.4.62の配布ZIPの
 python\navigator-bridge-for-fh6-v028.py で登録していた場合も、EXEのBridge（Navigator-Bridge-for-FH6.exe）を
 単独起動して「連携を登録」をやり直してください。
 
