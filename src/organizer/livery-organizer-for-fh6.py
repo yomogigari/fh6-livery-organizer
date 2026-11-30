@@ -12368,7 +12368,7 @@ body.dark-theme .creator-color-palette {{
 
 <div id="emptyState" class="empty-state">条件に一致するペイントがありません。検索条件や絞り込みを変更してください。</div>
 <div class="keyboard-guide">
-  <a class="keyboard-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©Yomogigari</a><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span>
+  <a class="keyboard-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©yomogigari</a><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span>
 </div>
 <nav class="mobile-bottom-nav" aria-label="スマホ用ナビゲーション">
   <button type="button" data-mobile-action="all">一覧</button>

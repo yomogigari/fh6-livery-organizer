@@ -405,9 +405,9 @@ Microsoft、Xbox、Turn 10 Studios、Playground Games、Forzaとの提携・承�
 
 ## License
 
-Copyright (c) 2026 Yomogigari
+Copyright (c) 2026 yomogigari
 
-作者: [Yomogigari](https://x.com/Yomogigari)
+作者: yomogigari（X: [Yomogigari](https://x.com/Yomogigari)）
 
 このプロジェクトは [MIT License](LICENSE) の下で公開します。
 
@@ -425,4 +425,4 @@ MIT Licenseは、著作権表示とライセンス表示を保持することを
 
 ---
 
-© 2026 [Yomogigari](https://x.com/Yomogigari)
+© 2026 yomogigari（X: [Yomogigari](https://x.com/Yomogigari)）

@@ -380,9 +380,9 @@ Product names, service names, trademarks, and other rights belong to their respe
 
 ## License
 
-Copyright (c) 2026 Yomogigari
+Copyright (c) 2026 yomogigari
 
-Author: [Yomogigari](https://x.com/Yomogigari)
+Author: yomogigari (X: [Yomogigari](https://x.com/Yomogigari))
 
 This project is released under the [MIT License](LICENSE).
 
