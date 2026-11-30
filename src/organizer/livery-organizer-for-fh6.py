@@ -4375,6 +4375,57 @@ def _xlsx_image_info(path: Path) -> Optional[tuple[str, str]]:
     return (ext, content_type) if content_type else None
 
 
+@dataclass
+class _ReportImageFile:
+    """レポートの書き出しで使うサムネイル 1 つ分の読み取りの結果です。
+
+    HTML と Excel が同じサムネイルを別々に調べ・読まないよう、1 回の書き出しの間だけ持ちます。
+    is_file は Path.is_file()、data は Path.read_bytes() の中身（読めなければ error に例外）、
+    resolved_key は str(Path.resolve())（失敗したら str(Path)）で、どれも元の書き方と同じ値です。
+    zip_info は ZipInfo.from_file() の結果（日時・属性・大きさ。作れなければ None）で、Excel に入れるときに使います。
+    """
+
+    is_file: bool
+    data: Optional[bytes] = None
+    error: Optional[OSError] = None
+    resolved_key: str = ""
+    zip_info: Optional[zipfile.ZipInfo] = None
+
+
+def _read_report_image_file(path_text: str) -> _ReportImageFile:
+    path = Path(path_text)
+    if not path.is_file():
+        return _ReportImageFile(is_file=False)
+    try:
+        resolved_key = str(path.resolve())
+    except OSError:
+        resolved_key = str(path)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        return _ReportImageFile(is_file=True, error=exc, resolved_key=resolved_key)
+    try:
+        zip_info = zipfile.ZipInfo.from_file(path_text, "media", strict_timestamps=True)
+    except (OSError, ValueError):
+        # 日時が ZIP で表せない等のときは、Excel の書き出しで元のとおりファイルから入れます。
+        zip_info = None
+    return _ReportImageFile(is_file=True, data=data, resolved_key=resolved_key, zip_info=zip_info)
+
+
+def _prefetch_report_images(records: Iterable["LiveryRecord"]) -> dict[str, _ReportImageFile]:
+    """レポートのサムネイルを、糸で並べて先にまとめて調べ・読みます（GameSave は読むだけ）。
+
+    ファイルの有無・実際の場所・中身の読み取りは待ちが長いので並べます。結果はパスの文字列ごとです。
+    """
+    paths = list(dict.fromkeys(str(r.image_path) for r in records if r.image_path))
+    if not paths:
+        return {}
+    if len(paths) < 8:
+        return {path_text: _read_report_image_file(path_text) for path_text in paths}
+    with ThreadPoolExecutor(max_workers=min(8, len(paths)), thread_name_prefix="report-image") as pool:
+        return dict(zip(paths, pool.map(_read_report_image_file, paths)))
+
+
 def _validate_xlsx_package(path: Path, expected_rows: int, expected_cols: int) -> None:
     """生成したXLSXを利用者へ提示する前に検証します。"""
     required_parts = {
@@ -4395,17 +4446,19 @@ def _validate_xlsx_package(path: Path, expected_rows: int, expected_cols: int) -
         if missing:
             raise ValueError("XLSX required parts missing: " + ", ".join(missing))
 
+        # 読み取った XML は下の点検でも使うので、同じ物を 2 回読み直さないよう残します。
+        parsed_xml: dict[str, ET.Element] = {}
         for name in sorted(names):
             if name.endswith(".xml") or name.endswith(".rels"):
                 try:
-                    ET.fromstring(zf.read(name))
+                    parsed_xml[name] = ET.fromstring(zf.read(name))
                 except ET.ParseError as exc:
                     raise ValueError(f"Invalid XLSX XML: {name}: {exc}") from exc
 
         # OOXML Extended Properties の AppVersion は、存在する場合 XX.YYYY 形式のみ有効です。
         # 将来の変更で SemVer を直接書き戻してExcel修復警告を再発させないよう検査します。
         if "docProps/app.xml" in names:
-            app_root = ET.fromstring(zf.read("docProps/app.xml"))
+            app_root = parsed_xml["docProps/app.xml"]
             app_ns = "{http://schemas.openxmlformats.org/officeDocument/2006/extended-properties}"
             app_version = app_root.find(app_ns + "AppVersion")
             if app_version is not None:
@@ -4415,7 +4468,7 @@ def _validate_xlsx_package(path: Path, expected_rows: int, expected_cols: int) -
                         f"Invalid XLSX AppVersion: {app_version_text!r}; expected XX.YYYY"
                     )
 
-        sheet_root = ET.fromstring(zf.read("xl/worksheets/sheet1.xml"))
+        sheet_root = parsed_xml["xl/worksheets/sheet1.xml"]
         ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
         children = [child.tag.rsplit("}", 1)[-1] for child in list(sheet_root)]
 
@@ -4444,12 +4497,17 @@ def _validate_xlsx_package(path: Path, expected_rows: int, expected_cols: int) -
 def write_excel_report(
     records: list[LiveryRecord],
     outdir: Path,
+    image_files: Optional[dict[str, _ReportImageFile]] = None,
 ) -> tuple[Path, int]:
     """サムネイル埋め込みとヘッダーフィルター付きのlivery-organizer-for-fh6.xlsxを作成します。
 
     XLSXパッケージはPython標準ライブラリだけで生成します。サムネイルは読み取り専用で開き、
     ワークブックへ埋め込みます。GameSaveデータは変更しません。
+    image_files は HTML の書き出しで先に読んだサムネイル（_prefetch_report_images）です。
+    無いときはここで読みます。
     """
+    if image_files is None:
+        image_files = _prefetch_report_images(records)
     xlsx_path = outdir / "livery-organizer-for-fh6.xlsx"
     tmp_path = outdir / "livery-organizer-for-fh6.xlsx.tmp"
 
@@ -4473,9 +4531,9 @@ def write_excel_report(
     for r in records:
         image_source: Optional[Path] = None
         if r.image_path:
-            candidate = Path(r.image_path)
-            if candidate.exists() and candidate.is_file():
-                image_source = candidate
+            image_file = image_files.get(str(r.image_path))
+            if image_file is not None and image_file.is_file:
+                image_source = Path(r.image_path)
         image_sources.append(image_source)
         rows.append([
             tr("excel.value.thumbnail_yes") if image_source else tr("excel.value.thumbnail_no"),
@@ -4523,10 +4581,7 @@ def write_excel_report(
         if not info:
             continue
         ext, content_type = info
-        try:
-            source_key = str(image_source.resolve())
-        except OSError:
-            source_key = str(image_source)
+        source_key = image_files[str(image_source)].resolved_key
         media = media_by_source.get(source_key)
         if media is None:
             media_counter += 1
@@ -4741,7 +4796,20 @@ def write_excel_report(
                 zf.writestr('xl/drawings/_rels/drawing1.xml.rels', drawing_rels)
                 for media in media_by_source.values():
                     # 画像（WebPなど）は圧縮済みなので、縮めずに入れます（中身は同じで、書き出しが速い）。
-                    zf.write(media['source'], f'xl/media/{media["filename"]}', compress_type=zipfile.ZIP_STORED)
+                    arcname = f'xl/media/{media["filename"]}'
+                    image_file = image_files[str(media['source'])]
+                    if image_file.data is None or image_file.zip_info is None:
+                        # 先に読めなかった物は、元のとおりファイルから入れます（読めなければ失敗を伝えます）。
+                        zf.write(media['source'], arcname, compress_type=zipfile.ZIP_STORED)
+                        continue
+                    # 先に読んだ中身を 1 回で書きます。ZIP の見出し（日時・属性・大きさ）は、
+                    # zf.write が使う ZipInfo.from_file と同じ値を、先に調べた物から写します。
+                    data = image_file.data
+                    zinfo = zipfile.ZipInfo(arcname, date_time=image_file.zip_info.date_time)
+                    zinfo.external_attr = image_file.zip_info.external_attr
+                    zinfo.file_size = image_file.zip_info.file_size
+                    zinfo.compress_type = zipfile.ZIP_STORED
+                    zf.writestr(zinfo, data)
         _validate_xlsx_package(
             tmp_path,
             expected_rows=len(rows) + 1,
@@ -4973,6 +5041,50 @@ def creator_links_overview(records: list, groups: list[list[str]]) -> dict:
     return {"creators": creators, "links": links, "candidates": creator_link_candidates(records, groups)}
 
 
+def _report_groups_marker() -> str:
+    """レポートの HTML で、車種ごとの欠片を差し込む場所の印を作ります。
+
+    書き出しのたびに乱数で作り、NUL で挟むので、利用者のデータ（題名など）と重なりません。
+    """
+    return "\x00LO4FH6-REPORT-GROUPS-" + os.urandom(16).hex() + "\x00"
+
+
+def _replace_first_in_parts(parts: list[str], old: str, new: str) -> None:
+    """欠片の並びを 1 つにつないだ文字列で str.replace(old, new, 1) をしたのと同じにします。
+
+    old が欠片の境目にまたがって最初に現れるときは、その欠片をつないでから置き換えます。
+    """
+    width = len(old) - 1
+    if width < 0 or any(len(part) < width for part in parts):
+        # 空の old や、old より短い欠片があるときは、まとめて置き換えます（まれで小さい）。
+        parts[:] = ["".join(parts).replace(old, new, 1)]
+        return
+    for index, part in enumerate(parts):
+        position = part.find(old)
+        if index + 1 < len(parts) and width:
+            # この欠片の終わりと次の欠片の始まりにまたがる出現が、この欠片の中の出現より前かを見ます。
+            joint = part[len(part) - width:] + parts[index + 1][:width]
+            joint_position = joint.find(old)
+            if joint_position >= 0:
+                joint_start = len(part) - width + joint_position
+                if position < 0 or joint_start < position:
+                    parts[index:index + 2] = [(part + parts[index + 1]).replace(old, new, 1)]
+                    return
+        if position >= 0:
+            parts[index] = part.replace(old, new, 1)
+            return
+
+
+def _write_text_parts(path: Path, parts: Iterable[str]) -> None:
+    """Path.write_text("".join(parts), encoding="utf-8") と同じ中身を、つながずに順に書きます。
+
+    文字のモードで開くので、改行は write_text と同じく os.linesep に変わります。
+    """
+    with path.open("w", encoding="utf-8") as handle:
+        for part in parts:
+            handle.write(part)
+
+
 def write_report(
     root: Path,
     records: list[LiveryRecord],
@@ -5044,6 +5156,11 @@ def write_report(
     #
     # GameSave内の画像ファイルは開いて読み取るだけで、変更しません。
     report_images: dict[str, str] = {}
+    # HTML の属性に入れる形（html.escape 済み）。data: URI は MIME 型と base64 の文字だけで、
+    # html.escape で変わる文字（& < > " '）を含まないので、大きな文字列をそのまま使います。
+    report_images_html: dict[str, str] = {}
+    # サムネイルは HTML と Excel の両方で使うので、先にまとめて読みます（GameSave は読むだけ）。
+    report_image_files = _prefetch_report_images(records)
     embedded_source_bytes = 0
     embedded_count = 0
     external_count = 0
@@ -5063,20 +5180,23 @@ def write_report(
         if not r.image_path:
             continue
         src = Path(r.image_path)
-        if not src.is_file():
+        image_file = report_image_files[str(r.image_path)]
+        if not image_file.is_file:
             continue
 
         if embed_images:
             try:
-                raw_image = src.read_bytes()
+                if image_file.error is not None:
+                    raise image_file.error
+                raw_image = image_file.data
                 mime_type = image_mime_types.get(
                     src.suffix.lower(),
                     "application/octet-stream",
                 )
                 encoded = base64.b64encode(raw_image).decode("ascii")
-                report_images[r.fingerprint] = (
-                    f"data:{mime_type};base64,{encoded}"
-                )
+                data_uri = f"data:{mime_type};base64,{encoded}"
+                report_images[r.fingerprint] = data_uri
+                report_images_html[r.fingerprint] = data_uri
                 embedded_source_bytes += len(raw_image)
                 embedded_count += 1
             except OSError as e:
@@ -5093,6 +5213,7 @@ def write_report(
                 shutil.copy2(src, dest)
             relative_image = f"thumbnails/{dest.name}"
             report_images[r.fingerprint] = relative_image
+            report_images_html[r.fingerprint] = html.escape(relative_image)
             r.report_image = relative_image
             external_count += 1
         except OSError as e:
@@ -5505,10 +5626,11 @@ def write_report(
             ]).lower()
 
             report_image = report_images.get(r.fingerprint, "")
+            report_image_html = report_images_html.get(r.fingerprint, "")
             image_html = (
                 f'<img loading="lazy" decoding="async" class="livery-image" '
-                f'src="{html.escape(report_image)}" '
-                f'data-full="{html.escape(report_image)}" '
+                f'src="{report_image_html}" '
+                f'data-full="{report_image_html}" '
                 f'alt="{html.escape(r.title or r.livery_id)}" '
                 f'title="クリックで拡大">'
                 if report_image
@@ -5717,6 +5839,8 @@ def write_report(
             f"{group_vehicle} · Car ID {car_id:04d}"
             if group_vehicle else f"Car ID {car_id:04d}"
         )
+        # カード（画像込みで大きい）をつないだ大きな文字列を作り直さないよう、
+        # 車種の見出し・カード・閉じの部分を別々の欠片のまま並べ、書き込みでそのまま順に書きます。
         groups_html.append(f"""
 <section class="car-group" data-car-group="{car_id}" data-paint-count="{len(rs)}">
   <div class="group-heading">
@@ -5729,11 +5853,14 @@ def write_report(
     </button>
   </div>
   <div class="grid">
-    {''.join(cards)}
+    """)
+        groups_html.extend(cards)
+        groups_html.append("""
   </div>
 </section>""")
     # CSV出力用メタデータは解析済みレコードから直接埋め込みます。
     # ブラウザのレイアウトや描画結果をCSVのデータ源にはしません。
+    report_groups_marker = _report_groups_marker()
     csv_export_map = {
         (r.ui_key or r.fingerprint): {
             "ui_key": r.ui_key or r.fingerprint,
@@ -12228,7 +12355,7 @@ body.dark-theme .creator-color-palette {{
   <div id="creatorGroupedSections" class="creator-grouped-sections"></div>
 
   <div id="groupedSections">
-    {''.join(groups_html) if groups_html else f'<p>{html.escape(report_fallback_no_liveries)}</p>'}
+    {report_groups_marker if groups_html else f'<p>{html.escape(report_fallback_no_liveries)}</p>'}
   </div>
 </main>
 
@@ -20264,17 +20391,27 @@ updateStartupReadiness();
 </body>
 </html>
 """
+    # 車種ごとの欠片は、ここで文書の中へ差し込みます（1 つの大きな文字列にはつながず、順に書きます）。
+    if groups_html:
+        doc_head, marker_found, doc_tail = doc.partition(report_groups_marker)
+        if not marker_found or report_groups_marker in doc_tail:
+            raise RuntimeError("report group marker is missing or duplicated")
+        doc_parts = [doc_head, *groups_html, doc_tail]
+    else:
+        doc_parts = [doc]
+    del doc
     if report_language != "ja":
-        doc = doc.replace('<html lang="ja">', f'<html lang="{report_language}">', 1)
+        _replace_first_in_parts(doc_parts, '<html lang="ja">', f'<html lang="{report_language}">')
         report_i18n_script = build_report_i18n_script(report_language)
         if report_i18n_script:
-            doc = doc.replace("</body>", report_i18n_script + "\n</body>", 1)
-    html_path.write_text(doc, encoding="utf-8")
+            _replace_first_in_parts(doc_parts, "</body>", report_i18n_script + "\n</body>")
+    _write_text_parts(html_path, doc_parts)
+    del doc_parts, groups_html
 
     # HTMLを先に利用可能にしてからExcelを生成します。
     # Excelの内容・ファイル名・生成有無は従来と同じです。
     # 1行目にはExcel標準のオートフィルターを設定し、固定表示します。
-    xlsx_path, xlsx_image_count = write_excel_report(records, outdir)
+    xlsx_path, xlsx_image_count = write_excel_report(records, outdir, image_files=report_image_files)
     stats["excel_file"] = str(xlsx_path)
     stats["excel_images_embedded"] = xlsx_image_count
     return html_path

@@ -15,7 +15,7 @@ from typing import Any, Iterable, Mapping
 
 from organizer_preview_database import resolve_database_path
 from organizer_preview_handoff import (
-    build_launch_uri,
+    build_launch_uris,
     build_manifest,
     request_record,
     write_manifest,
@@ -187,8 +187,5 @@ def build_report_preview_manifest(
     )
     write_manifest(destination, manifest)
 
-    launch_uris = {
-        key: build_launch_uri(destination, record_id)
-        for key, record_id in ui_to_record_id.items()
-    }
+    launch_uris = build_launch_uris(destination, ui_to_record_id)
     return destination, launch_uris

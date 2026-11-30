@@ -198,6 +198,20 @@ def build_launch_uri(manifest_path: str | Path, record_id: str) -> str:
     return f"{URI_SCHEME}://{URI_HOST}?{query}"
 
 
+def build_launch_uris(manifest_path: str | Path, record_ids: dict[str, str]) -> dict[str, str]:
+    """build_launch_uri を、同じ manifest の多くの記録へまとめて作ります（中身は 1 件ずつ作るのと同じ）。
+
+    manifest の場所の解決と、その部分の URL の書き方は 1 回だけ行います。
+    urlencode は値ごとに quote_plus を使うので、つないだ形はそのままと同じです。
+    """
+    manifest_query = urlencode({"manifest": str(Path(manifest_path).resolve())})
+    prefix = f"{URI_SCHEME}://{URI_HOST}?{manifest_query}&"
+    return {
+        key: prefix + urlencode({"record": _text(record_id)})
+        for key, record_id in record_ids.items()
+    }
+
+
 def parse_launch_uri(uri: str) -> tuple[Path, str]:
     parsed = urlparse(uri)
     if parsed.scheme.casefold() != URI_SCHEME.casefold() or parsed.netloc.casefold() != URI_HOST:
