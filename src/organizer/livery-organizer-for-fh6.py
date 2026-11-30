@@ -4528,13 +4528,18 @@ def write_excel_report(
 
     rows: list[list] = []
     image_sources: list[Optional[Path]] = []
+    # 先読みの結果は、記録のパスの文字列そのもので引きます（Path に直すと区切りの文字が変わることがあるため）。
+    image_keys: list[Optional[str]] = []
     for r in records:
         image_source: Optional[Path] = None
+        image_key: Optional[str] = None
         if r.image_path:
             image_file = image_files.get(str(r.image_path))
             if image_file is not None and image_file.is_file:
                 image_source = Path(r.image_path)
+                image_key = str(r.image_path)
         image_sources.append(image_source)
+        image_keys.append(image_key)
         rows.append([
             tr("excel.value.thumbnail_yes") if image_source else tr("excel.value.thumbnail_no"),
             tr("excel.value.decision_undecided"),
@@ -4574,14 +4579,14 @@ def write_excel_report(
     media_by_source: dict[str, dict] = {}
     image_row_refs: list[tuple[int, str]] = []
     media_counter = 0
-    for excel_row, image_source in enumerate(image_sources, start=2):
-        if not image_source:
+    for excel_row, (image_source, image_key) in enumerate(zip(image_sources, image_keys), start=2):
+        if not image_source or image_key is None:
             continue
         info = _xlsx_image_info(image_source)
         if not info:
             continue
         ext, content_type = info
-        source_key = image_files[str(image_source)].resolved_key
+        source_key = image_files[image_key].resolved_key
         media = media_by_source.get(source_key)
         if media is None:
             media_counter += 1
@@ -4590,6 +4595,7 @@ def write_excel_report(
                 "ext": ext,
                 "content_type": content_type,
                 "source": image_source,
+                "file_key": image_key,
                 "filename": f"image{media_counter}.{ext}",
                 "rid": f"rId{media_counter}",
             }
@@ -4797,7 +4803,7 @@ def write_excel_report(
                 for media in media_by_source.values():
                     # 画像（WebPなど）は圧縮済みなので、縮めずに入れます（中身は同じで、書き出しが速い）。
                     arcname = f'xl/media/{media["filename"]}'
-                    image_file = image_files[str(media['source'])]
+                    image_file = image_files[media['file_key']]
                     if image_file.data is None or image_file.zip_info is None:
                         # 先に読めなかった物は、元のとおりファイルから入れます（読めなければ失敗を伝えます）。
                         zf.write(media['source'], arcname, compress_type=zipfile.ZIP_STORED)

@@ -205,6 +205,20 @@ class ReportExportSpeedTests(unittest.TestCase):
                     if name != "docProps/core.xml":
                         self.assertEqual(za.read(name), zb.read(name), name)
 
+    def test_excel_accepts_thumbnail_paths_with_forward_slashes(self) -> None:
+        # 記録のパスが「/」区切りの文字列でも、先読みの結果を同じ文字列で引けること
+        # （Path に直すと区切りの文字が変わり、引けなくなっていた）。
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            images = self.make_images(tmp_path, 2)
+            records = [self.record(i + 1, str(path).replace("\\", "/")) for i, path in enumerate(images)]
+            out = tmp_path / "out"
+            out.mkdir()
+            _path, count = self.o.write_excel_report(records, out)
+            self.assertEqual(count, 2)
+            with zipfile.ZipFile(out / "livery-organizer-for-fh6.xlsx") as zf:
+                self.assertEqual(len([n for n in zf.namelist() if n.startswith("xl/media/")]), 2)
+
     def test_unreadable_thumbnail_keeps_warning_and_excel_reads_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
