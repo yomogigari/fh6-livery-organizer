@@ -11552,13 +11552,14 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator
   border-radius:999px;
   vertical-align:middle;
 }}
-/* 作成者のまとめ：代表名の後ろに、FH6の作成者名（旧名）を小さく出します。 */
+/* 作成者のまとめ：代表名の下の行に、FH6の作成者名（旧名）を小さく出します（欄が狭くても途中で折り返さないように）。 */
 .creator-former-name {{
-  margin-left:4px;
+  display:block;
+  margin-top:1px;
   font-size:.86em;
+  line-height:1.3;
   color:var(--muted);
   overflow-wrap:anywhere;
-  vertical-align:middle;
 }}
 .creator-color-badge.creator-colored {{
   border-color:color-mix(in srgb, var(--creator-color) 52%, var(--line));
@@ -13639,9 +13640,12 @@ function selectedFilterLabels(select, stripPrefixes = false) {{
   return [...select.options]
     .filter(option => option.value !== "all" && values.has(option.value))
     .map(option => {{
+      // 英語のレポートでは選択肢の文が訳されている（例：「Creator: 名前 (4 items)」）ので、英語の件数と接頭も外します。
       let label = String(option.dataset.baseLabel || option.textContent || option.value || "")
-        .replace(/\\s+\\([^)]*(?:件|車種)[^)]*\\)\\s*$/, "");
-      if (stripPrefixes) label = label.replace(/^(車種|メーカー|作成者|年式|整理進捗|ペイント件数|タグ): */, "");
+        .replace(/\\s+\\((?:[^)]*(?:件|車種)[^)]*|\\d+ items?|\\d+ vehicles? \\/ \\d+ items?)\\)\\s*$/, "");
+      if (stripPrefixes) {{
+        label = label.replace(/^(車種|メーカー|作成者|年式|整理進捗|ペイント件数|タグ|Vehicle|Manufacturer|Creator|Year|Paint count|Tags): */, "");
+      }}
       return label;
     }});
 }}
@@ -21255,7 +21259,10 @@ class App:
                 example = " / ".join(f"{a or '—'} ⇔ {b or '—'}" for a, b in candidate["examples"][:1])
                 candidates_box.insert("end", tr(
                     "creator_links.candidate_row", first=first, second=second,
-                    percent=paint_content_percent(candidate["score"]), pairs=candidate["pairs"], example=example,
+                    percent=paint_content_percent(candidate["score"]),
+                    pairs=(tr("creator_links.pairs_one", count=candidate["pairs"]) if candidate["pairs"] == 1
+                           else tr("creator_links.pairs_many", count=candidate["pairs"])),
+                    example=example,
                 ))
                 state["candidate_rows"].append(candidate["names"])
             if not overview["candidates"]:
