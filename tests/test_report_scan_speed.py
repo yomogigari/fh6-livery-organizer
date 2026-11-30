@@ -263,6 +263,19 @@ class AnalysisProcessPoolTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FH6_ORGANIZER_ANALYSIS_PROCESSES": "0"}):
             self.assertEqual(self.organizer._analysis_process_count(), 0)
 
+    def test_nuitka_exe_uses_processes(self):
+        # Nuitka の EXE（モジュールに __compiled__ が付く）でも並べる。子は EXE 自身を起動し直す。
+        o = self.organizer
+        with mock.patch.dict(os.environ, {"FH6_ORGANIZER_ANALYSIS_PROCESSES": "2"}), \
+                mock.patch.dict(o.__dict__, {"__compiled__": object()}):
+            self.assertEqual(o._analysis_process_count(), 2)
+
+    def test_other_frozen_exe_does_not_use_processes(self):
+        # sys.frozen を付ける形（PyInstaller など）は、子の起動を確かめていないので並べない。
+        with mock.patch.dict(os.environ, {"FH6_ORGANIZER_ANALYSIS_PROCESSES": "2"}), \
+                mock.patch.object(sys, "frozen", True, create=True):
+            self.assertEqual(self.organizer._analysis_process_count(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

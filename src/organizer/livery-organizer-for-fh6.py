@@ -3695,13 +3695,16 @@ def find_livery_dirs(root: Path) -> Iterable[Path]:
 # 1回の読み取りでキャッシュに無いC_liveryが ANALYSIS_PROCESS_START_AFTER 件を超えたら、
 # プロセスの並び（spawn）を作り、残りの解析をそちらで動かします（結果は同じ関数の戻り値なので変わりません）。
 # 並びを作れない・途中で壊れた場合は、その場でスレッドの中の計算に戻します。
-# Python のまま動かすときだけ使います（EXE にした物では、子のプロセスの起動のしかたが違うため使いません）。
+# Nuitka の EXE では、子のプロセスは EXE 自身を「--multiprocessing-fork」付きで起動し直し、Nuitka の
+# multiprocessing の扱いが、入口の主の処理（main()・Tk の窓）の代わりに子の処理だけを動かします。
+# EXE は窓のアプリ（コンソールを持たない形）なので、子のプロセスもコンソールの窓を出しません。
+# sys.frozen を付ける形（PyInstaller など）は子の起動を確かめていないので使いません。
 # 環境変数 FH6_ORGANIZER_ANALYSIS_PROCESSES=0 で止められます。
 ANALYSIS_PROCESS_START_AFTER = 24
 
 
 def _analysis_process_count() -> int:
-    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+    if getattr(sys, "frozen", False):
         return 0
     raw = os.environ.get("FH6_ORGANIZER_ANALYSIS_PROCESSES", "").strip()
     if raw:
