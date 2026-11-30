@@ -13,7 +13,7 @@ PYPROJECT = ROOT / "pyproject.toml"
 # 版の元は Organizer の VERSION の1か所。版を上げるときは、ここと Organizer の VERSION を直してから試験を動かし、
 # 失敗した試験が示す所（Bridge の APP_VERSION・pyproject・文書の題と配布ZIPの名前）を直す。
 # Viewer の EXE の版は、作るときに Organizer の VERSION から付ける。
-EXPECTED_VERSION = "0.6.0"
+EXPECTED_VERSION = "0.7.0"
 BRIDGE_SOURCE = ROOT / "src" / "navigator_bridge" / "navigator-bridge-for-fh6.py"
 RELEASES = ROOT / "docs" / "releases"
 CHANGELOG = RELEASES / "CHANGELOG.md"
