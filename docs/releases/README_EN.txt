@@ -1,7 +1,7 @@
-Livery Organizer for FH6 v0.6.0 Preview
+Livery Organizer for FH6 v0.7.0 Preview
 =======================================
 
-Release date: 2026-11-29
+Release date: 2026-11-30
 
 Livery Organizer for FH6 is a Windows tool for listing, searching, and organizing
 paint designs (liveries) downloaded in the PC version of Forza Horizon 6.
@@ -17,36 +17,37 @@ This distribution contains three tools:
 
 This release is a preview version.
 
-In v0.6.0, the 3D view of Livery Viewer for FH6 renders each part's material,
-the lights, the window glass, the license plates, and more from the game's
-original values, and a car opened for the first time is shown faster. You can
-choose the lighting (Game style / Xbox style / Studio style), and the settings
-chosen in the window and the window size and position are used again the next
-time. The rendering of Livery Viewer for FH6 does not exactly match the in-game
-appearance.
+In v0.7.0, Organizer adds Creator links. Link the names of a creator who
+changed their name, and the report counts them as one creator in the creator
+list, filters, and search, and cards show "Representative (formerly: ...)".
+Pairs of liveries with different creators but close content are listed as
+"Possibly the same creator" (they are linked only when you choose to). Report
+generation is also faster (the results are the same).
 
-Organizer now finds similar candidates by how close the livery content is (a
-match of 70% or more), and the sort menu gains "Similar: highest first" and
-"Similar: lowest first". A match of creator + title is no longer a reason for a
-similar candidate.
+Livery Viewer for FH6 fixes the part choices (bumpers, hood, side skirts, rear
+wing, and more) that did not appear for any car in v0.6.0, and keeps the
+"Body & parts" selection for the next livery of the same car. Factory colors
+(the manufacturer's paint) look closer to the Xbox version, and a car opened for
+the first time is shown faster. The rendering of Livery Viewer for FH6 does not
+exactly match the in-game appearance.
 
-All three tools are v0.6.0. They share settings such as the language, theme
+All three tools are v0.7.0. They share settings such as the language, theme
 (Follow system / Light / Dark), and the FH6 installation and GameSave folders.
-Navigator Bridge works the same as in v0.5.0.
+Navigator Bridge works the same as in v0.6.0.
 
 The release ZIP contains only the EXEs and the files they need to run. The Python
 version (python folder) is not included. The source code is published in the
 GitHub repository.
 
-The bundled vehicle metadata is the same as in v0.5.0: the 2026-11 update with
+The bundled vehicle metadata is the same as in v0.6.0: the 2026-11 update with
 667 vehicles and metadata package revision 4. See the bundled CHANGELOG.md
 (Japanese) for the detailed change history.
 
 
 ■ Release files
 
-Extracting the release ZIP (Livery-Organizer-for-FH6-v0.6.0-preview.zip) creates
-a folder named after the version (Livery-Organizer-for-FH6-v0.6.0-preview) that
+Extracting the release ZIP (Livery-Organizer-for-FH6-v0.7.0-preview.zip) creates
+a folder named after the version (Livery-Organizer-for-FH6-v0.7.0-preview) that
 contains the following files:
 
 Livery-Organizer-for-FH6.exe
@@ -124,7 +125,7 @@ on the FH6 car body. It reads the FH6 game assets and the GameSave livery
 - Open a livery from the "Preview" link on each report card.
 - You can also choose a Livery_* folder in the Viewer settings window.
 - A car shown for the first time appears once everything is ready, which takes
-  about 3 seconds on the development PC. The very first time the Viewer opens on a PC, it takes about
+  about 2.5-3 seconds on the development PC. The very first time the Viewer opens on a PC, it takes about
   15-28 seconds because the rendering components are built for the first time.
   The prepared data is kept in preview-cache, so later views of the same car
   are faster.
@@ -223,6 +224,7 @@ responsibility and check the game's terms of use.
 - Keep / Delete candidate / Undecided organization states
 - Favorites, Review later, tags, and notes
 - Persistent creator colors and a dedicated creator-color manager
+- Creator links, which counts a creator who changed their name as one person
 - Creator upload-date display and newest-first / oldest-first sorting
 - Per-vehicle organization progress and unfinished-vehicle navigation
 - Undo / Redo
@@ -459,7 +461,7 @@ For running the tools from the source code with Python, see the GitHub repositor
 
 ■ Settings / cache locations
 
-Organizer settings:
+Organizer settings (the creator links are also saved here):
 %APPDATA%\Livery-Organizer-for-FH6\settings.json
 
 Settings shared by the three tools (language, theme, FH6 installation and
@@ -577,7 +579,7 @@ https://yomogigari.github.io/fh6-livery-organizer/fh6-livery-organizer-demo.html
 
 The public demo uses anonymized/dummy data and disables launching Navigator Bridge
 and sending keys to FH6. The 3D preview (Livery Viewer for FH6) is not available
-in the demo. The demo was generated with v0.6.0.
+in the demo. The demo was generated with v0.7.0.
 
 
 ■ Troubleshooting (Livery Viewer for FH6)

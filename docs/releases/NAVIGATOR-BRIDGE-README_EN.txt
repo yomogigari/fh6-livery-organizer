@@ -1,8 +1,8 @@
-Navigator Bridge for FH6 v0.6.0
+Navigator Bridge for FH6 v0.7.0
 ===============================
-Release date: 2026-11-29
+Release date: 2026-11-30
 
-Navigator Bridge for FH6 v0.6.0 keeps the same version number as Livery
+Navigator Bridge for FH6 v0.7.0 keeps the same version number as Livery
 Organizer for FH6 and Livery Viewer for FH6. It works the same as v0.5.0 (the
 three tools have shared one version number since v0.5.0; the release before
 v0.5.0 was v0.0.28).
@@ -210,9 +210,9 @@ If an EXE is replaced by a newer version at the same folder and filename, the
 absolute path does not change and registration normally does not need to be
 repeated.
 
-Example: the v0.6.0 release ZIP (Livery-Organizer-for-FH6-v0.6.0-preview.zip)
+Example: the v0.7.0 release ZIP (Livery-Organizer-for-FH6-v0.7.0-preview.zip)
 extracts into a folder named after the version
-(Livery-Organizer-for-FH6-v0.6.0-preview\), and Bridge is inside that folder.
+(Livery-Organizer-for-FH6-v0.7.0-preview\), and Bridge is inside that folder.
 The folder name changes with each version from v0.5.0 on, and release ZIPs up to
 v0.4.62 did not have this folder, so Bridge's path changes even
 if you extract the new ZIP to the same place as before. Start
