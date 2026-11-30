@@ -1523,6 +1523,7 @@ def _upgrade_cached_material_runtime(
         str(runtime.get("shader_family") or ""),
         effective,
         source="installed_fh6_material_runtime+r176",
+        named_focus=dict(runtime.get("named_overrides_focus") or {}),
     )
     base_material["shader_family"] = runtime.get("shader_family")
     base_material["roughness_shift"] = ((effective.get("Roughness_Shift_floatVal") or {}).get("value"))
@@ -3127,11 +3128,15 @@ def _register_part_options(server: LiveryInspectorServer, summary: dict) -> None
 
     選択肢の重ね合わせのGLBは、Viewerで初めて選ばれたときにサーバーが変換して車種ごとに保存する。
     一覧は車体のGLBに記録した原本Carbinの選択肢から、今の車体（body_kit_part_id）のものに限る。
+    ボディキットが複数ある車は、ボディキットごとの一覧も登録する（ページはボディキットを変えると読み直し、
+    選んだボディキットの一覧を使う。2026-11-30。以前は準備した標準の車体の一覧のままだった）。
     製造元の名前は、GameDB とゲームの文字列の表から加える（読めなければ名前なしで登録する）。
     登録できなくても車体の表示は止めず、理由をログに残す。
     """
     try:
-        from tools.livery.part_option_overlay import part_option_catalog_for_file, with_manufacturer_names
+        from tools.livery.part_option_overlay import (
+            body_kit_part_option_catalogs_for_file, car_body_ids_from_gamedb, part_option_catalog_for_file,
+        )
         from tools.livery.vehicle_assets import load_or_build_vehicle_asset_index, normalize_fh6_game_folder
         cache_value = _string(summary.get("vehicle_cache_root"))
         archive_sha = _string(summary.get("vehicle_archive_sha256"))
@@ -3139,9 +3144,19 @@ def _register_part_options(server: LiveryInspectorServer, summary: dict) -> None
         if not cache_value or len(archive_sha) != 64 or not game_folder:
             return
         body_id = summary.get("body_kit_part_id")
-        catalog = part_option_catalog_for_file(Path(summary["mesh"]).resolve(),
-                                               car_body_id=body_id if type(body_id) is int else None)
-        if not catalog:
+        mesh = Path(summary["mesh"]).resolve()
+        database = _string(summary.get("game_database"))
+        raw_variants = summary.get("body_kit_variants")
+        variants = [item for item in raw_variants if isinstance(item, dict)] if isinstance(raw_variants, list) else []
+        catalogs: dict[int, list[dict]] = {}
+        if len(variants) > 1:
+            body_ids = car_body_ids_from_gamedb(database, int(summary.get("car_id"))) if database else {}
+            catalogs = body_kit_part_option_catalogs_for_file(mesh, variants, body_ids=body_ids)
+        if type(body_id) is int and body_id in catalogs:
+            catalog = catalogs[body_id]
+        else:
+            catalog = part_option_catalog_for_file(mesh, car_body_id=body_id if type(body_id) is int else None)
+        if not catalog and not any(catalogs.values()):
             return
         vehicle_cache_root = Path(cache_value).resolve()
         index = load_or_build_vehicle_asset_index(game_folder, vehicle_cache_root / "vehicle-index.json")
@@ -3149,16 +3164,41 @@ def _register_part_options(server: LiveryInspectorServer, summary: dict) -> None
         if asset is None or Path(asset.archive_path).resolve() != Path(_string(summary.get("vehicle_archive"))).resolve():
             return
         content_root = normalize_fh6_game_folder(game_folder)
-        database = _string(summary.get("game_database"))
         if database:
             try:
-                catalog = with_manufacturer_names(catalog, database=database, content_root=content_root)
+                catalog, catalogs = _part_option_catalogs_with_names(catalog, catalogs, database, content_root)
             except Exception as exc:  # noqa: BLE001  名前は表示の補助。選択肢は名前なしで使える。
                 _append_bridge_log("部品の製造元の名前は使えません: " + f"{type(exc).__name__}: {exc}")
         server.set_local_part_options(asset=asset, archive_sha256=archive_sha, vehicle_cache_root=vehicle_cache_root,
-                                      content_root=content_root, catalog=catalog)
+                                      content_root=content_root, catalog=catalog, catalogs_by_body_kit=catalogs)
     except Exception as exc:  # noqa: BLE001  部品の選択肢は追加の機能。車体の表示は止めない。
         _append_bridge_log("部品の選択肢は使えません: " + f"{type(exc).__name__}: {exc}")
+
+
+def _part_option_catalogs_with_names(catalog: list[dict], catalogs: dict[int, list[dict]], database: str,
+                                     content_root: Path) -> tuple[list[dict], dict[int, list[dict]]]:
+    """今の一覧とボディキットごとの一覧に、製造元の名前を加える（GameDB を引くのは、全部の選択肢をまとめた 1 回）。"""
+    from tools.livery.part_option_overlay import PART_OPTION_FAMILIES, with_manufacturer_names
+    merged: dict[str, dict[int, dict]] = {}
+    for entries in [catalog, *catalogs.values()]:
+        for entry in entries:
+            options = merged.setdefault(entry["family"], {})
+            for option in entry["options"]:
+                known = options.get(option["id"])
+                # 車体によって標準かどうかが違う選択肢は、標準でないとして名前を引く（標準の名前は表示しない）
+                options[option["id"]] = {**option, "is_stock": bool(option["is_stock"] and (known or option)["is_stock"])}
+    union = [{"family": family, "options": [merged[family][key] for key in sorted(merged[family])]}
+             for family in PART_OPTION_FAMILIES if family in merged]
+    named = with_manufacturer_names(union, database=database, content_root=content_root)
+    makers = {(entry["family"], option["id"]): option["manufacturer"]
+              for entry in named for option in entry["options"] if "manufacturer" in option}
+
+    def apply(entries: list[dict]) -> list[dict]:
+        return [{**entry, "options": [
+            {**option, "manufacturer": makers[(entry["family"], option["id"])]}
+            if not option["is_stock"] and (entry["family"], option["id"]) in makers else dict(option)
+            for option in entry["options"]]} for entry in entries]
+    return apply(catalog), {part_id: apply(entries) for part_id, entries in catalogs.items()}
 
 
 def _viewer_page_url(base_url: str, request: dict[str, Any], raw_part_selection: Any = None) -> str:
@@ -3215,7 +3255,71 @@ def _viewer_page_url(base_url: str, request: dict[str, Any], raw_part_selection:
     if part_selection:
         encoded = quote(json.dumps(part_selection, ensure_ascii=False, separators=(",", ":")), safe="")
         url = f"{url}&part-selection={encoded}"
+    # 同じ車種の前のペイントで選んでいた「車体・部品」（_carry_body_parts_selection が依頼に入れる。2026-11-30）
+    carried = request.get(CARRIED_BODY_PARTS_KEY)
+    if isinstance(carried, dict):
+        body_kit = carried.get("body_kit")
+        if type(body_kit) is int:
+            url = f"{url}&body-kit={body_kit}"
+        parts = carried.get("parts")
+        if isinstance(parts, str) and parts:
+            url = f"{url}&parts={quote(parts, safe='')}"
     return url
+
+
+# 依頼に入れる、引き継いだ「車体・部品」の選択の鍵（ページの URL の body-kit・parts になる。準備の入力ではない）。
+CARRIED_BODY_PARTS_KEY = "viewer_carried_body_parts"
+# ページが知らせる部品の選択（viewer.js の partOptionsParamValue：「種類:番号」を , でつなぐ）
+_PART_OPTIONS_VALUE = re.compile(r"^[A-Za-z]{1,32}:\d{1,12}(?:,[A-Za-z]{1,32}:\d{1,12}){0,31}$")
+
+
+def _body_parts_selection_from_page(payload: Any) -> dict[str, Any] | None:
+    """ページが知らせた「車体・部品」の選択（report_body_parts_selection）を確かめて、決まった形にする。"""
+    if not isinstance(payload, dict):
+        return None
+    car_id = payload.get("car_id")
+    if type(car_id) is float and car_id.is_integer():
+        car_id = int(car_id)
+    if type(car_id) is not int or car_id <= 0:
+        return None
+    body_kit = payload.get("body_kit")
+    if type(body_kit) is float and body_kit.is_integer():
+        body_kit = int(body_kit)
+    if type(body_kit) is not int or body_kit < 0:
+        body_kit = None
+    parts = payload.get("parts")
+    if not isinstance(parts, str) or not _PART_OPTIONS_VALUE.match(parts):
+        parts = ""
+    return {"car_id": car_id, "body_kit": body_kit, "parts": parts}
+
+
+def _carry_body_parts_selection(api: Any, request: dict[str, Any]) -> None:
+    """同じ車種（同じ Car ID）の次のペイントなら、窓で選んでいた「車体・部品」を依頼に入れる（2026-11-30）。
+
+    ペイント（C_livery）はボディキット・部品の指定を持たない。FH6 でもペイントを当てて車の部品は変わらず、参考に
+    した製品も、同じ車の模型のままペイントを替えるときは部品の選択を残し、別の車を読んだときに既定へ戻す。
+    依頼がボディキットを明示している（研究用の body_kit_part_id・gamedb_car_body_id）ときは、その指定を使い、
+    引き継がない。別の車種なら引き継がず、覚えた選択も捨てる（後で前の車種に戻っても既定で開く）。
+    引き継いだ選択が新しいペイントの側の一覧に無ければ、ページが既定に戻す（viewer.js の loadPackage）。
+    """
+    request.pop(CARRIED_BODY_PARTS_KEY, None)
+    selection = getattr(api, "_body_parts_selection", None)
+    if not isinstance(selection, dict):
+        return
+    try:
+        car_id = int(request.get("car_id") or 0)
+    except (TypeError, ValueError):
+        car_id = 0
+    if car_id <= 0 or selection.get("car_id") != car_id:
+        api._body_parts_selection = None
+        return
+    if request.get("body_kit_part_id") not in (None, "") or request.get("gamedb_car_body_id") not in (None, ""):
+        return
+    if selection.get("body_kit") is None and not selection.get("parts"):
+        return
+    request[CARRIED_BODY_PARTS_KEY] = {"body_kit": selection.get("body_kit"), "parts": selection.get("parts") or ""}
+    _append_bridge_log(f"body parts carried over: car={car_id} body_kit={selection.get('body_kit')} "
+                       f"parts={selection.get('parts') or '-'}")
 
 
 class _GpuRuntimeSoon:
@@ -3408,6 +3512,74 @@ def _configure_server(
     return server, url
 
 
+# ブリッジが窓に出す状態の文（2026-11-29）。日本語の文 →（ページの locales の識別子、英語の文）。
+# ページ（viewer.js の lo4fh6ShowPaintSwapStatus）は識別子から今の言語の文を選び、準備中の画面（_loading_html）は
+# 英語の文を使う。英語の文は locales/en.js の同じ識別子の文と同じにする（tests/viewer/test_viewer_english_messages.py）。
+BRIDGE_STATUS_TEXT: dict[str, tuple[str, str]] = {
+    "3Dプレビューを準備しています...": ("bridge.status.preparing", "Preparing the 3D preview..."),
+    "次のペイントを準備しています...": ("bridge.status.next_paint", "Preparing the next paint..."),
+    "次の車を準備しています...": ("bridge.status.next_car", "Preparing the next car..."),
+    "Viewerを起動しています...": ("bridge.status.starting_viewer", "Starting the Viewer..."),
+    "キャッシュ済み3Dプレビューを読み込んでいます...": ("bridge.status.loading_cache", "Loading the cached 3D preview..."),
+    "車両とペイントの3Dプレビューを準備しています...": (
+        "bridge.status.preparing_car", "Preparing the 3D preview of the car and paint..."),
+    "車体ベース色キャッシュを現在の判定へ移行しました...": (
+        "bridge.status.migrated_base_color", "Updated the cached body base colour to the current rules..."),
+    "保存データ内で同じペイントを再検出したため、現在の保存先を使用します...": (
+        "bridge.status.source_relocated", "Found the same paint again in the save data; using its current location..."),
+    "FH6のバイナル形状キャッシュを確認しています...（旧キャッシュ移行用）": (
+        "bridge.status.checking_vinyl_cache", "Checking the FH6 vinyl shape cache (for migrating an old cache)..."),
+    "元ペイントが見つからないため、既存3Dプレビューキャッシュを現在形式へ移行しました...": (
+        "bridge.status.migrated_cache",
+        "The original paint was not found, so the existing 3D preview cache was migrated to the current format..."),
+}
+
+# 準備中の画面・失敗の画面の文（2026-11-29）。言語は保存した言語、無ければ Windows の言語（ページと同じ決め方）。
+BRIDGE_PAGE_TEXT: dict[str, dict[str, str]] = {
+    "ja": {
+        "preparing": "3Dプレビューを準備しています...",
+        "first_time": "初回は車両データとペイント表示用キャッシュの作成に時間がかかることがあります。",
+        "error_title": "3Dプレビューを開始できませんでした",
+        "error_log": "診断ログ",
+        "error_detail": "",
+    },
+    "en": {
+        "preparing": "Preparing the 3D preview...",
+        "first_time": "The first time, creating the vehicle data and the paint cache can take a while.",
+        "error_title": "Could not start the 3D preview",
+        "error_log": "Diagnostic log",
+        "error_detail": "The details below are for developers and may be in Japanese.",
+    },
+}
+
+
+def _status_payload(message: str) -> dict[str, str]:
+    """窓へ送る状態の文。識別子（key）と英語の文（en）が分かる物は付ける（知らない文は text だけ）。"""
+    text = str(message)
+    key, english = BRIDGE_STATUS_TEXT.get(text, ("", ""))
+    return {"key": key, "text": text, "en": english}
+
+
+def _page_language_script() -> str:
+    """準備中の画面・失敗の画面で言語を決める小さな script（保存した言語、無ければ Windows の言語）。"""
+    saved = None
+    with contextlib.suppress(Exception):
+        saved = _viewer_language()
+    return (
+        "<script>(function(){"
+        f"var saved={json.dumps(saved)};"
+        "var lang=saved||(((navigator.language||'').toLowerCase().indexOf('ja')===0)?'ja':'en');"
+        f"var T={json.dumps(BRIDGE_PAGE_TEXT, ensure_ascii=False)}[lang];"
+        "document.documentElement.lang=lang;"
+        "document.querySelectorAll('[data-text]').forEach(function(n){var v=T[n.getAttribute('data-text')];"
+        "if(v){n.textContent=v;n.hidden=false;}});"
+        "window.lo4fh6LoadingStatus=function(p){var s=document.getElementById('status');if(!s||!p)return;"
+        "s.textContent=(lang!=='ja'&&p.en)?p.en:(lang!=='ja'&&!/[\\u3040-\\u30ff\\u3400-\\u9fff]/.test(p.text)?p.text:"
+        "(lang==='ja'?p.text:T.preparing));};"
+        "})();</script>"
+    )
+
+
 def _loading_html(request: dict[str, Any]) -> str:
     title = html.escape(_string(request.get("title")) or _string(request.get("vehicle_name")) or "3D Preview")
     return f'''<!doctype html>
@@ -3420,9 +3592,9 @@ main{{height:100%;display:grid;place-items:center}}section{{width:min(620px,86vw
 @keyframes s{{to{{transform:rotate(360deg)}}}}h1{{font-size:22px;margin:0 0 10px}}p{{color:#aeb9c4;line-height:1.65}}
 #status{{color:#fff}}.small{{font-size:13px}}
 </style></head><body><main><section><div class="spinner"></div><h1>{title}</h1>
-<p id="status">3Dプレビューを準備しています...</p>
-<p class="small">初回は車両データとペイント表示用キャッシュの作成に時間がかかることがあります。</p>
-</section></main></body></html>'''
+<p id="status" data-text="preparing">3Dプレビューを準備しています...</p>
+<p class="small" data-text="first_time">初回は車両データとペイント表示用キャッシュの作成に時間がかかることがあります。</p>
+</section></main>{_page_language_script()}</body></html>'''
 
 
 def _error_html(message: str) -> str:
@@ -3432,14 +3604,17 @@ def _error_html(message: str) -> str:
 html,body{{height:100%;margin:0;background:#120d0d;color:#f7eded;font-family:"Segoe UI",sans-serif}}
 main{{height:100%;display:grid;place-items:center}}section{{width:min(760px,88vw)}}h1{{font-size:22px}}pre{{white-space:pre-wrap;background:#211515;padding:16px;border-radius:8px}}
 p{{color:#d2bcbc}}
-</style></head><body><main><section><h1>3Dプレビューを開始できませんでした</h1><pre>{text}</pre>
-<p>診断ログ: {log_path}</p></section></main></body></html>'''
+</style></head><body><main><section><h1 data-text="error_title">3Dプレビューを開始できませんでした</h1>
+<p class="small" data-text="error_detail" hidden></p><pre>{text}</pre>
+<p><span data-text="error_log">診断ログ</span>: {log_path}</p></section></main>{_page_language_script()}</body></html>'''
 
 
 def _set_window_status(window: Any, message: str) -> None:
     try:
-        payload = json.dumps(str(message), ensure_ascii=False)
-        window.evaluate_js(f"document.getElementById('status').textContent = {payload};")
+        payload = json.dumps(_status_payload(message), ensure_ascii=False)
+        # 準備中の画面は言語に合わせて文を選ぶ（lo4fh6LoadingStatus。無い画面には日本語の文をそのまま出す）
+        window.evaluate_js(f"(function(p){{if(window.lo4fh6LoadingStatus)window.lo4fh6LoadingStatus(p);"
+                           f"else document.getElementById('status').textContent=p.text;}})({payload});")
     except Exception:
         pass
 
@@ -4142,6 +4317,8 @@ class PreviewJsApi:
         self._paint_swap_result: dict[str, Any] | None = None
         # 段階に分けた表示で開いたページが、第 1 段で止まった（エラー・描画の文脈が消えた）印（2026-11-22）。
         self._progressive_page_failed = threading.Event()
+        # ページで選んでいる「車体・部品」（report_body_parts_selection。同じ車種の次のペイントへ引き継ぐ。2026-11-30）
+        self._body_parts_selection: dict[str, Any] | None = None
 
     def save_auto_rotate_speed(self, value: Any) -> dict[str, Any]:
         """ページの「自動回転の速さ」で選んだ倍率を、Viewer の設定に保存する（次に開いたときも使う）。"""
@@ -4217,6 +4394,14 @@ class PreviewJsApi:
         self._paint_swap_event.set()
         return {"ok": True}
 
+    def report_body_parts_selection(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """ページで今使っている「車体・部品」の選択（Car ID・ボディキット・部品）。同じ車種の次のペイントで使う。"""
+        selection = _body_parts_selection_from_page(payload)
+        if selection is None:
+            return {"ok": False, "reason": "invalid-selection"}
+        self._body_parts_selection = selection
+        return {"ok": True}
+
     def quit_viewer(self) -> dict[str, Any]:
         """ページの「Viewerを終了」。窓を閉じたときのように隠して残さず、Viewer のプロセスを終える（2026-11-22）。
 
@@ -4253,9 +4438,12 @@ class PreviewJsApi:
             self.vinyl_cache_root = vinyl_cache_root
             self._viewer_last_stage = ""
 
-    def begin_image_save(self, filename: str, fmt: str) -> dict[str, Any]:
-        """Windowsの保存先選択を開き、未保存ファイルの一時セッションを発行。"""
-        return self._image_exports.begin(filename, fmt)
+    def begin_image_save(self, filename: str, fmt: str, language: str = "ja") -> dict[str, Any]:
+        """Windowsの保存先選択を開き、未保存ファイルの一時セッションを発行。
+
+        language はページの言語（ja・en）。保存ダイアログの題名と種類の文を合わせる（2026-11-29）。
+        """
+        return self._image_exports.begin(filename, fmt, language if language in VIEWER_LANGUAGE_CHOICES else "ja")
 
     def append_image_save(self, token: str, data_base64: str) -> dict[str, Any]:
         """GPU画素から作成したJPEG/PNG実バイトを分割書き込み。"""
@@ -4774,7 +4962,8 @@ def _served_mesh_identity(server: Any) -> tuple | None:
 def _show_paint_swap_status(window: Any, message: str) -> None:
     """差し替えの準備の間、前のペイントの上に状態を出す（ページの setStatus。最初の 1 枚を描くと消える）。"""
     with contextlib.suppress(Exception):
-        payload = json.dumps(str(message), ensure_ascii=False)
+        # 識別子（key）を付けて送り、ページが今の言語の文を選ぶ（2026-11-29）
+        payload = json.dumps(_status_payload(message), ensure_ascii=False)
         window.evaluate_js(f"window.lo4fh6ShowPaintSwapStatus && window.lo4fh6ShowPaintSwapStatus({payload});")
 
 
@@ -5509,6 +5698,8 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
     # chassis_worker_client。2026-11-23。2026-11-28 からは、窓で開く起動の初めにも立てる）
     _start_background_warm((job.get("request") or {}).get("game_folder"))
     request = job["request"]
+    # 同じ車種の次のペイントなら、窓で選んでいた「車体・部品」を URL に付ける（ページの URL を作る前に。2026-11-30）
+    _carry_body_parts_selection(api, request)
     output_dir = job["output_dir"]
     vinyl_cache_root = job["vinyl_cache_root"]
     rebuild = bool(job["rebuild"])

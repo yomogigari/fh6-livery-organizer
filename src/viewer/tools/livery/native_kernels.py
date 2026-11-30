@@ -30,7 +30,7 @@ import threading
 from pathlib import Path
 
 DLL_NAME = "lo4fh6_native.dll"
-NATIVE_VERSION = 12  # 1 は C の版、2 は Rust の BC4 だけの版、3 は C_livery の解読を足した版（2026-11-20）、
+NATIVE_VERSION = 14  # 1 は C の版、2 は Rust の BC4 だけの版、3 は C_livery の解読を足した版（2026-11-20）、
 #                     4 は車体の変換のメッシュ 1 つ分の数値の処理を足した版（2026-11-21）、
 #                     5 は画像（SwatchBin）と材質の値の読み取りを足した版（2026-11-22）、
 #                     6 は GLB の文書（JSON）の読み書きと、車体・ホイール・タイヤの段の GLB の処理を足した版（2026-11-22）、
@@ -39,11 +39,15 @@ NATIVE_VERSION = 12  # 1 は C の版、2 は Rust の BC4 だけの版、3 は 
 #                     9 は車体の変換の流れ・車体の形の GLB の組み立て・ホイールの位置合わせの段を移した版（2026-11-28）、
 #                     10 は部品の色の画像の平均と、車体の形の GLB の頂点の詰め（量子化）を足した版（2026-11-28）、
 #                     11 は車体の形の GLB の頂点の位置も詰める版（2026-11-28）、
-#                     12 は頂点を詰める段で読み手の無い UV の組を外し、同じ中身の組をまとめる版（2026-11-29）
+#                     12 は頂点を詰める段で読み手の無い UV の組を外し、同じ中身の組をまとめる版（2026-11-29）、
+#                     13 は材質の上書きの記録（lo4_material_overrides・lo4_material_resolve）で、別名の付いた記録も
+#                     読む版（2026-11-30）、
+#                     14 はホイールの位置合わせの後にホイールの部品の頂点を詰める段（lo4_glb_quantize_wheel）を足した版
+#                     （2026-11-30）
 # C_livery の解読の出力の図形 1 つ（Rust の RECORD_SIZE と同じ並び）
 LIVERY_RECORD = struct.Struct("<6dIIIHBB4B")
 # 作った DLL の SHA-256（build_lo4fh6_native.py が書き込む）。違う DLL は読み込まない。
-DLL_SHA256 = "7bd233a002fc1559240f26939460c1e1b7795712fdf9bb9e82bf9230bf271e92"
+DLL_SHA256 = "04320bc751a299b94250fec0225da8fad9d6c9066a4f55850f3447b1f97a7e4f"
 
 # 車体の変換のメッシュ 1 つ分の入力（Rust の mesh.rs の MeshParams・MeshElement と同じ並び。2026-11-21）
 class MeshElement(ctypes.Structure):

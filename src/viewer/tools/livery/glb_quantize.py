@@ -28,6 +28,10 @@
 - 車輪の置き方で一緒に動かす部品（Brakes と、controlarm の骨に付く部品。wheel_morph_internal の
   _follows_wheel_placement）の POSITION（変換の後に小数で読み、動かして書き戻す）。法線・UV は詰める。
 - 区画（bufferView）を複数の accessor が使う物、byteStride・byteOffset のある物、sparse、変形の target の物。
+ホイールの段（quantize_wheel_glb。2026-11-30）：上の WheelStyle の部品と、車輪と一緒に動かす部品の位置は、ホイールの
+位置合わせの後の書き出し（wheel_morph_internal._write_chassis_glb）で、同じ決まりで詰める（位置の格子はこの段で詰める
+位置だけで 1 つ）。位置合わせが法線に書いた min・max は外す。これで車体の形の GLB の頂点の数値は、番号のほかはすべて
+詰めた形になる（10 台の実物で圧縮した大きさが約 −8%）。
 
 ページ（three の GLTFLoader）は KHR_mesh_quantization に対応している（正規化した整数は GPU で小数に戻る。法線は
 byteStride があるので InterleavedBufferAttribute になる）。準備の側で頂点を小数として読む所は
@@ -145,8 +149,11 @@ def _follows_wheel(mesh: dict) -> bool:
     return len(fields) > 1 and fields[1].strip().casefold().startswith("controlarm")
 
 
-def _roles(document: dict) -> dict[int, str]:
-    """詰める accessor の役割（"n" 法線・"uv" UV・"p" 位置）。ほかの使い方が 1 つでもあれば詰めない（"keep"）。"""
+def _roles(document: dict, wheel_pass: bool = False) -> dict[int, str]:
+    """詰める accessor の役割（"n" 法線・"uv" UV・"p" 位置）。ほかの使い方が 1 つでもあれば詰めない（"keep"）。
+
+    wheel_pass（ホイールの段）では、ホイールの部品・車輪と一緒に動かす部品だけを最初の段と同じ決まりで詰め、
+    ほかのメッシュの属性はすべて "keep"（最初の段で詰めた物・詰めない物に触らない）。"""
     roles: dict[int, str] = {}
 
     def mark(index, role):
@@ -171,7 +178,20 @@ def _roles(document: dict) -> dict[int, str]:
             attributes = primitive.get("attributes")
             if isinstance(attributes, dict):
                 for name, index in attributes.items():
-                    if wheel:
+                    if wheel_pass:
+                        if not moved:
+                            role = "keep"
+                        elif name == "POSITION":
+                            role = "p"
+                        elif name == "NORMAL":
+                            role = "n"
+                        elif name == "TEXCOORD_3":
+                            role = "uv"
+                        elif isinstance(name, str) and name.startswith("TEXCOORD_"):
+                            role = "uv-affine"
+                        else:
+                            role = "keep"
+                    elif wheel:
                         role = "keep"
                     elif name == "POSITION":
                         role = "keep" if moved else "p"
@@ -209,8 +229,31 @@ def quantize_glb(glb: bytes) -> bytes | None:
         return None
 
 
-def quantize_glb_python(glb: bytes) -> bytes | None:
-    """quantize_glb の Python の処理（部品が無い環境の逃げ道。部品と同じバイト列）。"""
+def quantize_wheel_glb(glb: bytes | bytearray) -> bytes | None:
+    """ホイールの位置合わせの済んだ車体の GLB で、ホイールの部品・車輪と一緒に動かす部品の、まだ小数の位置・法線・
+    UV を詰めた GLB を返す（ホイールの段。2026-11-30）。詰める物が無い・扱わない形は None（今の GLB をそのまま使う）。
+
+    最初の段（quantize_glb）は、ホイールの位置合わせ（wheel_morph_internal・wheel_stage.rs）が変換の後に小数で
+    読み書きするので、これらの部品を詰めずに残す。位置合わせの後の書き出し（wheel_morph_internal._write_chassis_glb）で
+    この段を 1 回行う。詰め方は最初の段と同じ（法線 8 ビット・UV 16 ビット・位置 16 ビット）。位置の格子はこの段で
+    詰める位置だけで 1 つ作る（ホイール・ブレーキの同じ位置の頂点は同じ整数になる。車体の格子とは別）。
+    UV の組を外す処理（glb_texcoord_prune）は最初の段で済んでいて、ホイールの部品は対象外なので行わない。
+    自前の部品（glb_quantize.rs の lo4_glb_quantize_wheel）があれば部品で行う（同じバイト列）。
+    """
+    glb = bytes(glb)
+    from . import native_glb_quantize
+    native = native_glb_quantize.quantize(glb, wheel_pass=True)
+    if native is not native_glb_quantize.NOT_HANDLED:
+        return native
+    try:
+        return quantize_glb_python(glb, wheel_pass=True)
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, struct.error):
+        return None
+
+
+def quantize_glb_python(glb: bytes, wheel_pass: bool = False) -> bytes | None:
+    """quantize_glb の Python の処理（部品が無い環境の逃げ道。部品と同じバイト列）。wheel_pass はホイールの段
+    （quantize_wheel_glb）。"""
     if len(glb) < 28:
         return None
     magic, version, total = struct.unpack_from("<4sII", glb, 0)
@@ -226,7 +269,7 @@ def quantize_glb_python(glb: bytes) -> bytes | None:
     document = json.loads(bytes(glb[20:bin_at]).decode("utf-8"))
     if not isinstance(document, dict):
         return None
-    if EXTENSION in (document.get("extensionsUsed") or []):
+    if EXTENSION in (document.get("extensionsUsed") or []) and not wheel_pass:
         return None
     buffers = document.get("buffers")
     views = document.get("bufferViews")
@@ -278,7 +321,7 @@ def quantize_glb_python(glb: bytes) -> bytes | None:
 
     # 詰める accessor（区画の番号 → (accessor, 役割)）
     plan: dict[int, tuple[dict, str]] = {}
-    for index, role in _roles(document).items():
+    for index, role in _roles(document, wheel_pass).items():
         if role == "keep" or not 0 <= index < len(accessors):
             continue
         accessor = accessors[index]
@@ -286,7 +329,10 @@ def quantize_glb_python(glb: bytes) -> bytes | None:
         view_index = accessor.get("bufferView")
         count = accessor.get("count")
         # 位置は min・max を持つ（詰めた整数で書き直す）。法線・UV は持たない物だけ
-        bounded = role != "p" and ("min" in accessor or "max" in accessor)
+        # ホイールの段の法線は、位置合わせ（wheel_morph_internal._write_vec3）が書いた min・max を持つ。glTF で min・max が
+        # 要るのは位置だけなので、詰めるときに外す（2026-11-30）
+        bounded = (role != "p" and not (wheel_pass and role == "n")
+                   and ("min" in accessor or "max" in accessor))
         if (accessor.get("componentType") != _FLOAT or accessor.get("type") != kind or accessor.get("normalized")
                 or "sparse" in accessor or accessor.get("byteOffset", 0) != 0 or type(view_index) is not int
                 or not 0 <= view_index < len(views) or users[view_index] != 1 or type(count) is not int or count <= 0
@@ -332,6 +378,8 @@ def quantize_glb_python(glb: bytes) -> bytes | None:
             accessor, role = planned
             count = accessor["count"]
             if role == "n":
+                accessor.pop("min", None)
+                accessor.pop("max", None)
                 values = np.frombuffer(data, dtype="<f4").reshape(count, 3)
                 packed = np.zeros((count, 4), dtype="<i1")
                 packed[:, :3] = np.clip(np.rint(values * np.float32(127.0)), -127, 127)
@@ -391,18 +439,20 @@ def quantize_glb_python(glb: bytes) -> bytes | None:
         chunks.append(bytes(data))
         position += length
     packed = b"".join(chunks)
-    # 読み手の無い UV の組を外し、同じ中身の組をまとめる（glb_texcoord_prune。2026-11-29）
-    from .glb_texcoord_prune import prune_document
-    pruned = prune_document(document, packed)
-    if pruned is not None:
-        packed = pruned[0]
-        position = len(packed)
+    # 読み手の無い UV の組を外し、同じ中身の組をまとめる（glb_texcoord_prune。2026-11-29。ホイールの段では行わない）
+    if not wheel_pass:
+        from .glb_texcoord_prune import prune_document
+        pruned = prune_document(document, packed)
+        if pruned is not None:
+            packed = pruned[0]
+            position = len(packed)
     buffers[0]["byteLength"] = position
     for key in ("extensionsUsed", "extensionsRequired"):
         names = document.get(key)
         if not isinstance(names, list):
             names = document[key] = []
-        names.append(EXTENSION)
+        if EXTENSION not in names:
+            names.append(EXTENSION)
 
     raw_json = json.dumps(document, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
     raw_json += b" " * (-len(raw_json) % 4)

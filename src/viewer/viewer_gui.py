@@ -94,12 +94,14 @@ def _build_identity_label_en() -> str:
     return "Version: no release build information | running source not identified (needs checking)"
 
 
-def _window_title() -> str:
+def _window_title(language: str = "ja") -> str:
+    """窓の題名。language が en なら英語の文（設定画面の言語に合わせる。2026-11-29）。"""
     # 配布の EXE は名前だけにする（版は設定画面と 3D の画面の版の表示に出る。2026-11-18）。
     if is_packaged():
         return "Livery Viewer for FH6"
+    english = language == "en"
     revision = _build_source_revision()
-    suffix = ("Git " + revision[:12]) if revision else "ソース識別なし"
+    suffix = ("Git " + revision[:12]) if revision else ("source not identified" if english else "ソース識別なし")
     # PRIVATE組立時に取得した実HEADコミット日時。ZIPのビルド日と混同しない。
     try:
         identity = json.loads(BUILD_IDENTITY_PATH.read_text(encoding="utf-8"))
@@ -107,9 +109,11 @@ def _window_title() -> str:
         if identity.get("schema") == BUILD_IDENTITY_SCHEMA and isinstance(committed, str) and re.fullmatch(
             r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} JST", committed
         ):
-            suffix += f"｜commit【{committed}】"
+            suffix += f" | commit [{committed}]" if english else f"｜commit【{committed}】"
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError):
         pass
+    if english:
+        return f"Livery Viewer for FH6 | {suffix} | PRIVATE"
     return f"Livery Viewer for FH6｜{suffix}｜PRIVATE"
 
 
@@ -210,16 +214,26 @@ def infer_car_id(value: str | Path) -> int | None:
         return None
 
 
+class LauncherInputError(ValueError):
+    """設定画面の入力の確かめの失敗。文は日本語、reason は画面が今の言語の文を選ぶ識別子、detail は場所（2026-11-29）。"""
+
+    def __init__(self, reason: str, message: str, detail: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.detail = detail
+
+
 def validate_livery_source(value: str | Path) -> tuple[Path, int]:
     source = prefer_current_livery_source(value)
     c_livery = source / "C_livery"
     if not source.is_dir():
-        raise ValueError(f"Livery_* フォルダーが見つかりません: {source}")
+        raise LauncherInputError("liveryNotFound", f"Livery_* フォルダーが見つかりません: {source}", str(source))
     if not c_livery.is_file():
-        raise ValueError(f"C_livery が見つかりません: {source}")
+        raise LauncherInputError("cLiveryNotFound", f"C_livery が見つかりません: {source}", str(source))
     car_id = infer_car_id(source)
     if car_id is None:
-        raise ValueError("フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。")
+        raise LauncherInputError("carIdNotFound",
+                                 "フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。")
     # abspath normalizes relative input without dereferencing GameSave/current.
     return Path(os.path.abspath(source)), car_id
 
@@ -230,7 +244,8 @@ def validate_game_folder(value: str | Path) -> Path:
     nested = root / "Content" / "media" / "livery" / "Vinyls.zip"
     if direct.is_file() or nested.is_file():
         return root.resolve()
-    raise ValueError("FH6フォルダーを確認できません。インストール先または Content フォルダーを選択してください。")
+    raise LauncherInputError("gameFolderInvalid",
+                             "FH6フォルダーを確認できません。インストール先または Content フォルダーを選択してください。")
 
 
 def _gamesave_root(path: Path) -> Path | None:
@@ -284,7 +299,8 @@ def _suite_preferences() -> dict[str, Any]:
     except (OSError, ValueError, TypeError, KeyError) as exc:
         return {'ui': {'language': 'ja', 'theme': 'system'}, 'paths': {},
                 'appearance': {'source_material_enabled': True, 'neutral_livery_grade_enabled': True, 'wheel_source': 'source-verified'},
-                'warning': '共通設定の読込に失敗しました。既存ファイルは変更していません: ' + str(exc)}
+                'warning': '共通設定の読込に失敗しました。既存ファイルは変更していません: ' + str(exc),
+                'warning_reason': 'suiteLoadFailed'}
 
 
 def _save_suite_paths(source: str, game: str, output: str) -> str:
@@ -555,7 +571,8 @@ def _launcher_html(config: dict[str, str]) -> str:
     suite = _suite_preferences()
     initial_suite = json.dumps({'language': suite['ui'].get('language', 'ja'),
                                 'theme': suite['ui'].get('theme', 'system'),
-                                'warning': suite['warning'], 'appearance': suite['appearance'],
+                                'warning': suite['warning'], 'warningReason': suite.get('warning_reason', ''),
+                                'appearance': suite['appearance'],
                                 'standby': window_reuse.standby_enabled(window_reuse.read_preview_settings())},
                                ensure_ascii=False).replace('<', '\\u003c')
     palette_json = json.dumps(PALETTES, ensure_ascii=True)
@@ -615,12 +632,18 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 const INITIAL={initial};
 const INITIAL_SUITE={initial_suite};
 const I18N={{
- ja: {{description:'Organizerと連携して3Dリバリーを表示します。Livery_* フォルダーを指定してください。',language:'言語',theme:'表示テーマ',system:'システム設定',light:'ライト',dark:'ダーク',register:'Organizer連携を登録',unregister:'連携登録を解除',game:'FH6フォルダー',livery:'Livery_* フォルダー',output:'preview-cache',browse:'参照...',ready:'準備完了',log:'ログ',open:'3Dプレビューを開く',chooseGame:'FH6フォルダーを選択してください...',chooseLivery:'Livery_* フォルダーを選択してください...',chooseOutput:'preview-cache フォルダーを選択してください...',selectFailed:'フォルダー選択に失敗しました',registering:'連携を登録しています...',unregistering:'連携登録を解除しています...',opening:'3Dプレビューを開始しています...',registerFailed:'Organizer連携を登録できませんでした',unregisterFailed:'Organizer連携を解除できませんでした',registerDone:'Organizer連携を登録しました',unregisterDone:'Organizer連携を解除しました',openDone:'3Dプレビューを起動しました',saveDone:'共通表示設定を保存しました',sourceMaterial:'原本材質',neutralGrade:'色補正中立化',wheelMode:'車輪・タイヤ',wheelProxy:'従来の車輪',wheelStock:'原本車輪（タイヤ補完）',wheelVerified:'原本4輪＋タイヤ（ローカル原本・研究比較）',appearanceError:'描画設定を保存できませんでした',standby:'Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。裏でメモリーを使います）',standbyDone:'Organizerの起動時の準備の設定を保存しました',standbyError:'設定を保存できませんでした',gamedb:'GameDB',gamedbClear:'設定を外す',chooseGamedb:'GameDB のファイルを選択してください...',gamedbInUse:'この GameDB を使います（ロゴのステッカーと、ホイール・タイヤの位置・寸法をより正確に表示します）',gamedbFoundDefault:'既定の場所で見つけた GameDB を使います',gamedbEnvironment:'環境変数 LO4FH6_GAMEDB の GameDB を使います（この欄より優先されます）',gamedbNone:'GameDB は未設定です（無くても表示できます。あると、ロゴのステッカーと、ホイール・タイヤをより正確に表示します）',gamedbUnusable:'GameDB として使えません：',gamedbNotFound:'ファイルが見つかりません',gamedbNotSqlite:'SQLite のデータベースとして読めません',gamedbMissingTables:'車の表（data_car など）がそろっていません',gamedbInvalid:'内容を確かめられません',gamedbSaveFailed:'GameDB の設定を保存できませんでした',gamedbSaved:'GameDB を設定しました',gamedbCleared:'GameDB の設定を外しました',outputInGameSave:'preview-cache を GameSave（ペイントのセーブデータ）の中には置けません。ほかの場所を選んでください。',outputInGameFolder:'preview-cache を FH6 のフォルダーの中には置けません。ほかの場所を選んでください。'}},
- en: {{description:'Preview liveries in 3D and connect with Organizer. Choose a Livery_* folder to start.',language:'Language',theme:'Theme',system:'Follow system',light:'Light',dark:'Dark',register:'Register Organizer integration',unregister:'Remove Organizer integration',game:'FH6 folder',livery:'Livery_* folder',output:'preview-cache',browse:'Browse...',ready:'Ready',log:'Log',open:'Open 3D preview',chooseGame:'Choose your FH6 folder...',chooseLivery:'Choose a Livery_* folder...',chooseOutput:'Choose preview-cache folder...',selectFailed:'Folder selection failed',registering:'Registering Organizer integration...',unregistering:'Removing Organizer integration...',opening:'Launching 3D preview...',registerFailed:'Could not register Organizer integration',unregisterFailed:'Could not remove Organizer integration',registerDone:'Organizer integration registered',unregisterDone:'Organizer integration removed',openDone:'3D preview launched',saveDone:'Shared appearance saved',sourceMaterial:'Source materials',neutralGrade:'Neutral livery grade',wheelMode:'Wheels / tires',wheelProxy:'Legacy wheels',wheelStock:'Recovered wheel with neutral tire',wheelVerified:'Local original wheels + tires (research comparison)',appearanceError:'Could not save rendering settings',standby:'Prepare the 3D preview when Organizer starts (faster first preview; uses memory in the background)',standbyDone:'Organizer startup preparation setting saved',standbyError:'Could not save the setting',gamedb:'GameDB',gamedbClear:'Clear',chooseGamedb:'Choose the GameDB file...',gamedbInUse:'This GameDB is used (logo stickers and wheel/tire placement and size are shown more accurately).',gamedbFoundDefault:'Using the GameDB found in the default folder.',gamedbEnvironment:'Using the GameDB from the LO4FH6_GAMEDB environment variable (it takes priority over this field).',gamedbNone:'No GameDB is set (previews still work; with a GameDB, logo stickers and wheels/tires are shown more accurately).',gamedbUnusable:'Cannot use this as a GameDB: ',gamedbNotFound:'the file was not found',gamedbNotSqlite:'it cannot be read as an SQLite database',gamedbMissingTables:'the vehicle tables (data_car, etc.) are missing',gamedbInvalid:'its contents could not be verified',gamedbSaveFailed:'Could not save the GameDB setting',gamedbSaved:'GameDB set',gamedbCleared:'GameDB setting cleared',outputInGameSave:'preview-cache cannot be inside GameSave (the paint save data). Choose another folder.',outputInGameFolder:'preview-cache cannot be inside the FH6 folder. Choose another folder.'}}
+ ja: {{liveryNotFound:'Livery_* フォルダーが見つかりません',cLiveryNotFound:'C_livery が見つかりません',carIdNotFound:'フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。',gameFolderInvalid:'FH6フォルダーを確認できません。インストール先または Content フォルダーを選択してください。',openFailed:'3Dプレビューを開始できませんでした',unsupportedSetting:'未対応の設定です',suiteSaveFailed:'共通表示設定を保存できません',suiteLoadFailed:'共通設定の読込に失敗しました。既存ファイルは変更していません',description:'Organizerと連携して3Dリバリーを表示します。Livery_* フォルダーを指定してください。',language:'言語',theme:'表示テーマ',system:'システム設定',light:'ライト',dark:'ダーク',register:'Organizer連携を登録',unregister:'連携登録を解除',game:'FH6フォルダー',livery:'Livery_* フォルダー',output:'preview-cache',browse:'参照...',ready:'準備完了',log:'ログ',open:'3Dプレビューを開く',chooseGame:'FH6フォルダーを選択してください...',chooseLivery:'Livery_* フォルダーを選択してください...',chooseOutput:'preview-cache フォルダーを選択してください...',selectFailed:'フォルダー選択に失敗しました',registering:'連携を登録しています...',unregistering:'連携登録を解除しています...',opening:'3Dプレビューを開始しています...',registerFailed:'Organizer連携を登録できませんでした',unregisterFailed:'Organizer連携を解除できませんでした',registerDone:'Organizer連携を登録しました',unregisterDone:'Organizer連携を解除しました',openDone:'3Dプレビューを起動しました',saveDone:'共通表示設定を保存しました',sourceMaterial:'原本材質',neutralGrade:'色補正中立化',wheelMode:'車輪・タイヤ',wheelProxy:'従来の車輪',wheelStock:'原本車輪（タイヤ補完）',wheelVerified:'原本4輪＋タイヤ（ローカル原本・研究比較）',appearanceError:'描画設定を保存できませんでした',standby:'Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。裏でメモリーを使います）',standbyDone:'Organizerの起動時の準備の設定を保存しました',standbyError:'設定を保存できませんでした',gamedb:'GameDB',gamedbClear:'設定を外す',chooseGamedb:'GameDB のファイルを選択してください...',gamedbInUse:'この GameDB を使います（ロゴのステッカーと、ホイール・タイヤの位置・寸法をより正確に表示します）',gamedbFoundDefault:'既定の場所で見つけた GameDB を使います',gamedbEnvironment:'環境変数 LO4FH6_GAMEDB の GameDB を使います（この欄より優先されます）',gamedbNone:'GameDB は未設定です（無くても表示できます。あると、ロゴのステッカーと、ホイール・タイヤをより正確に表示します）',gamedbUnusable:'GameDB として使えません：',gamedbNotFound:'ファイルが見つかりません',gamedbNotSqlite:'SQLite のデータベースとして読めません',gamedbMissingTables:'車の表（data_car など）がそろっていません',gamedbInvalid:'内容を確かめられません',gamedbSaveFailed:'GameDB の設定を保存できませんでした',gamedbSaved:'GameDB を設定しました',gamedbCleared:'GameDB の設定を外しました',outputInGameSave:'preview-cache を GameSave（ペイントのセーブデータ）の中には置けません。ほかの場所を選んでください。',outputInGameFolder:'preview-cache を FH6 のフォルダーの中には置けません。ほかの場所を選んでください。'}},
+ en: {{liveryNotFound:'The Livery_* folder was not found',cLiveryNotFound:'C_livery was not found',carIdNotFound:'The Car ID could not be read from the folder name. Choose a Livery_<Car ID>_* folder.',gameFolderInvalid:'The FH6 folder could not be confirmed. Choose the install folder or its Content folder.',openFailed:'Could not start the 3D preview',unsupportedSetting:'This setting is not supported',suiteSaveFailed:'Could not save the shared appearance settings',suiteLoadFailed:'Could not read the shared settings. The existing file was not changed',description:'Preview liveries in 3D and connect with Organizer. Choose a Livery_* folder to start.',language:'Language',theme:'Theme',system:'Follow system',light:'Light',dark:'Dark',register:'Register Organizer integration',unregister:'Remove Organizer integration',game:'FH6 folder',livery:'Livery_* folder',output:'preview-cache',browse:'Browse...',ready:'Ready',log:'Log',open:'Open 3D preview',chooseGame:'Choose your FH6 folder...',chooseLivery:'Choose a Livery_* folder...',chooseOutput:'Choose preview-cache folder...',selectFailed:'Folder selection failed',registering:'Registering Organizer integration...',unregistering:'Removing Organizer integration...',opening:'Launching 3D preview...',registerFailed:'Could not register Organizer integration',unregisterFailed:'Could not remove Organizer integration',registerDone:'Organizer integration registered',unregisterDone:'Organizer integration removed',openDone:'3D preview launched',saveDone:'Shared appearance saved',sourceMaterial:'Source materials',neutralGrade:'Neutral livery grade',wheelMode:'Wheels / tires',wheelProxy:'Legacy wheels',wheelStock:'Recovered wheel with neutral tire',wheelVerified:'Local original wheels + tires (research comparison)',appearanceError:'Could not save rendering settings',standby:'Prepare the 3D preview when Organizer starts (faster first preview; uses memory in the background)',standbyDone:'Organizer startup preparation setting saved',standbyError:'Could not save the setting',gamedb:'GameDB',gamedbClear:'Clear',chooseGamedb:'Choose the GameDB file...',gamedbInUse:'This GameDB is used (logo stickers and wheel/tire placement and size are shown more accurately).',gamedbFoundDefault:'Using the GameDB found in the default folder.',gamedbEnvironment:'Using the GameDB from the LO4FH6_GAMEDB environment variable (it takes priority over this field).',gamedbNone:'No GameDB is set (previews still work; with a GameDB, logo stickers and wheels/tires are shown more accurately).',gamedbUnusable:'Cannot use this as a GameDB: ',gamedbNotFound:'the file was not found',gamedbNotSqlite:'it cannot be read as an SQLite database',gamedbMissingTables:'the vehicle tables (data_car, etc.) are missing',gamedbInvalid:'its contents could not be verified',gamedbSaveFailed:'Could not save the GameDB setting',gamedbSaved:'GameDB set',gamedbCleared:'GameDB setting cleared',outputInGameSave:'preview-cache cannot be inside GameSave (the paint save data). Choose another folder.',outputInGameFolder:'preview-cache cannot be inside the FH6 folder. Choose another folder.'}}
 }};
 const languageInput=document.getElementById('suite-language');
 const themeInput=document.getElementById('suite-theme');
 function tr(key){{return (I18N[languageInput.value]||I18N.ja)[key]||I18N.ja[key]||key;}}
+// Python が返した失敗の文（2026-11-29）。日本語では今までどおり Python の文。ほかの言語では、reason があれば
+// その言語の文（detail は場所・終了コードなど言語に依らない値）、無ければ Python の文、それも無ければ fallback の文。
+function failureText(r,fallback){{
+  if(languageInput.value!=='ja'&&r&&r.reason&&(I18N[languageInput.value]||{{}})[r.reason])return tr(r.reason)+(r.detail?' ('+r.detail+')':'');
+  return (r&&r.message)||tr(fallback);
+}}
 function applySuiteUi(language,theme){{
   const lang=language==='en'?'en':'ja';
   document.documentElement.lang=lang;
@@ -655,7 +678,7 @@ async function persistSuiteUi(){{
     languageInput.value=previous.language==='en'?'en':'ja';
     themeInput.value=['light','dark','system'].includes(previous.theme)?previous.theme:'system';
     applySuiteUi(languageInput.value,themeInput.value);
-    status(response.message,true);
+    status(failureText(response,'appearanceError'),true);
     return;
   }}
   INITIAL_SUITE.language=lang;INITIAL_SUITE.theme=theme;
@@ -671,14 +694,14 @@ standbyInput.addEventListener('change',async()=>{{
   const wanted=standbyInput.checked;
   try {{
     const r=await pywebview.api.save_standby(wanted);
-    if(!(r&&r.ok)){{standbyInput.checked=!wanted;status((r&&r.message)||tr('standbyError'),true);return;}}
+    if(!(r&&r.ok)){{standbyInput.checked=!wanted;status(failureText(r,'standbyError'),true);return;}}
     status(tr('standbyDone'));
   }} catch(e) {{standbyInput.checked=!wanted;status(String(e),true)}}
 }});
 // 原本材質と色補正中立化は標準機能。GUIから切替えず、古い設定は読み取り専用で保全。
 const game=document.getElementById('game'), source=document.getElementById('source'), output=document.getElementById('output'), statusEl=document.getElementById('status'), logEl=document.getElementById('log');
 game.value=INITIAL.game_folder||'';source.value=INITIAL.last_livery_folder||'';output.value=INITIAL.output_root||'';
-if(INITIAL_SUITE.warning)statusEl.textContent=INITIAL_SUITE.warning;
+if(INITIAL_SUITE.warning)statusEl.textContent=(languageInput.value!=='ja'&&INITIAL_SUITE.warningReason)?tr(INITIAL_SUITE.warningReason):INITIAL_SUITE.warning;
 function status(msg, err=false){{statusEl.textContent=msg;statusEl.className=err?'error':''}}
 function log(msg){{if(!msg)return;logEl.textContent+=(logEl.textContent?String.fromCharCode(10):'')+msg;logEl.scrollTop=logEl.scrollHeight}}
 async function chooseGame(){{try{{status(tr('chooseGame'));const r=await pywebview.api.choose_game_folder();if(r&&r.path)game.value=r.path;status(tr('ready'))}}catch(e){{log(String(e));status(tr('selectFailed'),true)}}}}
@@ -689,7 +712,7 @@ async function registerIntegration(){{
   try {{
     const r=await pywebview.api.register_integration();
     log((r&&r.output)||'');
-    status(r&&r.ok?tr('registerDone'):(r&&r.message)||tr('registerFailed'),!(r&&r.ok));
+    status(r&&r.ok?tr('registerDone'):failureText(r,'registerFailed'),!(r&&r.ok));
   }} catch(e) {{log(String(e));status(tr('registerFailed'),true)}}
 }}
 async function unregisterIntegration(){{
@@ -697,10 +720,10 @@ async function unregisterIntegration(){{
   try {{
     const r=await pywebview.api.unregister_integration();
     log((r&&r.output)||'');
-    status(r&&r.ok?tr('unregisterDone'):(r&&r.message)||tr('unregisterFailed'),!(r&&r.ok));
+    status(r&&r.ok?tr('unregisterDone'):failureText(r,'unregisterFailed'),!(r&&r.ok));
   }} catch(e) {{log(String(e));status(tr('unregisterFailed'),true)}}
 }}
-async function openPreview(){{status(tr('opening'));const r=await pywebview.api.open_preview(source.value,game.value,output.value);if(r.source)source.value=r.source;log(r.output||'');status(r.ok?tr('openDone'):(r.reason?tr(r.reason):r.message),!r.ok)}}
+async function openPreview(){{status(tr('opening'));const r=await pywebview.api.open_preview(source.value,game.value,output.value);if(r.source)source.value=r.source;log(r.output||'');status(r.ok?tr('openDone'):failureText(r,'openFailed'),!r.ok)}}
 window.addEventListener('beforeunload',()=>{{pywebview.api.save_settings(source.value,game.value,output.value)}});
 // GameDB（2026-11-21）：参照で選ぶか、場所を書いて確定すると、使えるかを確かめてから覚える。下の行に今の状態を出す。
 var gamedbLast={{}};
@@ -900,9 +923,13 @@ class LauncherApi:
             # JS Promise rejected and the GUI stuck at 'registering'.
             verb = "解除" if unregister else "登録"
             return {"ok": False, "message": f"Organizer連携の{verb}に失敗しました ({type(exc).__name__})",
+                    "reason": "unregisterFailed" if unregister else "registerFailed", "detail": type(exc).__name__,
                     "output": str(exc)}
         return {
             "ok": code == 0,
+            # 画面は reason から今の言語の文を選ぶ（2026-11-29）。detail は言語に依らない値（終了コード）
+            **({} if code == 0 else {"reason": "unregisterFailed" if unregister else "registerFailed",
+                                     "detail": f"exit {code}"}),
             "message": "Organizer連携を解除しました" if unregister and code == 0 else (
                 "Organizer連携を登録しました" if code == 0 else (
                     f"連携処理に失敗しました (exit {code}): " +
@@ -924,23 +951,32 @@ class LauncherApi:
     def save_suite_ui(self, language: str, theme: str) -> dict[str, Any]:
         """共有UI設定だけを保存。旧rM026設定やGameSaveを書き換えない。"""
         if language not in ('ja', 'en') or theme not in ('light', 'dark', 'system'):
-            return {'ok': False, 'message': '未対応の表示設定です'}
+            return {'ok': False, 'message': '未対応の表示設定です', 'reason': 'unsupportedSetting'}
         try:
             update_suite_settings({'ui': {'language': language, 'theme': theme}})
-            return {'ok': True}
         except (OSError, ValueError, TypeError, TimeoutError) as exc:
-            return {'ok': False, 'message': '共通表示設定を保存できません: ' + str(exc)}
+            return {'ok': False, 'message': '共通表示設定を保存できません: ' + str(exc), 'reason': 'suiteSaveFailed',
+                    'detail': type(exc).__name__}
+        # 窓の題名も言語に合わせる（2026-11-29）。変えられなくても設定の保存は済んでいる
+        window = self._window
+        if window is not None:
+            try:
+                window.set_title(_window_title(language))
+            except Exception:  # noqa: BLE001
+                pass
+        return {'ok': True}
 
     def save_standby(self, enabled: bool) -> dict[str, Any]:
         """Organizer の起動時に Viewer を温めておくか（共有の設定 viewer_standby_with_organizer。2026-11-21）。"""
         if not isinstance(enabled, bool):
-            return {'ok': False, 'message': '未対応の設定です'}
+            return {'ok': False, 'message': '未対応の設定です', 'reason': 'unsupportedSetting'}
         try:
             from organizer_preview_database import update_shared_settings
             update_shared_settings({window_reuse.STANDBY_SETTING: enabled})
             return {'ok': True}
         except (OSError, ValueError, TypeError) as exc:
-            return {'ok': False, 'message': '設定を保存できません: ' + str(exc)}
+            return {'ok': False, 'message': '設定を保存できません: ' + str(exc), 'reason': 'standbyError',
+                    'detail': type(exc).__name__}
 
     def save_settings(self, source: str, game_folder: str, output_root: str) -> dict[str, Any]:
         # GameSave の中・FH6 のフォルダーの中の preview-cache は覚えない（前に覚えた値のまま）
@@ -970,8 +1006,10 @@ class LauncherApi:
                 "last_livery_folder": str(source),
             })
             shared_warning = _save_suite_paths(str(source), str(game), str(output))
+        except LauncherInputError as exc:
+            return {"ok": False, "message": str(exc), "reason": exc.reason, "detail": exc.detail, "output": ""}
         except Exception as exc:
-            return {"ok": False, "message": str(exc), "output": ""}
+            return {"ok": False, "message": str(exc), "reason": "openFailed", "detail": type(exc).__name__, "output": ""}
 
         command = preview_command(source, game, output, car_id, viewer_wheel_source())
         log = log_path()
@@ -1013,7 +1051,7 @@ def main() -> int:
 
     api = LauncherApi()
     window = webview.create_window(
-        _window_title(),
+        _window_title(_suite_preferences()['ui'].get('language', 'ja')),
         html=_launcher_html(load_config()),
         # 最初の大きさは目安（日本語・拡大率 100% で合わせた後の高さ 約 774 より少し大きい値。最初に中身が切れて
         # 見えず、起動直後に窓が大きく縮んで見えないように）。読み終わったら、ページが中身に合わせ直す（fit_window、2026-11-21）

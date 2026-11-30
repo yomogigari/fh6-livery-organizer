@@ -14,28 +14,30 @@ NOT_HANDLED = object()
 _DECLARED: dict = {}
 
 
-def _function():
+def _function(name: str = "lo4_glb_quantize"):
     lib = native_kernels.library()
     if lib is None:
         return None
-    found = _DECLARED.get(id(lib))
+    key = (id(lib), name)
+    found = _DECLARED.get(key)
     if found is not None and found[0] is lib:
         return found
     try:
-        function = lib.lo4_glb_quantize
+        function = getattr(lib, name)
     except AttributeError:
         return None
     function.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t),
                          ctypes.POINTER(ctypes.c_int32)]
     function.restype = ctypes.c_void_p
     found = (lib, function)
-    _DECLARED[id(lib)] = found
+    _DECLARED[key] = found
     return found
 
 
-def quantize(glb: bytes):
-    """詰めた GLB（bytes）・詰める物が無い（None）・部品で扱わない（NOT_HANDLED）。"""
-    found = _function()
+def quantize(glb: bytes, wheel_pass: bool = False):
+    """詰めた GLB（bytes）・詰める物が無い（None）・部品で扱わない（NOT_HANDLED）。wheel_pass はホイールの段
+    （glb_quantize.quantize_wheel_glb。部品の lo4_glb_quantize_wheel）。"""
+    found = _function("lo4_glb_quantize_wheel" if wheel_pass else "lo4_glb_quantize")
     if found is None or type(glb) is not bytes or not glb:
         return NOT_HANDLED
     lib, function = found

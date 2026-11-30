@@ -44,7 +44,10 @@ class PartOptionOverlayError(ValueError):
 def glb_document(path: Path | str, spec: dict | None = None) -> dict:
     """GLB の文書。spec（native_glb.project_json の型）を渡すと、自前の部品でその所だけを取り出す（2026-11-23。
     使えないときは全部を読む。取り出した値を読む処理は、全部を読んだときと同じ結果になる）。"""
-    raw = Path(path).read_bytes()
+    # gzip で置いた車体の GLB（cache_gzip。2026-11-29）は展開して読む。以前は置いたままのバイト列を読んでいたので、
+    # gzip で置くようになってから「GLBではありません」で止まり、ブリッジが部品の選択肢を登録しなかった（2026-11-30 に直した）
+    from .cache_gzip import read as read_cached
+    raw = read_cached(path)
     if len(raw) < 20 or raw[:4] != b"glTF":
         raise PartOptionOverlayError("GLBではありません")
     length, tag = struct.unpack_from("<I4s", raw, 12)
@@ -88,6 +91,93 @@ def part_option_catalog(document: dict, *, car_body_id: int | None = None) -> li
         if len(options) >= 2 and options[0]["is_stock"]:
             catalog.append({"family": family, "options": options})
     return catalog
+
+
+def body_kit_part_option_catalogs(document: dict, variants: list[dict], *,
+                                  body_ids: dict[int, int] | None = None) -> dict[int, list[dict]]:
+    """ボディキット（body_kit_part_id）ごとの、選べる部品の選択肢の一覧（2026-11-30）。
+
+    - Carbin に CarBody の選択肢があるボディキット（ワイドボディ等の本物の車体）は、その車体の部品だけにする。
+      部品の行の car_body_id は車体の番号（GameDB の List_UpgradeCarBody の CarBodyID）で、CarBody の選択肢の番号
+      （同じ表の Id。ボディキットの番号）とは違うことがある（例 260100 → 260001）。対応は body_ids（Id → CarBodyID）
+      から引く（参考にした製品も GameDB の表の結び付けで対応させ、番号の形からは推し量らない）。対応が分からない
+      標準でない車体は、車体に関係しない部品（car_body_id が -1。リアウイング等）だけにする。
+    - CarBody の選択肢が無い車（ボディキットは、同じ番号の部品の組。3307・295・4038 など）は、どのボディキットでも
+      標準の車体の部品の一覧を使う。
+    - どちらでも、ボディキットが標準でない選択肢を決めている種類（ボディキットの part_selection）は一覧から外す。
+      その種類の部品はボディキットの重ね合わせが描いていて、部品の選択肢を重ねると 2 つの部品が重なる。
+    """
+    scenes = document.get("scenes") or []
+    extras = (scenes[0].get("extras") if scenes and isinstance(scenes[0], dict) else None) or {}
+    rows = [row for row in extras.get("lo4fh6_original_carbin_part_options") or [] if isinstance(row, dict)]
+    car_bodies = {row.get("id"): row for row in rows
+                  if row.get("part_type") == "CarBody" and type(row.get("id")) is int}
+    # CarBody の無い車の、部品の行が指す車体の番号（ふつうは 1 つ。例 3307000）
+    row_bodies = {row.get("car_body_id") for row in rows
+                  if type(row.get("car_body_id")) is int and row.get("car_body_id") != -1}
+    catalogs: dict[int, list[dict]] = {}
+    for variant in variants or []:
+        if not isinstance(variant, dict):
+            continue
+        try:
+            part_id = int(variant.get("body_kit_part_id"))
+        except (TypeError, ValueError):
+            continue
+        body = car_bodies.get(part_id)
+        if body is None:
+            # 部品の組のボディキット：標準の車体の部品（行の車体が 1 つなら、それ。違えば番号が同じ車体）
+            if car_bodies:
+                car_body_id = None
+            elif len(row_bodies) == 1:
+                car_body_id = next(iter(row_bodies))
+            else:
+                car_body_id = part_id if part_id in row_bodies else -2
+        elif body_ids and type(body_ids.get(part_id)) is int:
+            car_body_id = body_ids[part_id]
+        elif body.get("is_stock") is True:
+            car_body_id = None
+        else:
+            car_body_id = -2  # どの部品の行とも合わない番号（車体に関係しない部品だけが残る）
+        catalog = part_option_catalog(document, car_body_id=car_body_id)
+        selection = variant.get("part_selection") if isinstance(variant.get("part_selection"), dict) else {}
+        fixed = set()
+        for entry in catalog:
+            stock = next((option["id"] for option in entry["options"] if option["is_stock"]), None)
+            chosen = selection.get(entry["family"])
+            if type(chosen) is int and chosen != stock:
+                fixed.add(entry["family"])
+        catalogs[part_id] = [entry for entry in catalog if entry["family"] not in fixed]
+    return catalogs
+
+
+def body_kit_part_option_catalogs_for_file(path: Path | str, variants: list[dict], *,
+                                           body_ids: dict[int, int] | None = None) -> dict[int, list[dict]]:
+    """body_kit_part_option_catalogs(glb_document(path), ...) と同じ一覧（同じプロセスで同じ入力なら覚えた写し）。"""
+    from .process_file_memo import RECENT_VEHICLES, remembered
+    target = Path(path)
+    slim = [{"body_kit_part_id": item.get("body_kit_part_id"), "part_selection": item.get("part_selection")}
+            for item in variants or [] if isinstance(item, dict)]
+    key = json.dumps([slim, sorted((body_ids or {}).items())], sort_keys=True, default=str)
+    return remembered("body-kit-part-option-catalogs", [target], key,
+                      lambda: body_kit_part_option_catalogs(glb_document(target, CATALOG_SPEC), slim,
+                                                            body_ids=body_ids),
+                      limit=RECENT_VEHICLES)
+
+
+def car_body_ids_from_gamedb(database: Path | str, car_id: int) -> dict[int, int]:
+    """GameDB の List_UpgradeCarBody の、CarBody の選択肢の番号（Id）→ 車体の番号（CarBodyID）。読めなければ空。"""
+    from .process_file_memo import RECENT_VEHICLES, remembered
+
+    def read() -> dict[int, int]:
+        path = Path(database).resolve()
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as connection:
+            return {int(option_id): int(body_id) for option_id, body_id in connection.execute(
+                "select Id, CarBodyID from List_UpgradeCarBody where Ordinal = ?", (int(car_id),))
+                if type(option_id) is int and type(body_id) is int}
+    try:
+        return remembered("car-body-ids", [Path(database)], int(car_id), read, limit=RECENT_VEHICLES)
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
 
 
 def part_option_catalog_for_file(path: Path | str, *, car_body_id: int | None = None) -> list[dict]:

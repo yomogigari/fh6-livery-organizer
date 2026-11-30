@@ -25,11 +25,20 @@ from .vehicle_assets import VehicleAsset
 from .independent_chassis.source_static_preview_selection import clean_original_static_triangle_indices
 
 
-def _write_chassis_glb(path: Path, data: bytes | bytearray) -> None:
-    """位置合わせの済んだ車体の GLB を、キャッシュに gzip で圧縮して書く（cache_gzip。2026-11-29）。
-    読む所（bytes_memo.read_file・validate_local_chassis_glb など）は展開した中身を使う。"""
+def _write_chassis_glb(path: Path, data: bytes | bytearray) -> bytes | bytearray:
+    """位置合わせの済んだ車体の GLB を、キャッシュに gzip で圧縮して書く（cache_gzip。2026-11-29）。書いた中身を返す。
+    読む所（bytes_memo.read_file・validate_local_chassis_glb など）は展開した中身を使う。
+
+    書く前に、ホイールの部品・車輪と一緒に動かす部品のまだ小数の位置・法線・UV を詰める（glb_quantize の
+    ホイールの段。2026-11-30）。位置合わせはこれより前に済んでいて、後の読み手（タイヤの段の wheel_centres など）は
+    詰めた値を小数へ戻して読む。詰められない形はそのまま書く。"""
     from . import cache_gzip
+    from .glb_quantize import quantize_wheel_glb
+    packed = quantize_wheel_glb(data)
+    if packed is not None:
+        data = packed
     cache_gzip.write(path, data)
+    return data
 
 
 # 参照製品 cleaned-index + 原本Mesh offset/Bone識別の製品仕様を旧v5キャッシュから分離。
@@ -1765,7 +1774,7 @@ def _native_stage_morph(
     for match in parts["matches"]:
         match["mesh_index"] = compact["mesh_map"].get(match["mesh_index"])
     temporary = path.with_suffix(path.suffix + ".wheel-morph.tmp")
-    _write_chassis_glb(temporary, output)
+    output = _write_chassis_glb(temporary, output)
     temporary.replace(path)
     # 書いたばかりの中身を覚える（場所・大きさ・更新日時が同じ間だけ使われる）。すぐ後の検査と、変換の係が
     # 結果を渡すときの読みが、20〜40 MB をディスクから読み直さない

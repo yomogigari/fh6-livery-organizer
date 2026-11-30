@@ -44,7 +44,12 @@ RENDER_CONTRACT_FORMAT = "lo4fh6_section_render_contract_v3"
 # 52: 灯火の光（Lights.bin・LightPresets.bin）と接地の陰（ground_AO）の記録（car_lights）。
 # 53: 仕上げの表に塗装のゆず肌（orange_peel：OrangePeelNormal_Texture・OrangePeelStrength）を足す。
 # 54: 塗装の材質の値にカメレオン塗装の切り替えと角度の色（color_flop_switch・glancing_flop_color）を足す。
-RENDER_CONTRACT_REVISION = 54
+# 55: 材質の上書きの別名の付いた記録を全部の系統で読み、表示の値（effective_focus）に入れる（工場出荷色の地の色・
+#     ラメの値は named_overrides_focus に分ける）。部品の粗さ・カーボンの織り目の色・上塗りの粗さなどが原本の値になる。
+# 56: 工場出荷色（car_automotive_paint）を、目録の材質の値（paint_color・flake_color・material_flake_coverage・
+#     material_flake_roughness）で拡散と映り込みの 2 つの層にして描く（Viewer の basePaintFactoryMetalLayer）。
+# 57: 車体の形の GLB のホイールの部品・車輪と一緒に動かす部品も、位置合わせの後に頂点を詰める（車体の形式の版 27）。
+RENDER_CONTRACT_REVISION = 57
 MASK_PAGE_COUNT = 3
 MASK_CHANNELS = 4
 PROJECTION_MASK_CACHE_FORMAT = "lo4fh6_projection_mask_cache_v2"

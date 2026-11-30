@@ -170,7 +170,8 @@ class ShaderPlan:
         self.sha256: tuple[str, str] | None = None  # (ShaderBin の SHA-256, XML の SHA-256)
 
     def override_positions(self, material_data) -> list[int] | None:
-        """引数ごとの、材質の上書きの記録の位置（decode_material_override が値を読む位置。無ければ -1）。"""
+        """引数ごとの、材質の上書きの記録の位置（find_material_override_record と同じ 03 04 の位置。無ければ -1。
+        別名の付いた記録なら、位置 +6 の別名の数が 1 以上）。"""
         return native_kernels.material_overrides(material_data, self._parameter_id_bytes, self._parameter_sizes, 0)
 
     def resolve(self, shader_data, base_data, blobs: list) -> "ResolvedMaterial | None":
@@ -240,7 +241,8 @@ class ResolvedMaterial:
         self._textures_at = _PARAM_ROW * len(plan._parameter_names)
 
     def flags(self, index: int) -> int:
-        """bit0 既定値あり、bit1 親の上書きあり、bit2 MTPR の上書きあり。"""
+        """bit0 既定値あり、bit1 親の上書きあり、bit2 MTPR の上書きあり、bit3 親の上書きは別名の付いた記録、
+        bit4 MTPR の上書きは別名の付いた記録（2026-11-30）。"""
         return self.raw[index * _PARAM_ROW]
 
     def value(self, index: int, slot: int):
@@ -250,11 +252,19 @@ class ResolvedMaterial:
         at = index * _PARAM_ROW + 1 + 17 * slot
         return _decode_value(self.raw[at], self.raw[at + 1:at + 17], self.plan._parameter_sizes[index])
 
-    def counts(self) -> tuple[int, int, int]:
-        """(親の上書きの数, MTPR の上書きの数, どちらかのある数)。"""
+    def counts(self, held: set[int] | frozenset[int] = frozenset()) -> tuple[int, int, int]:
+        """(親の上書きの数, MTPR の上書きの数, どちらかのある数)。
+
+        held の番号の引数は、別名の付いた記録の上書きを数えない（表示に入れない引数。2026-11-30）。
+        """
         base_count = inline_count = merged_count = 0
         for index in range(len(self.plan._parameter_names)):
             flags = self.raw[index * _PARAM_ROW]
+            if index in held:
+                if flags & 8:
+                    flags &= ~2
+                if flags & 16:
+                    flags &= ~4
             base_count += (flags >> 1) & 1
             inline_count += (flags >> 2) & 1
             merged_count += 1 if flags & 6 else 0

@@ -7,7 +7,8 @@
 //! （tools/livery/native_material.py の ShaderPlan.resolve）。
 //!
 //! - 既定値：decode_shader_default と同じ（記録の位置に 03 04、型は +11、値は +28 から 4 か 16 バイト）。
-//! - 上書き：decode_material_override・_override_value_at と同じ（03 04 番号 00 の最初の位置、型は +7、値は +24 から）。
+//! - 上書き：decode_material_override・_override_value_at と同じ（material.rs の override_record の位置。別名の付いた
+//!   記録は、別名の数 n の 4n バイトだけ型と値の位置がずれる。2026-11-30）。
 //! - テクスチャ：decode_material_texture_override（material.rs の texture_override）と同じ。親、MTPR の順に見て、
 //!   後ろにあるものが勝つ（Python の by_name の上書きと同じ）。ASCII でない参照があれば、その材質は Python に任せる。
 //!
@@ -15,7 +16,7 @@
 
 use alloc::vec::Vec;
 
-use crate::material::{find, texture_override, Out};
+use crate::material::{override_at, override_record, texture_override, Out};
 
 /// 引数の値 1 つ分：型（u8）と生の値（4 か 16 バイト。16 バイトに詰めて返す）。
 fn write_slot(writer: &mut Out, found: Option<(u8, &[u8])>) {
@@ -43,15 +44,10 @@ fn shader_default(shader: &[u8], record: usize, value_size: usize) -> Option<(u8
     Some((shader[record + 11], &shader[value_pos..value_pos + value_size]))
 }
 
-/// decode_material_override の、材質の中の型と生の値。無ければ None。
-fn material_override<'a>(data: &'a [u8], id: &[u8], value_size: usize) -> Option<(u8, &'a [u8])> {
-    let prefix = [3u8, 4, id[0], id[1], id[2], id[3], 0];
-    let pos = find(data, &prefix, 0)?;
-    let value_pos = pos + 24;
-    if value_pos + value_size > data.len() {
-        return None;
-    }
-    Some((data[pos + 7], &data[value_pos..value_pos + value_size]))
+/// decode_material_override の、材質の中の型と生の値と、別名の付いた記録か。無ければ None。
+fn material_override<'a>(data: &'a [u8], id: &[u8], value_size: usize) -> Option<(u8, &'a [u8], bool)> {
+    let pos = override_record(data, id, value_size)?;
+    Some(override_at(data, pos, value_size))
 }
 
 /// 材質 1 つの引数とテクスチャの割当を解く。
@@ -61,7 +57,8 @@ fn material_override<'a>(data: &'a [u8], id: &[u8], value_size: usize) -> Option
 /// param_records は既定値の記録の位置。texture_ids は Texture の番号を texture_count 個。
 ///
 /// 出力：
-/// - 引数ごと（param_count 行、52 バイト）：旗（u8。bit0 既定値あり、bit1 親の上書きあり、bit2 MTPR の上書きあり）、
+/// - 引数ごと（param_count 行、52 バイト）：旗（u8。bit0 既定値あり、bit1 親の上書きあり、bit2 MTPR の上書きあり、
+///   bit3 親の上書きは別名の付いた記録、bit4 MTPR の上書きは別名の付いた記録）、
 ///   既定値の型（u8）と値（16 バイト）、親の上書きの型と値、MTPR の上書きの型と値（後ろの MTPR が勝つ）。
 /// - テクスチャごと（texture_count 行、24 バイト）：状態（u8。0 無し、1 あり、2 Python に任せる）、出どころ（u8。
 ///   0 親、1 + k は k 番目の MTPR）、記録の位置（u32）、参照の始まり（u32）と終わり（u32。出どころのバイト列の中）、
@@ -130,15 +127,23 @@ pub unsafe extern "C" fn lo4_material_resolve(
         let id = &param_ids[index * 4..index * 4 + 4];
         let value_size = if param_sizes[index] == 4 { 16 } else { 4 };
         let default = shader_default(shader, param_records[index] as usize, value_size);
-        let base_value = material_override(base, id, value_size);
-        // MTPR は文書の順に見て、値のある最後のものが勝つ（Python の for found in inline_values と同じ）
-        let mut inline_value: Option<(u8, &[u8])> = None;
+        let base_found = material_override(base, id, value_size);
+        // MTPR は文書の順に見て、値のある最後のものが勝つ（Python の for found in inline_records と同じ）
+        let mut inline_found: Option<(u8, &[u8], bool)> = None;
         for blob in sources[1..].iter() {
             if let Some(found) = material_override(blob, id, value_size) {
-                inline_value = Some(found);
+                inline_found = Some(found);
             }
         }
-        let flags = (default.is_some() as u8) | ((base_value.is_some() as u8) << 1) | ((inline_value.is_some() as u8) << 2);
+        let base_named = matches!(base_found, Some((_, _, true)));
+        let inline_named = matches!(inline_found, Some((_, _, true)));
+        let base_value = base_found.map(|(kind, raw, _)| (kind, raw));
+        let inline_value = inline_found.map(|(kind, raw, _)| (kind, raw));
+        let flags = (default.is_some() as u8)
+            | ((base_value.is_some() as u8) << 1)
+            | ((inline_value.is_some() as u8) << 2)
+            | ((base_named as u8) << 3)
+            | ((inline_named as u8) << 4);
         writer.u8(flags);
         write_slot(&mut writer, default);
         write_slot(&mut writer, base_value);

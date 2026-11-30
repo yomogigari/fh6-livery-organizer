@@ -688,10 +688,60 @@ pub(crate) fn texture_override(data: &[u8], id: &[u8; 4], row: &mut [i64; 7]) ->
     }
 }
 
+/// 別名の付いた記録の別名の数の上限と、受け付ける型（material_runtime の _NAMED_OVERRIDE_MAX_ALIASES・
+/// _NAMED_OVERRIDE_TYPES と同じ。2026-11-30）。
+const NAMED_MAX_ALIASES: usize = 4;
+
+fn named_type(kind: u8) -> bool {
+    kind <= 3
+}
+
+/// 引数の番号 id の上書きの記録の位置（03 04 の位置。material_runtime.find_material_override_record と同じ規則）。
+///
+/// 記録の形は 03 04 <番号 4> <別名の数 n> <別名 4×n> <型 1> <16 バイト> <値（value_size バイト）>。
+/// (1) 別名の無い記録（03 04 番号 00）の最初の物。値が入りきれば、それを使う。
+/// (2) 無ければ、別名の付いた記録（n が 1〜4、型が 0〜3、値が入りきる）の最初の物。
+pub(crate) fn override_record(data: &[u8], id: &[u8], value_size: usize) -> Option<usize> {
+    let n = data.len();
+    let plain = [3u8, 4, id[0], id[1], id[2], id[3], 0];
+    if let Some(pos) = find(data, &plain, 0) {
+        if pos + 24 + value_size <= n {
+            return Some(pos);
+        }
+    }
+    let prefix = [3u8, 4, id[0], id[1], id[2], id[3]];
+    let mut start = 0usize;
+    loop {
+        let pos = find(data, &prefix, start)?;
+        if pos + 7 > n {
+            return None;
+        }
+        start = pos + 1;
+        let count = data[pos + 6] as usize;
+        if !(1..=NAMED_MAX_ALIASES).contains(&count) {
+            continue;
+        }
+        let type_pos = pos + 7 + 4 * count;
+        if type_pos >= n || !named_type(data[type_pos]) {
+            continue;
+        }
+        if pos + 24 + 4 * count + value_size <= n {
+            return Some(pos);
+        }
+    }
+}
+
+/// override_record の位置からの (型, 生の値, 別名の付いた記録か)。
+pub(crate) fn override_at(data: &[u8], pos: usize, value_size: usize) -> (u8, &[u8], bool) {
+    let shift = 4 * data[pos + 6] as usize;
+    let value_pos = pos + 24 + shift;
+    (data[pos + 7 + shift], &data[value_pos..value_pos + value_size], shift != 0)
+}
+
 /// 材質の上書きの記録の位置を、番号ごとにまとめて探す。
 ///
 /// ids は 4 バイトの番号を count 個、sizes は番号ごとの引数の大きさ（Parameter の size。テクスチャは無視）。
-/// mode 0：数の上書き（decode_material_override：03 04 番号 00 の最初の位置。値が入りきるものだけ）。
+/// mode 0：数の上書き（decode_material_override：override_record の位置。別名の付いた記録も読む。2026-11-30）。
 ///   出力は番号ごとに i64 1 つ（位置、無ければ -1）。
 /// mode 1：テクスチャの上書き（decode_material_texture_override）。出力は番号ごとに i64 8 つ（状態 0 無し・1 有り・
 ///   2 Python に任せる、記録の位置、参照の始まり、終わり、版 2 つ、参照の CRC（無ければ -1）、予備）。
@@ -723,12 +773,9 @@ pub unsafe extern "C" fn lo4_material_overrides(
             let out = core::slice::from_raw_parts_mut(out, count);
             for index in 0..count {
                 let id = &ids[index * 4..index * 4 + 4];
-                let prefix = [3u8, 4, id[0], id[1], id[2], id[3], 0];
-                out[index] = match find(data, &prefix, 0) {
-                    Some(pos) => {
-                        let value_size = if sizes[index] == 4 { 16 } else { 4 };
-                        if pos + 24 + value_size > data.len() { -1 } else { pos as i64 }
-                    }
+                let value_size = if sizes[index] == 4 { 16 } else { 4 };
+                out[index] = match override_record(data, id, value_size) {
+                    Some(pos) => pos as i64,
                     None => -1,
                 };
             }

@@ -624,14 +624,22 @@ class LiveryInspectorServer:
         self._local_body_kit_mesh = path
 
     def set_local_part_options(self, *, asset, archive_sha256: str, vehicle_cache_root: Path | str,
-                               content_root: Path | str, catalog: list[dict], selected: dict | None = None) -> None:
-        """部品の選択肢の一覧と、重ね合わせのGLBを作るための情報を登録する（作るのは初めて求められたとき）。"""
+                               content_root: Path | str, catalog: list[dict], selected: dict | None = None,
+                               catalogs_by_body_kit: dict[int, list[dict]] | None = None) -> None:
+        """部品の選択肢の一覧と、重ね合わせのGLBを作るための情報を登録する（作るのは初めて求められたとき）。
+
+        catalogs_by_body_kit はボディキット（body_kit_part_id）ごとの一覧（2026-11-30）。ページは選んだボディキットの
+        一覧を使う。重ね合わせを作ってよい選択肢は、どれかの一覧にある物。
+        """
+        by_body_kit = {int(part_id): list(entries or []) for part_id, entries in (catalogs_by_body_kit or {}).items()}
         self._part_options = {
             "asset": asset,
             "archive_sha256": str(archive_sha256),
             "vehicle_cache_root": Path(vehicle_cache_root).resolve(),
             "content_root": Path(content_root),
             "catalog": list(catalog or []),
+            "catalogs_by_body_kit": by_body_kit,
+            "allowed_catalog": list(catalog or []) + [entry for entries in by_body_kit.values() for entry in entries],
             "selected": {str(k): int(v) for k, v in (selected or {}).items()},
         }
 
@@ -648,7 +656,8 @@ class LiveryInspectorServer:
             with self._part_option_lock:
                 mesh = prepared_part_option_overlay(
                     options["asset"], options["vehicle_cache_root"], archive_sha256=options["archive_sha256"],
-                    family=family, option_id=option_id, catalog=options["catalog"])
+                    family=family, option_id=option_id,
+                    catalog=options.get("allowed_catalog") or options["catalog"])
         except PartOptionOverlayError as exc:
             self._error(request, HTTPStatus.NOT_FOUND, str(exc))
             return None
@@ -1352,8 +1361,14 @@ class LiveryInspectorServer:
                 },
                 "body_kit_variants": self._local_body_kit_variants,
                 "part_options": {
-                    "available": bool(self._part_options.get("catalog")),
+                    "available": bool(self._part_options.get("catalog"))
+                    or any((self._part_options.get("catalogs_by_body_kit") or {}).values()),
                     "catalog": self._part_options.get("catalog") or [],
+                    # ボディキットごとの一覧（鍵は body_kit_part_id の文字列。2026-11-30）
+                    "catalogs_by_body_kit": {
+                        str(part_id): entries
+                        for part_id, entries in (self._part_options.get("catalogs_by_body_kit") or {}).items()
+                    },
                     "selected": self._part_options.get("selected") or {},
                 },
                 **self._private_wheel_research,

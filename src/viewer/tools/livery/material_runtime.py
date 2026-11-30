@@ -288,6 +288,45 @@ def _shader_texture_parameter_ids_uncached(shader_data: bytes, root: ET.Element)
     return resolved
 
 
+# 別名の付いた上書きの記録の値を、表示の値（effective_focus）に入れない引数（系統 → 引数の名前。2026-11-30）。
+# 別名の付いた記録は全部の系統で読み、ここに無い物は表示の値に入れる。ここにある物は named_overrides_focus
+# （目録の情報だけ）に分ける。
+# - car_automotive_paint（工場出荷色・カメレオン）：地の色（PaintColor）・ラメの色（FlakeColor）・ラメの量
+#   （FlakeCoverage）・ラメの粗さ（FlakeRoughness）。原本ではラメの量が地の拡散と映り込みの層の重みで、映り込みの層を
+#   作るまでは、地の色は色の表の見本の色、ラメの混ぜ方は既定（量 0.75・粗さ 0.4）のまま描く。平均の色で地の色を
+#   置き換えると、Xbox 版の画面（明るく鮮やかな色）から遠ざかった（#180）。ラメの粗さだけを材質の値にすると、
+#   既定の量 0.75 の重みのまま混ざり、ソリッドの塗装 188 件（原本ではラメの量 0.01 前後で、ラメの粗さはほぼ効かない）の
+#   Viewer の粗さが中央 0.159 → 0.235 になる（2026-11-30 の計算）。Xbox の艶の強い外板から遠ざかるので入れない。
+#   上塗りの粗さ（ClearCoatRoughness 0.02 前後、今までは既定の 0）は表示に入れる（Xbox の 4 台と並べて差は見えない程度）。
+#   2026-11-30（描画の契約 56）：4 つの値は Viewer の工場出荷色の 2 つの層（拡散 (1−c)×PaintColor と映り込み
+#   F0＝c×FlakeColor・粗さ FlakeRoughness、basePaintFactoryMetalLayer）で使う。値は目録の game_material_parameters の
+#   paint_color・flake_color・material_flake_coverage・material_flake_roughness から読む。effective_focus には
+#   入れないまま（入れると、ほかの塗装と共通の平均の粗さ・映り込みの強さの式に原本の量が混ざり、層の外の値まで変わる）。
+_NAMED_HELD_PARAMETERS: dict[str, frozenset[str]] = {
+    "car_automotive_paint": frozenset({
+        "PaintColorColorParam", "FlakeColorColorParam", "FlakeCoverage_floatVal", "FlakeRoughness_floatVal",
+    }),
+}
+
+
+def _named_held(family: str, name: str) -> bool:
+    """系統 family の引数 name の、別名の付いた記録の値を表示の値に入れないなら真。"""
+    held = _NAMED_HELD_PARAMETERS.get(str(family or "").casefold())
+    return bool(held) and name in held
+
+
+def _split_named_held(family: str, records: dict) -> tuple[dict, dict]:
+    """override_records の結果を (表示に使う上書き 名前 → 値, 表示に入れない別名の値 名前 → {"value": 値}) に分ける。"""
+    shown: dict = {}
+    held: dict = {}
+    for name, (value, named) in records.items():
+        if named and _named_held(family, name):
+            held[name] = {"value": value}
+        else:
+            shown[name] = value
+    return shown, held
+
+
 class _ShaderValues:
     """1 つのシェーダーの引数の番号・既定値と、材質の上書き・テクスチャの割当（2026-11-22）。
 
@@ -331,7 +370,15 @@ class _ShaderValues:
         return {name: list(value) if isinstance(value, list) else value for name, value in found.items()}
 
     def overrides(self, material_data: bytes) -> dict:
-        """名前 → decode_material_override の値（値のあるものだけ、ids の順）。"""
+        """名前 → 上書きの値（値のあるものだけ、ids の順）。別名の付いた記録も読む（表示に入れるかは呼び出し側）。"""
+        return {name: value for name, (value, _named) in self.override_records(material_data).items()}
+
+    def override_records(self, material_data: bytes) -> dict:
+        """名前 → (上書きの値, 別名の付いた記録なら真)。値のあるものだけ、ids の順（2026-11-30）。
+
+        記録の探し方は find_material_override_record（別名の無い記録が先に効く）。自前の部品があれば、部品が探した
+        位置から同じ式で読む。
+        """
         if self.plan is not None:
             positions = self.plan.override_positions(material_data)
             if positions is not None:
@@ -340,13 +387,15 @@ class _ShaderValues:
                     if pos >= 0:
                         value = _override_value_at(material_data, pos, meta["size"])
                         if value is not None:
-                            found[name] = value
+                            found[name] = (value, material_data[pos + 6] != 0)
                 return found
         found = {}
         for name, meta in self.ids.items():
-            value = decode_material_override(material_data, meta["parameter_id_hex"], meta["size"])
-            if value is not None:
-                found[name] = value
+            pos = find_material_override_record(material_data, bytes.fromhex(meta["parameter_id_hex"]), meta["size"])
+            if pos >= 0:
+                value = _override_value_at(material_data, pos, meta["size"])
+                if value is not None:
+                    found[name] = (value, material_data[pos + 6] != 0)
         return found
 
     def texture_bindings(self, material_data: bytes) -> list[dict]:
@@ -378,13 +427,15 @@ class _ShaderValues:
                 self.plan.sha256 = (_sha256_bytes(self.shader_data), _sha256_bytes(self.xml_data))
             return self.plan.sha256
 
-    def resolve_embedded(self, base_data: bytes, parameter_blobs: list[bytes]) -> tuple | None:
+    def resolve_embedded(self, base_data: bytes, parameter_blobs: list[bytes], family: str = "") -> tuple | None:
         """親の材質 base_data と MTPR の本体から、材質 1 つの引数とテクスチャの割当を部品で 1 回で解く（2026-11-23）。
 
         返す物は (親の上書きの数, MTPR の上書きの数, どちらかのある数, base_overrides_focus, inline_overrides_focus,
-        overrides_focus, effective_focus, テクスチャの割当)。inspect_embedded_material_instance_runtime の今までの
-        引数ごとの読みと同じ値（既定値・親・MTPR の順に効く値を選び、後ろの MTPR が勝つ。辞書は focus の名前だけ作る。
-        focus でない名前の値は結果に出ないので、数にしない）。部品が無い・扱わないときは None（今までの処理で求める）。
+        overrides_focus, effective_focus, テクスチャの割当, named_overrides_focus)。inspect_embedded_material_instance_runtime
+        の今までの引数ごとの読みと同じ値（既定値・親・MTPR の順に効く値を選び、後ろの MTPR が勝つ。辞書は focus の名前
+        だけ作る。focus でない名前の値は結果に出ないので、数にしない）。別名の付いた記録の値のうち、系統 family で表示に
+        入れない引数（_NAMED_HELD_PARAMETERS）は無い物として扱い、named_overrides_focus に分ける（2026-11-30）。
+        部品が無い・扱わないときは None（今までの処理で求める）。
         """
         if self.plan is None:
             return None
@@ -399,9 +450,11 @@ class _ShaderValues:
             if focus is None:
                 focus = self.plan.focus_indices = [index for index, name in enumerate(self.ids) if _focus_key(name)]
         names = self.plan._parameter_names
+        held_indices = {index for index in focus if _named_held(family, names[index])}
         base_focus: dict[str, dict] = {}
         inline_focus: dict[str, dict] = {}
         effective_focus: dict[str, dict] = {}
+        named_focus: dict[str, dict] = {}
         for index in focus:
             flags = resolved.flags(index)
             if not flags:
@@ -409,6 +462,13 @@ class _ShaderValues:
             name = names[index]
             base_override = resolved.value(index, 1) if flags & 2 else None
             inline_override = resolved.value(index, 2) if flags & 4 else None
+            if index in held_indices:
+                if base_override is not None and flags & 8:
+                    named_focus[name] = {"value": base_override}
+                    base_override = None
+                if inline_override is not None and flags & 16:
+                    named_focus[name] = {"value": inline_override}
+                    inline_override = None
             if base_override is not None:
                 base_focus[name] = {"value": base_override}
             if inline_override is not None:
@@ -419,9 +479,9 @@ class _ShaderValues:
                 effective_focus[name] = {"value": value}
         overrides_focus = dict(base_focus)
         overrides_focus.update(inline_focus)
-        base_count, inline_count, override_count = resolved.counts()
+        base_count, inline_count, override_count = resolved.counts(held_indices)
         return (base_count, inline_count, override_count, base_focus, inline_focus, overrides_focus, effective_focus,
-                texture_bindings)
+                texture_bindings, named_focus)
 
 
 def _read_7bit_uint(data: bytes, offset: int) -> tuple[int, int] | None:
@@ -653,20 +713,86 @@ def decode_shader_default(shader_data: bytes, record_offset: int, parameter_size
     return round(float(struct.unpack("<f", raw)[0]), 9)
 
 
+# 材質の上書きの記録（2026-11-29・30）。MaterialBin・MTPR の上書きの記録は
+#   03 04 <引数の番号 4 バイト> <別名の数 n> <別名 4 バイト × n> <型 1 バイト> <16 バイト> <値（色は 16、数は 4 バイト）>
+# の形。別名は引数の短い名前の CRC32（例：FlakeColor → 0x6605db02、Roughness_Shift → 同じ規則）で、条件ではない
+# （同じ引数は全部の材質で同じ別名）。原本の材質では n は 0 か 1（1 は工場出荷色の 923 件のほか、car_standard の
+# Roughness_Shift・カーボンの織り目の色・木の上塗り等）。今までは n＝0 だけを読み、n＝1 の値は既定値のままだった。
+# Rust の部品（material.rs の override_record）も同じ規則。
+_NAMED_OVERRIDE_MAX_ALIASES = 4
+# 別名の付いた記録で受け付ける型（原本で見つかった型：0・1 は色、2 は数、3 は真偽）。ほかの型（原本では 11 が 4 件）は
+# 値の形が分からないので読まない。
+_NAMED_OVERRIDE_TYPES = frozenset((0x00, 0x01, 0x02, 0x03))
+
+
+def _override_value_size(parameter_size: int) -> int:
+    return 16 if int(parameter_size) == 4 else 4
+
+
+def find_material_override_record(material_data: bytes, param_id: bytes, parameter_size: int) -> int:
+    """引数の番号 param_id の上書きの記録の位置（03 04 の位置）。無ければ -1。
+
+    (1) 別名の無い記録（03 04 番号 00）の最初の物。値が入りきれば、それを使う（今までの読み取りと同じ）。
+    (2) 無ければ、別名の付いた記録（n が 1〜4、型が _NAMED_OVERRIDE_TYPES、値が入りきる）の最初の物。
+    """
+    size = _override_value_size(parameter_size)
+    n = len(material_data)
+    pos = material_data.find(b"\x03\x04" + param_id + b"\x00")
+    if pos >= 0 and pos + 24 + size <= n:
+        return pos
+    prefix = b"\x03\x04" + param_id
+    start = 0
+    while True:
+        pos = material_data.find(prefix, start)
+        if pos < 0 or pos + 7 > n:
+            return -1
+        start = pos + 1
+        count = material_data[pos + 6]
+        if not 1 <= count <= _NAMED_OVERRIDE_MAX_ALIASES:
+            continue
+        type_pos = pos + 7 + 4 * count
+        if type_pos >= n or material_data[type_pos] not in _NAMED_OVERRIDE_TYPES:
+            continue
+        if pos + 24 + 4 * count + size <= n:
+            return pos
+
+
 def decode_material_override(material_data: bytes, parameter_id_hex: str, parameter_size: int):
-    param_id = bytes.fromhex(parameter_id_hex)
-    prefix = b"\x03\x04" + param_id + b"\x00"
-    pos = material_data.find(prefix)
+    """引数の上書きの値（別名の付いた記録も読む。2026-11-30）。無ければ None。"""
+    pos = find_material_override_record(material_data, bytes.fromhex(parameter_id_hex), parameter_size)
     if pos < 0:
         return None
     return _override_value_at(material_data, pos, parameter_size)
 
 
+def decode_material_named_override(material_data: bytes, parameter_id_hex: str, parameter_size: int):
+    """別名の付いた記録だけから読んだ値（別名の無い記録があっても見ない）。無ければ None。調べ・試験に使う。"""
+    param_id = bytes.fromhex(parameter_id_hex)
+    size = _override_value_size(parameter_size)
+    prefix = b"\x03\x04" + param_id
+    start = 0
+    while True:
+        pos = material_data.find(prefix, start)
+        if pos < 0 or pos + 7 > len(material_data):
+            return None
+        start = pos + 1
+        count = material_data[pos + 6]
+        if not 1 <= count <= _NAMED_OVERRIDE_MAX_ALIASES:
+            continue
+        type_pos = pos + 7 + 4 * count
+        if type_pos >= len(material_data) or material_data[type_pos] not in _NAMED_OVERRIDE_TYPES:
+            continue
+        if pos + 24 + 4 * count + size <= len(material_data):
+            return _override_value_at(material_data, pos, parameter_size)
+
+
 def _override_value_at(material_data: bytes, pos: int, parameter_size: int):
-    """decode_material_override の、記録の位置 pos からの値（Rust の部品が探した位置にも使う）。"""
-    type_pos = pos + 7
-    value_pos = pos + 24
-    value_size = 16 if int(parameter_size) == 4 else 4
+    """記録の位置 pos（03 04 の位置）からの値。別名の数 n（pos+6）の分だけ型と値の位置がずれる
+    （Rust の部品が探した位置にも使う）。"""
+    shift = 4 * material_data[pos + 6] if pos + 6 < len(material_data) else 0
+    type_pos = pos + 7 + shift
+    value_pos = pos + 24 + shift
+    value_size = _override_value_size(parameter_size)
     if value_pos + value_size > len(material_data):
         return None
     type_code = material_data[type_pos]
@@ -1569,7 +1695,8 @@ def _inspect_game_material_runtime_uncached(
         overrides: dict[str, dict] = {}
         effective: dict[str, dict] = {}
         default_values = values.defaults()
-        override_values = values.overrides(material_data)
+        # 別名の付いた記録も読む。系統ごとに表示に入れない引数は named_values に分ける（2026-11-30）
+        override_values, named_values = _split_named_held(family, values.override_records(material_data))
         for name in ids:
             default = default_values[name]
             override = override_values.get(name)
@@ -1640,6 +1767,7 @@ def _inspect_game_material_runtime_uncached(
             "override_count": len(overrides),
             "overrides_focus": focus_parameters(overrides),
             "effective_focus": focus_parameters(effective),
+            "named_overrides_focus": focus_parameters(named_values),
         })
         if include_shader_default_textures:
             result["shader_texture_defaults"] = texture_defaults
@@ -1704,7 +1832,8 @@ def inspect_material_runtime_bytes(
         overrides: dict[str, dict] = {}
         effective: dict[str, dict] = {}
         default_values = values.defaults()
-        override_values = values.overrides(data)
+        # 別名の付いた記録も読む。系統ごとに表示に入れない引数は named_values に分ける（2026-11-30）
+        override_values, named_values = _split_named_held(family, values.override_records(data))
         for name in ids:
             default = default_values[name]
             override = override_values.get(name)
@@ -1749,6 +1878,7 @@ def inspect_material_runtime_bytes(
             "override_count": len(overrides),
             "overrides_focus": focus_parameters(overrides),
             "effective_focus": focus_parameters(effective),
+            "named_overrides_focus": focus_parameters(named_values),
         })
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
@@ -1922,10 +2052,10 @@ def inspect_embedded_material_instance_runtime(
         ids = values.ids
         texture_ids = values.texture_ids
         shader_sha256, xml_sha256 = values.sha256()
-        resolved = values.resolve_embedded(base_data, parameter_blobs)  # 自前の部品で 1 回で解く（2026-11-23）
+        resolved = values.resolve_embedded(base_data, parameter_blobs, family)  # 自前の部品で 1 回で解く（2026-11-23）
         if resolved is not None:
             (base_override_count, inline_override_count, override_count, base_overrides_focus, inline_overrides_focus,
-             overrides_focus, effective_focus, texture_bindings) = resolved
+             overrides_focus, effective_focus, texture_bindings, named_overrides_focus) = resolved
         else:
             # 今までの処理（部品が無い・扱わない材質）。引数ごとに既定値・親の上書き・MTPR の上書きを読む
             base_overrides: dict[str, dict] = {}
@@ -1933,18 +2063,34 @@ def inspect_embedded_material_instance_runtime(
             effective: dict[str, dict] = {}
             default_values = values.defaults()
             shader_key = (shader_sha256, xml_sha256)
-            base_values = {name: (list(value) if isinstance(value, list) else value)
-                           for name, value in scoped_memo("material-base-overrides", (shader_key, base_sha256),
-                                                          lambda: values.overrides(base_data)).items()}
-            inline_values = [values.overrides(blob) for blob in parameter_blobs]
+            # 別名の付いた記録も読む（2026-11-30）。系統ごとに表示に入れない引数の別名の値は、無い物として扱い named に
+            # 分ける（自前の部品の resolve_embedded と同じ順：親の値、MTPR は値のある最後の物を見て、それぞれ判定する）
+            base_records = {name: ((list(value) if isinstance(value, list) else value), is_named)
+                            for name, (value, is_named) in scoped_memo(
+                                "material-base-override-records", (shader_key, base_sha256),
+                                lambda: values.override_records(base_data)).items()}
+            inline_records = [values.override_records(blob) for blob in parameter_blobs]
+            named: dict[str, dict] = {}
             for name in ids:
                 default = default_values[name]
-                base_override = base_values.get(name)
+                base_override = None
+                found_base = base_records.get(name)
+                if found_base is not None:
+                    base_override, is_named = found_base
+                    if is_named and _named_held(family, name):
+                        named[name] = {"value": base_override}
+                        base_override = None
                 inline_override = None
-                for found in inline_values:
+                found_inline = None
+                for found in inline_records:
                     candidate = found.get(name)
                     if candidate is not None:
-                        inline_override = candidate
+                        found_inline = candidate
+                if found_inline is not None:
+                    inline_override, is_named = found_inline
+                    if is_named and _named_held(family, name):
+                        named[name] = {"value": inline_override}
+                        inline_override = None
                 if base_override is not None:
                     base_overrides[name] = {"value": base_override}
                 if inline_override is not None:
@@ -1969,6 +2115,7 @@ def inspect_embedded_material_instance_runtime(
             base_overrides_focus, inline_overrides_focus, overrides_focus, effective_focus = (
                 focus_parameters(base_overrides), focus_parameters(inline_overrides), focus_parameters(merged_overrides),
                 focus_parameters(effective))
+            named_overrides_focus = focus_parameters(named)
         texture_assets = (inspect_material_texture_assets(content, texture_refs, vehicle_archive=vehicle_archive)
                           if include_texture_assets else [])
         for asset in texture_assets:
@@ -2002,6 +2149,7 @@ def inspect_embedded_material_instance_runtime(
             "inline_overrides_focus": inline_overrides_focus,
             "overrides_focus": overrides_focus,
             "effective_focus": effective_focus,
+            "named_overrides_focus": named_overrides_focus,
         })
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
@@ -2118,8 +2266,13 @@ def release_safe_viewer_candidate(
     effective_focus: dict,
     *,
     source: str,
+    named_focus: dict | None = None,
 ) -> tuple[dict, dict]:
-    """Map decoded FH6 material evidence to bounded Viewer PBR controls."""
+    """Map decoded FH6 material evidence to bounded Viewer PBR controls.
+
+    named_focus は別名の付いた記録だけにある値（named_overrides_focus）。表示の値には使わず、目録の情報の
+    flake_color・paint_color・user_color_override・material_flake_coverage 等にだけ使う（2026-11-29）。
+    """
     material_key = str(material_name or "").casefold()
     family = str(shader_family or "").casefold()
     roughness_shift = _number(effective_focus, "Roughness_Shift_floatVal")
@@ -2142,6 +2295,16 @@ def release_safe_viewer_candidate(
     # car_automotive_paint では、ColorFlopSwitchBool が真なら、見る角度が浅いほど GlancingFlopColor（線形の RGB）へ移る。
     color_flop_switch = _bool(effective_focus, "ColorFlopSwitchBool")
     glancing_flop_color = _linear_rgb(effective_focus, "GlancingFlopColorColorParam")
+    # メーカーの塗装の材質の値（2026-11-29、目録の情報だけ。表示には使わない）：car_automotive_paint は
+    # UserColorOverrideBool が偽なら、地の色を PaintColor、ラメの色を FlakeColor（どちらも線形の RGB）にし、
+    # FlakeCoverage を地の拡散 (1−c) と映り込み（F0＝c×FlakeColor）の層の重みにする。真なら両方とも g_CarUserColor0。
+    material_focus = {**effective_focus, **(named_focus or {})}
+    user_color_override = _bool(material_focus, "UserColorOverrideBool")
+    flake_color = _linear_rgb(material_focus, "FlakeColorColorParam")
+    paint_color = _linear_rgb(material_focus, "PaintColorColorParam")
+    material_flake_coverage = _number(material_focus, "FlakeCoverage_floatVal") if named_focus else None
+    material_flake_roughness = _number(material_focus, "FlakeRoughness_floatVal") if named_focus else None
+    material_clearcoat_roughness = _number(material_focus, "ClearCoatRoughness_floatVal") if named_focus else None
     clearcoat_normal_u2_tiling = _number(effective_focus, "ClearCoatNormalU2_Tiling_floatVal")
     clearcoat_normal_v2_tiling = _number(effective_focus, "ClearCoatNormalV2_Tiling_floatVal")
     anisotropy_strength = _number(effective_focus, "AnisoStrength_floatVal")
@@ -2164,6 +2327,12 @@ def release_safe_viewer_candidate(
             "user_color_flop_switch2": user_color_flop_switch2,
             "color_flop_switch": color_flop_switch,
             "glancing_flop_color": glancing_flop_color,
+            "user_color_override": user_color_override,
+            "flake_color": flake_color,
+            "paint_color": paint_color,
+            "material_flake_coverage": material_flake_coverage,
+            "material_flake_roughness": material_flake_roughness,
+            "material_clearcoat_roughness": material_clearcoat_roughness,
             "clearcoat_normal_u2_tiling": clearcoat_normal_u2_tiling,
             "clearcoat_normal_v2_tiling": clearcoat_normal_v2_tiling,
             "anisotropy_strength": anisotropy_strength,

@@ -58,7 +58,11 @@ export function planReferenceCapture(width, height, targetWidth, maxDimension, m
   const plannedHeight = Math.round(targetWidth * height / width);
   if (targetWidth > maxDimension || plannedHeight > maxDimension
       || targetWidth * plannedHeight > maxPixels) {
-    throw new Error(`4K画像保存に必要なGPU容量・寸法が不足しています（要求${targetWidth}×${plannedHeight}px、上限${maxDimension}px/辺、${maxPixels}画素）。元の表示は変更しません。`);
+    const error = new Error(`4K画像保存に必要なGPU容量・寸法が不足しています（要求${targetWidth}×${plannedHeight}px、上限${maxDimension}px/辺、${maxPixels}画素）。元の表示は変更しません。`);
+    // ページが今の言語で文を選ぶための識別子と値（locales の capture.error.gpu_capacity。2026-11-29）
+    error.code = 'capture.error.gpu_capacity';
+    error.values = {width: targetWidth, height: plannedHeight, max: maxDimension, pixels: maxPixels};
+    throw error;
   }
   return {width: targetWidth, height: plannedHeight, upscale: true};
 }

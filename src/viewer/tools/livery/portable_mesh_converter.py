@@ -42,7 +42,9 @@ MAX_CONVERTER_RESIDENT_BYTES = 2 * 1024 * 1024 * 1024
 # 25（2026-11-28）：頂点の位置（POSITION）も 16 ビットに詰める（GLB 全体で 1 つの格子。glb_quantize.py）。
 # 26（2026-11-29）：読み手の無い UV の組（車体の部品の TEXCOORD_4 以降、陰の記録に無い部品の TEXCOORD_2）を外し、
 # 同じ中身の組をまとめる（tools/livery/glb_texcoord_prune.py）。
-LOCAL_CHASSIS_FORMAT_REVISION = 26
+# 27（2026-11-30）：ホイールの部品・車輪と一緒に動かす部品（Brakes・controlarm の骨）の小数のまま残していた位置・
+# 法線・UV を、ホイールの位置合わせの後の書き出しで詰める（glb_quantize.quantize_wheel_glb）。
+LOCAL_CHASSIS_FORMAT_REVISION = 27
 # ボディーキットの重ね合わせの GLB（…-bodykit-<番号>.overlay-firstparty-v<版>.glb）の版。同じ変換で作るので、
 # 車体の変換（許可面など）を変えて LOCAL_CHASSIS_FORMAT_REVISION を上げたら、これも上げる（名前の鍵はゲームの
 # ファイルの SHA だけで、上げないと古い変換の結果を使い続ける）。2026-11-20 にトランクの許可面の直しで 2 → 3。

@@ -140,7 +140,9 @@ fn mark(roles: &mut Vec<Option<Role>>, index: Option<&Value<'_>>, role: Role) {
     });
 }
 
-fn roles(document: &Value<'_>, accessor_count: usize) -> R<Vec<Option<Role>>> {
+/// wheel_pass（ホイールの段）では、ホイールの部品・車輪と一緒に動かす部品だけを最初の段と同じ決まりで詰め、
+/// ほかのメッシュの属性はすべて Keep（Python の _roles と同じ）。
+fn roles(document: &Value<'_>, accessor_count: usize, wheel_pass: bool) -> R<Vec<Option<Role>>> {
     let mut out = alloc::vec![None; accessor_count];
     for mesh in items(document.get("meshes"))? {
         if !matches!(mesh, Value::Object(_)) {
@@ -155,7 +157,21 @@ fn roles(document: &Value<'_>, accessor_count: usize) -> R<Vec<Option<Role>>> {
             if let Some(Value::Object(attributes)) = primitive.get("attributes") {
                 for (name, index) in attributes.iter() {
                     let name = name.as_str();
-                    let role = if wheel {
+                    let role = if wheel_pass {
+                        if !moved {
+                            Role::Keep
+                        } else if name == "POSITION" {
+                            Role::Position
+                        } else if name == "NORMAL" {
+                            Role::Normal
+                        } else if name == "TEXCOORD_3" {
+                            Role::Uv
+                        } else if name.starts_with("TEXCOORD_") {
+                            Role::UvAffine
+                        } else {
+                            Role::Keep
+                        }
+                    } else if wheel {
                         Role::Keep
                     } else if name == "POSITION" {
                         if moved { Role::Keep } else { Role::Position }
@@ -212,7 +228,7 @@ fn set<'a>(holder: &mut Value<'a>, key: &'static str, value: Value<'a>) -> R<()>
 }
 
 /// 詰めた GLB（Some）・詰める物が無い（None）。
-fn quantize(glb: &[u8]) -> R<Option<Vec<u8>>> {
+fn quantize(glb: &[u8], wheel_pass: bool) -> R<Option<Vec<u8>>> {
     if glb.len() < 28 || &glb[..4] != b"glTF" || u32_at(glb, 4) != Some(2) || u32_at(glb, 8) != Some(glb.len() as u32)
         || glb.len() > u32::MAX as usize
     {
@@ -238,7 +254,7 @@ fn quantize(glb: &[u8]) -> R<Option<Vec<u8>>> {
     match document.get("extensionsUsed") {
         None | Some(Value::Null) => {}
         Some(Value::Array(names)) => {
-            if names.iter().any(|name| matches!(name, Value::Str(text) if text.as_str() == EXTENSION)) {
+            if !wheel_pass && names.iter().any(|name| matches!(name, Value::Str(text) if text.as_str() == EXTENSION)) {
                 return Ok(None);
             }
         }
@@ -323,7 +339,7 @@ fn quantize(glb: &[u8]) -> R<Option<Vec<u8>>> {
     }
 
     // 詰める accessor（区画の番号ごと）
-    let roles = roles(&document, accessor_count)?;
+    let roles = roles(&document, accessor_count, wheel_pass)?;
     let mut plan: Vec<Option<(usize, Role)>> = alloc::vec![None; view_count];
     let mut planned = 0usize;
     {
@@ -349,7 +365,8 @@ fn quantize(glb: &[u8]) -> R<Option<Vec<u8>>> {
             if !py_eq_int(accessor.get("componentType"), FLOAT) || !type_ok || normalized || !offset_ok
                 || view_index < 0 || view_index as usize >= view_count || users[view_index as usize] != 1
                 || count <= 0
-                || (role != Role::Position && (accessor.get("min").is_some() || accessor.get("max").is_some()))
+                || (role != Role::Position && !(wheel_pass && role == Role::Normal)
+                    && (accessor.get("min").is_some() || accessor.get("max").is_some()))
                 || accessor.get("extras").is_some()
             {
                 continue;
@@ -545,6 +562,11 @@ fn quantize(glb: &[u8]) -> R<Option<Vec<u8>>> {
         if let Some((accessor_index, component, affine)) = accessor_change {
             let accessors = document.get_mut("accessors").and_then(|v| v.as_array_mut()).ok_or(Unsupported)?;
             let accessor = &mut accessors[accessor_index];
+            if component == BYTE {
+                // 法線の min・max は外す（ホイールの段だけが持つ。Python の accessor.pop と同じ）
+                accessor.remove("min");
+                accessor.remove("max");
+            }
             set(accessor, "componentType", Value::Int(component))?;
             set(accessor, "normalized", Value::Bool(true))?;
             if let Some(affine) = affine {
@@ -565,13 +587,17 @@ fn quantize(glb: &[u8]) -> R<Option<Vec<u8>>> {
             set(accessor, "extras", Value::Object(alloc::vec![(Str::Raw(POSITION_AFFINE_KEY), list)]))?;
         }
     }
-    // 読み手の無い UV の組を外し、同じ中身の組をまとめる（glb_texcoord_prune.rs。2026-11-29）
-    let pruned = match crate::glb_texcoord_prune::prune(&mut document, &packed).map_err(|_| Unsupported)? {
-        Some(new) => {
-            packed = new;
-            true
+    // 読み手の無い UV の組を外し、同じ中身の組をまとめる（glb_texcoord_prune.rs。2026-11-29。ホイールの段では行わない）
+    let pruned = if wheel_pass {
+        false
+    } else {
+        match crate::glb_texcoord_prune::prune(&mut document, &packed).map_err(|_| Unsupported)? {
+            Some(new) => {
+                packed = new;
+                true
+            }
+            None => false,
         }
-        None => false,
     };
     let position = packed.len();
     {
@@ -581,7 +607,12 @@ fn quantize(glb: &[u8]) -> R<Option<Vec<u8>>> {
     for key in ["extensionsUsed", "extensionsRequired"] {
         let name = Value::Str(Str::Owned(String::from(EXTENSION)));
         match document.get_mut(key) {
-            Some(Value::Array(names)) => names.push(name),
+            Some(Value::Array(names)) => {
+                // Python と同じ（もう名前があれば足さない。ホイールの段は最初の段の後に行う）
+                if !names.iter().any(|item| matches!(item, Value::Str(text) if text.as_str() == EXTENSION)) {
+                    names.push(name);
+                }
+            }
             _ => set(&mut document, key, Value::Array(alloc::vec![name]))?,
         }
     }
@@ -633,6 +664,20 @@ fn dump_reusing(document: &Value<'_>, source: &[u8], spans: &[Vec<(usize, usize)
 /// data は len バイトの読める領域、out_len と status は書ける場所（null でもよい）。
 #[no_mangle]
 pub unsafe extern "C" fn lo4_glb_quantize(data: *const u8, len: usize, out_len: *mut usize, status: *mut i32) -> *mut glb::Buffer {
+    quantize_entry(data, len, out_len, status, false)
+}
+
+/// ホイールの位置合わせの済んだ車体の GLB で、ホイールの部品・車輪と一緒に動かす部品の小数の位置・法線・UV を詰める
+/// （glb_quantize.quantize_glb_python の wheel_pass と同じバイト列。2026-11-30）。
+///
+/// # Safety
+/// data は len バイトの読める領域、out_len と status は書ける場所（null でもよい）。
+#[no_mangle]
+pub unsafe extern "C" fn lo4_glb_quantize_wheel(data: *const u8, len: usize, out_len: *mut usize, status: *mut i32) -> *mut glb::Buffer {
+    quantize_entry(data, len, out_len, status, true)
+}
+
+unsafe fn quantize_entry(data: *const u8, len: usize, out_len: *mut usize, status: *mut i32, wheel_pass: bool) -> *mut glb::Buffer {
     let write_status = |value: i32| {
         if !status.is_null() {
             *status = value;
@@ -643,7 +688,7 @@ pub unsafe extern "C" fn lo4_glb_quantize(data: *const u8, len: usize, out_len: 
         return core::ptr::null_mut();
     }
     let glb_bytes = core::slice::from_raw_parts(data, len);
-    match quantize(glb_bytes) {
+    match quantize(glb_bytes, wheel_pass) {
         Ok(Some(output)) => {
             write_status(0);
             glb::into_buffer(output, out_len)

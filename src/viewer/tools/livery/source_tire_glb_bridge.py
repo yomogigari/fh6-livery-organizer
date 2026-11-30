@@ -108,10 +108,16 @@ def _read_glb_uncached(data: bytes):
 def vertex_world_bounds(doc, buf, node, mesh):
     prim=mesh['primitives'][0]; acc=doc['accessors'][prim['attributes']['POSITION']]
     view=doc['bufferViews'][acc['bufferView']]
-    if acc['componentType'] != 5126 or acc['type']!='VEC3' or view.get('byteStride') not in (None,12):
+    if acc['componentType'] != 5126 and acc.get('normalized') is True and acc['type']=='VEC3':
+        # 位置合わせの後に詰めたホイールの位置（glb_quantize のホイールの段。2026-11-30）は小数へ戻して読む
+        from .portable_mesh_converter import _accessor_array
+        verts=_accessor_array(doc,buf,prim['attributes']['POSITION'],component_type=5126,value_type='VEC3')
+        verts=np.asarray(verts,dtype=np.float32).reshape(-1,3)
+    elif acc['componentType'] != 5126 or acc['type']!='VEC3' or view.get('byteStride') not in (None,12):
         raise ValueError('元GLBのPOSITIONが想定外')
-    off=view.get('byteOffset',0)+acc.get('byteOffset',0)
-    verts=np.frombuffer(buf,dtype='<f4',count=3*acc['count'],offset=off).reshape(-1,3)
+    else:
+        off=view.get('byteOffset',0)+acc.get('byteOffset',0)
+        verts=np.frombuffer(buf,dtype='<f4',count=3*acc['count'],offset=off).reshape(-1,3)
     if 'matrix' not in node and any(k in node for k in ('rotation','translation','scale')):
         raise ValueError('元GLBノードのTRS座標変換を未解釈のまま使用しない')
     m=np.asarray(node.get('matrix',[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]),dtype=np.float64).reshape(4,4).T

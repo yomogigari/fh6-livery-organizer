@@ -669,6 +669,7 @@ def _enrich_material_contract_from_runtime(
         str(runtime.get("shader_family") or ""),
         effective,
         source="installed_fh6_material_runtime+r176",
+        named_focus=dict(runtime.get("named_overrides_focus") or {}),
     )
     material["shader_family"] = runtime.get("shader_family")
     material["roughness_shift"] = ((effective.get("Roughness_Shift_floatVal") or {}).get("value"))
@@ -2863,15 +2864,16 @@ def _decode_shader_default_record(shader_data: bytes, record_offset: int, parame
 
 
 def _decode_material_override(material_data: bytes, parameter_id_hex: str, parameter_size: int) -> dict | None:
+    from tools.livery.material_runtime import find_material_override_record
     param_id = bytes.fromhex(parameter_id_hex)
-    prefix = b'\x03\x04' + param_id + b'\x00'
-    pos = material_data.find(prefix)
+    pos = find_material_override_record(material_data, param_id, parameter_size)
     if pos < 0:
         return None
-    # override: 03 04 + param-id(4) + 00 + type(1) + guid(16) + value
-    type_pos = pos + 7
-    guid_pos = pos + 8
-    value_pos = pos + 24
+    # override: 03 04 + param-id(4) + 別名の数 n + 別名(4×n) + type(1) + guid(16) + value（2026-11-30：n≥1 も読む）
+    shift = 4 * material_data[pos + 6]
+    type_pos = pos + 7 + shift
+    guid_pos = pos + 8 + shift
+    value_pos = pos + 24 + shift
     if value_pos > len(material_data):
         return None
     type_code = material_data[type_pos]
