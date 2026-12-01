@@ -1,8 +1,8 @@
-"""Read-only FH6 C_livery authorship-audit heuristics used by Organizer.
+"""Organizer が使う、FH6 の C_livery の作成方法の監査の目安（読むだけ）。
 
-This module evaluates structural signals that may indicate that a paint includes
-algorithmically generated artwork.  It is an audit aid, not proof of authorship.
-It deliberately never returns a positive "manual" classification.
+ペイントに、プログラムで作った絵が含まれていることを示すかもしれない、作りの上の手がかりを調べる。
+監査の助けであって、作り方の証明ではない。
+意図して、「手で作った」と言い切る判定は返さない。
 """
 from __future__ import annotations
 
@@ -319,7 +319,7 @@ def assess_decompressed_c_livery(
     section_counts: Sequence[int] | None,
     records=None,
 ) -> dict[str, object]:
-    """Assess already-decompressed C_livery bytes without additional file I/O.
+    """展開済みの C_livery のバイト列を、ファイルを読み直さずに調べる。
 
     ``records`` に同じ範囲を読んだ結果を渡すと、読み取りを繰り返しません。
     """

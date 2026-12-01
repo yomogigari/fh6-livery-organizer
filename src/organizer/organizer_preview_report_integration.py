@@ -82,12 +82,12 @@ def _instance_by_ui_key(instances: Iterable[Mapping[str, Any]]) -> dict[str, Map
 
 
 def resolve_preview_game_folder(game_root: str | Path) -> Path:
-    """Return the FH6 asset root expected by the Preview Bridge.
+    """Preview Bridge が求める FH6 のアセットの起点を返す。
 
-    Preserve an already-resolved ``Content`` path.  When Organizer receives the
-    installation root, descend into its existing ``Content`` directory exactly
-    once.  If neither condition applies, keep the caller-provided root so the
-    existing fail-soft behavior remains unchanged.
+    すでに解決済みの ``Content`` のパスはそのまま使う。Organizer がインストール先の起点を
+    受け取ったときは、その中の ``Content`` フォルダーへ 1 回だけ下りる。
+    どちらにも当たらないときは、呼び出し元の起点をそのまま使い、
+    失敗しても止めない今までの動きを変えない。
     """
 
     root = Path(game_root).resolve()
@@ -113,11 +113,11 @@ def build_report_preview_manifest(
     wheel_placement: str = "gamedb",
     resolve_saved_database: bool = True,
 ) -> tuple[Path, dict[str, str]]:
-    """Write one preview manifest and return launch URIs indexed by Organizer UI key.
+    """プレビューの目録を 1 つ書き、Organizer の UI のキーごとの起動の URI を返す。
 
-    ``fh6_instances`` is the same current-instance payload the Organizer report
-    already builds for Navigator Bridge.  When present, its current slot label is
-    copied into the preview request without re-deriving FH6 ordering.
+    ``fh6_instances`` は、Organizer のレポートが Navigator Bridge 向けに作っている、
+    今の並びの情報と同じ物。あれば、その今の位置の表示を、FH6 の並びを計算し直さずに
+    プレビューの依頼へ写す。
     """
 
     report = Path(report_path).resolve()

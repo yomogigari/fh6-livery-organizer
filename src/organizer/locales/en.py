@@ -1,4 +1,4 @@
-"""English UI strings."""
+"""英語の画面の文字列。"""
 
 LANGUAGE_CODE = "en"
 LANGUAGE_NAME = "English"
@@ -98,7 +98,7 @@ STRINGS = {
 }
 
 
-# v0.4.58-r03: desktop GUI, pre-run check, support information, and run log.
+# v0.4.58-r03：デスクトップの画面、実行前の確認、サポート情報、実行の記録。
 STRINGS.update({
     "theme.label": "Theme",
     "theme.system": "Follow system",
@@ -230,7 +230,7 @@ STRINGS.update({
 })
 
 
-# v0.4.58-r06: Excel report. User-data values remain verbatim; only Organizer UI/system text is localized.
+# v0.4.58-r06：Excel のレポート。利用者のデータの値はそのまま残し、Organizer の画面・仕組みの文だけを訳す。
 STRINGS.update({
     "excel.sheet_name": "Paint List",
     "excel.workbook_title": "Livery Organizer for FH6 Paint List",
@@ -266,8 +266,8 @@ STRINGS.update({
 })
 
 
-# v0.4.58-r10: generated HTML report translation resources.
-# The report HTML is generated in Japanese; only target-language replacement data lives here.
+# v0.4.58-r10：作った HTML のレポートを訳すための材料。
+# レポートの HTML は日本語で作り、ここには訳す先の言語へ置き換えるデータだけを置く。
 REPORT_TEXT = {
     "ダウンロードしたペイントの整理ツール": "Organize downloaded paint designs",
     "ペイント数": "Paints",
@@ -1067,7 +1067,7 @@ REPORT_TEXT = {
     "FH6移動位置": "FH6 move positions",
 }
 
-# Rewritten r08 help/footer text. Keep legacy keys above for dynamic and backward-compatible report paths.
+# r08 で書き直したヘルプ・フッターの文。動的な表示と、古いレポートとの互換のため、上の古いキーは残す。
 REPORT_TEXT.update({
     '表示と基本移動': 'Display & basic navigation',
     '1 列に上段と下段の 2 件を表示します。横スクロール、通常のマウスホイール（縦回転）、← / → キー、「前へ / 次へ」のいずれでも 1 列ずつ移動できます。端では反対側へ循環します。各カードの下部には、FH6 の「マイデザイン」に表示される日付を DD/MM/YYYY 形式で表示します。': 'Each column contains an upper and lower design. Move with horizontal scrolling, the normal mouse wheel, ← / →, or Previous / Next. Navigation wraps at either end. The date shown below each card matches FH6 My Designs and uses DD/MM/YYYY.',
@@ -1361,8 +1361,8 @@ REPORT_SPECIAL = {
     "close_settings": "Close settings",
 }
 
-# Dynamic report strings are JavaScript regular-expression / fragment replacement data.
-# Keep them with the locale resources so i18n.py contains only the translation engine.
+# レポートの動的な文字列は、JavaScript の正規表現・断片の置き換えのデータ。
+# i18n.py には訳す仕組みだけを置くため、言語の材料と一緒に置く。
 REPORT_DYNAMIC_RULES_JS = r'''
       [/^v([^ ]+) 現在仕様 \/ 操作の流れに沿ったガイド$/, "v$1 current specification / workflow guide"],
       [/^v([^ ]+) 現在仕様 \/ 日常の操作順に整理したガイド$/, "v$1 current specification / workflow guide"],

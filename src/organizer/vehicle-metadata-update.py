@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Livery Organizer for FH6 - optional vehicle metadata update checker.
+Livery Organizer for FH6 の、車両のメタデータの更新の確かめ（任意）。
 
 v0.4.60-r03:
-- Package revision is independent from the official source update date.
-- Same-date FH6 display-name curation updates can be delivered safely.
-- Metadata/manifest cache installation stages both files and rolls back as a pair.
-- Legacy revision-less metadata remains readable as package revision 0.
+- 部品の改訂の番号は、元の資料の更新日とは別。
+- 同じ日付のままの、FH6 の表示名の手直しも、安全に届けられる。
+- メタデータと目録のキャッシュは、2 つのファイルを用意してから入れ、戻すときも 2 つ一緒に戻す。
+- 改訂の番号の無い古いメタデータは、改訂 0 として読める。
 """
 
 from __future__ import annotations
@@ -117,7 +117,7 @@ def _require_sha256(value: object, *, label: str) -> str:
 
 
 def _package_revision(value: object, *, label: str) -> int:
-    """Return an explicit positive package revision or legacy revision 0."""
+    """はっきり書かれた正の改訂の番号か、古い物の改訂 0 を返す。"""
     if value is None:
         return 0
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -134,9 +134,9 @@ def validate_vehicle_metadata_curation(
     label: str,
 ) -> dict[str, Any] | None:
     """
-    Validate optional public-safe FH6 in-game vehicle-name curation provenance.
+    公開してよい、FH6 のゲームの中の車名の手直しの出どころ（任意）を確かめる。
 
-    Older metadata/manifest files without curation remain compatible.
+    手直しの無い古いメタデータ・目録とも、互換を保つ。
     """
     if curation is None:
         return None
@@ -239,8 +239,8 @@ def _compare_source_updated(left: str, right: str) -> int:
         return -1
     if left_month_key > right_month_key:
         return 1
-    # A month-only source does not claim an artificial day.  When precision is
-    # mixed inside the same month, neither side is ordered ahead of the other.
+    # 月までしか分からない資料には、作り物の日を付けない。同じ月の中で、
+    # 細かさの違う物が混ざるときは、どちらも先にしない。
     if left_day is None or right_day is None:
         return 0
     return (left_day > right_day) - (left_day < right_day)
@@ -813,7 +813,7 @@ def _write_fsynced_temp_file(path: Path, data: bytes, *, label: str) -> None:
 
 
 def _restore_cache_member(path: Path, data: bytes | None, *, label: str) -> None:
-    """Restore one cache member without using an injected failing replace hook."""
+    """差し込んだ失敗する置き換えの仕掛けを使わずに、キャッシュの 1 つを戻す。"""
     if data is None:
         try:
             if path.exists():
@@ -852,7 +852,7 @@ def _read_valid_cached_pair(
     metadata_path: Path,
     manifest_path: Path,
 ) -> tuple[bytes, bytes] | None:
-    """Return the exact existing valid pair, otherwise None."""
+    """今ある正しい組をそのまま返す。無ければ None。"""
     try:
         if not metadata_path.is_file() or not manifest_path.is_file():
             return None
@@ -884,12 +884,12 @@ def cache_validated_metadata_package(
     replace_func: Callable[[str | bytes | Path, str | bytes | Path], None] = os.replace,
 ) -> dict[str, Any]:
     """
-    Install metadata + manifest as one validated cache package.
+    メタデータと目録を、確かめた 1 つのキャッシュの組として入れる。
 
-    Both new files are fully staged and validated before either live cache member
-    is replaced. If installation fails after replacement starts, an existing
-    valid pair is restored byte-for-byte; otherwise both live cache members are
-    removed so an incomplete pair is not left behind.
+    使っているキャッシュのどちらかを置き換える前に、新しい 2 つのファイルを
+    すべて用意して確かめる。置き換えを始めた後に失敗したら、
+    今あった正しい組をバイトのまま戻す。無ければ、使っているキャッシュの 2 つを
+    どちらも消し、欠けた組を残さない。
     """
     if len(metadata_bytes) > MAX_METADATA_BYTES:
         raise VehicleMetadataUpdateError(
@@ -1050,13 +1050,13 @@ def select_runtime_vehicle_metadata_path(
     require_newer_than_bundled: bool = True,
 ) -> Path:
     """
-    Select a local runtime metadata file without network access.
+    ネットワークに接続せずに、使うローカルのメタデータのファイルを選ぶ。
 
-    A cache is eligible only when both the metadata JSON and its cached manifest
-    exist, neither path is a symbolic link, and the metadata exactly matches the
-    cached manifest. Package revision is authoritative when either side provides
-    one. Legacy revision-less packages (effective revision 0) retain the source-
-    date comparison used by v0.4.60.
+    キャッシュを使えるのは、メタデータの JSON とキャッシュの目録が
+    両方あり、どちらもシンボリックリンクでなく、メタデータがキャッシュの目録と
+    完全に合うときだけ。どちらかに改訂の番号があれば、それを正とする。
+    改訂の番号の無い古い組（改訂 0 と見なす）は、v0.4.60 が使っていた、
+    元の資料の日付での比べを続ける。
     """
     bundled = None if bundled_path is None else Path(bundled_path)
     cache = (
@@ -1336,11 +1336,11 @@ def check_vehicle_metadata_update_with_manifest(
     fetcher: Callable[..., bytes] | None = None,
 ) -> tuple[VehicleMetadataUpdateResult, bytes | None]:
     """
-    Check for an update and retain the exact manifest bytes that were checked.
+    更新を確かめ、確かめた目録のバイト列をそのまま取っておく。
 
-    Retaining the bytes lets an explicit follow-up download validate against
-    the same manifest the user approved. A later metadata change at the URL is
-    therefore rejected by the manifest hashes instead of being silently used.
+    バイト列を取っておくと、続けて明示してダウンロードしたときに、
+    利用者が認めたのと同じ目録で確かめられる。後で URL の先のメタデータが変わっても、
+    目録のハッシュで断り、黙って使うことはない。
     """
     try:
         if fetcher is None:
@@ -1388,10 +1388,10 @@ def check_vehicle_metadata_update(
     fetcher: Callable[..., bytes] | None = None,
 ) -> VehicleMetadataUpdateResult:
     """
-    Check-only network path.
+    確かめるだけの、ネットワークの経路。
 
-    This function never writes local_metadata_path and never downloads the
-    metadata JSON described by the manifest.
+    この関数は local_metadata_path に書かず、
+    目録が示すメタデータの JSON もダウンロードしない。
     """
     result, _manifest_bytes = check_vehicle_metadata_update_with_manifest(
         local_metadata_path,

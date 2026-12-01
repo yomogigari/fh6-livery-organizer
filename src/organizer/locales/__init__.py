@@ -1,1 +1,1 @@
-"""Language resources for Livery Organizer for FH6."""
+"""Livery Organizer for FH6 の言語の材料。"""

@@ -187,13 +187,13 @@ def resolve_database_path(
     stable_candidates: list[Path] | tuple[Path, ...] | None = None,
     suite_settings_file: Path | None = None,
 ) -> DatabaseResolution | None:
-    """Resolve a prepared GameDB using an intentionally narrow priority order.
+    """用意済みの GameDB を、意図して狭くした優先の順で決める。
 
-    Priority: explicit argument -> ``LO4FH6_GAMEDB`` -> desktop-suite shared setting
-    (``paths.gamedb_file``) -> Viewer preview setting -> stable per-user game-data folder.  An explicit/environment path is treated
-    as configuration and therefore fails closed when invalid.  A stale saved or
-    conventional path is ignored so existing non-GameDB preview behavior remains
-    available.
+    優先の順：引数 → ``LO4FH6_GAMEDB`` → 3 つのツールの共有の設定
+    （``paths.gamedb_file``）→ Viewer のプレビューの設定 → 利用者ごとの決まったゲームデータのフォルダー。引数・環境変数のパスは
+    設定として扱うので、正しくなければ止める。保存した値や決まった場所のパスが古いときは、
+    それを使わずに、GameDB を使わない今までのプレビューの動きを
+    使えるままにする。
     """
 
     if explicit not in (None, ""):

@@ -1,4 +1,4 @@
-"""Japanese UI strings (fallback language)."""
+"""日本語の画面の文字列（無いときに使う言語）。"""
 
 LANGUAGE_CODE = "ja"
 LANGUAGE_NAME = "日本語"

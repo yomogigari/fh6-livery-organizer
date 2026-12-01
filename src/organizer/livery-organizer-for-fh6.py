@@ -1432,17 +1432,17 @@ VEHICLE_METADATA_SOURCE_NAME = "Forza official car list"
 
 
 def vehicle_metadata_resource_path() -> Path:
-    '''Bundled vehicle-display metadata. No network access is performed.'''
+    '''同梱の車両表示メタデータ。ネットワークには接続しない。'''
     return Path(__file__).resolve().with_name(VEHICLE_METADATA_FILENAME)
 
 
 
 def vehicle_metadata_runtime_path() -> Path:
     """
-    Prefer a fully validated, strictly newer local cache.
+    検証済みで、同梱の物より新しいローカルのキャッシュを優先する。
 
-    This performs no network access. Missing, stale, damaged, or incompatible
-    cache files fall back to the bundled metadata resource.
+    ネットワークには接続しない。キャッシュが無い・古い・壊れている・互換でないときは、
+    同梱のメタデータを使う。
     """
     bundled = vehicle_metadata_resource_path()
     try:
@@ -1466,10 +1466,10 @@ def load_official_vehicle_metadata(
     path: Optional[Path] = None,
 ) -> tuple[str, str, dict[int, tuple[int, str, str, str]]]:
     '''
-    Load bundled FH6 vehicle-display metadata from local JSON.
+    同梱の FH6 の車両表示メタデータを、ローカルの JSON から読む。
 
-    r01 intentionally performs no network update/check. Missing or malformed bundled
-    metadata is an error instead of silently changing vehicle display names.
+    r01 は、意図してネットワークの更新・確認をしない。同梱のメタデータが無い・形が崩れているときは、
+    車両の表示名を黙って変えずに、エラーにする。
     '''
     metadata_path = Path(path) if path is not None else vehicle_metadata_runtime_path()
 
@@ -1554,7 +1554,7 @@ def load_official_vehicle_metadata(
         model = raw.get("model")
         display_name = raw.get("display_name")
 
-        # r01 validates representation, not real-world plausibility.
+        # r01 は値の表し方を確かめるだけで、実在するかどうかは確かめない。
         if isinstance(year, bool) or not isinstance(year, int):
             raise RuntimeError(f"Car ID {car_id}: year is not an integer: {year!r}")
         for field_name, value in (
@@ -21939,7 +21939,7 @@ class App:
 
 
 class LocalizedArgumentParser(argparse.ArgumentParser):
-    """Localize argparse's built-in headings without external dependencies."""
+    """argparse の組み込みの見出しを、外部の部品なしで各言語に合わせる。"""
 
     def format_help(self) -> str:
         text = super().format_help()
