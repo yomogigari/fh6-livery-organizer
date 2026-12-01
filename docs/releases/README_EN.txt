@@ -405,15 +405,23 @@ Before every normal Left / Right / Down movement key, it revalidates that the sa
 HWND is foreground, has the exact title, and belongs to the FH6 process. If any
 check fails, the next movement key is not sent.
 
-Bridge does not modify game memory, executable code, game files, or GameSave.
-It does not use image recognition and does not read the game's internal paint or
-cursor position.
+Bridge does not modify game memory, executable code, game files, or GameSave,
+and does not read the game's internal paint or cursor position.
+
+With "Screen check" on in the Bridge window (the default), Bridge captures only
+the leftmost column of My Designs in the FH6 window (around the selection
+frame). After reopening My Designs it waits for the selection frame, and after
+moving it reads the title and date of the selected design, confirms the
+position, and resends Left / Right / Down (up to twice) if it is wrong. Text is
+read with the recognition built into Windows (through Windows PowerShell), and
+captured images are not sent anywhere. See NAVIGATOR-BRIDGE-README_EN.txt.
 
 Bridge does not automate Load Design, paint selection, deletion, or confirmation.
 Final actions remain the user's responsibility in FH6.
 
-Because Bridge does not read back the real cursor position, dropped input or an
-unexpected FH6 screen state can cause the cursor to end at the wrong location.
+When the screen check is off, or the screen cannot be captured or read, dropped
+input or an unexpected FH6 screen state can cause the cursor to end at the wrong
+location.
 Increase timing values if necessary and confirm the final position yourself.
 
 

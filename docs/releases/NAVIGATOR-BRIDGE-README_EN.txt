@@ -116,13 +116,44 @@ Bridge never deletes the paint. Final review, deletion, and confirmation happen
 in FH6 and remain user actions.
 
 
-■ Important: Bridge does not read the actual FH6 cursor position
+■ Important: the screen check, and no reading of game internals
 
-Navigator Bridge does not use image recognition to inspect the FH6 screen and
-does not read the game's internal paint position or cursor position.
+Navigator Bridge does not read the game's internal (in-memory) paint position or
+cursor position.
 
 It calculates a fixed input sequence from the Organizer target and sends that
 sequence at configured intervals.
+
+To make moves accurate, while the two "Screen check" options in the Bridge
+window are on (both are on by default), Bridge captures only the leftmost column
+of My Designs in the FH6 window (around the yellow selection frame).
+
+  - Screen check: after RET, wait for the selection frame
+    After "Return to #001U" reopens My Designs, Bridge waits until the selection
+    frame appears and settles on #001U instead of waiting a fixed time. If it
+    does not appear within 5 seconds, Bridge stops without sending movement keys.
+
+  - Screen check: confirm and fix the position after moving (up to 2 times)
+    After moving, Bridge reads the title, creator, and date in the selection
+    frame and compares them with the target design. If they differ, it resends
+    Left / Right / Down for the difference. If the position still does not match
+    after two attempts, Bridge stops and notifies you with a window and a sound.
+    It cannot go from the lower row back to the upper row (the Up key is never
+    sent), so it also stops in that case.
+
+Text is read with the recognition built into Windows, called through Windows
+PowerShell. The languages it can read are the ones installed in Windows
+(language packs under "Language & region"). Captured images are placed in
+Bridge's data folder temporarily and deleted after reading. They are not sent
+anywhere. The titles, creators, and dates to compare against are read from the
+save data folder set in Organizer (read only). If that folder is not known, for
+example because no report has been created in Organizer yet, the position is
+not checked.
+
+If the screen cannot be captured (for example exclusive full screen), the
+selection frame is not found, or the text cannot be read, Bridge falls back to
+only sending keys at the configured intervals (the wait after RET becomes the
+longer of the configured value and 1.5 seconds).
 
 For FH6 window safety, Bridge accepts only a window whose title, after trimming
 outer spaces, exactly matches:
@@ -142,7 +173,7 @@ Before each normal movement key, Bridge verifies that the same target HWND is
 still foreground, still has the exact title, and is still owned by the FH6
 process. If any check fails, the next movement key is not sent.
 
-Because Bridge does not read back the real cursor location, dropped key input,
+When the screen check is off, or the screen cannot be read, dropped key input,
 unexpected screen state, system load, frame-rate changes, or window-switch delay
 can cause the resulting cursor position to differ from the target. Increase the
 key interval or waits if necessary and confirm the final position yourself.
@@ -160,8 +191,10 @@ Return to #001U ON:
 Before normal movement, Bridge sends one fixed Esc followed by one fixed Return
 to reopen My Designs and make the starting point easier to align.
 
-This reset is still a fixed input sequence. Bridge does not inspect the screen or
-read the actual cursor position to confirm the result.
+With "Screen check: after RET, wait for the selection frame" on, Bridge waits
+after RET until the selection frame appears on #001U. When it is off, or the
+screen cannot be read, the reset is a fixed input sequence with the configured
+waits.
 
 
 ■ First-time Organizer integration

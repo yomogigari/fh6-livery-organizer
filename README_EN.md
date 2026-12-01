@@ -366,7 +366,7 @@ FH6 save-data and game-asset structures are not controlled by this project. Game
 
 The 3D rendering of Livery Viewer for FH6 is an independent reproduction from the game files and does not exactly match the in-game appearance. It has not been verified to match the Xbox or PC game screen.
 
-Navigator Bridge does not read the actual current cursor position from FH6. If key input is dropped because of system/game load or the screen is not in the expected state, the cursor can end up at a different position. Adjust the timing settings when necessary and confirm the final state in FH6.
+Navigator Bridge does not read the cursor position from the game's memory. With “Screen check” on (the default; you can turn it off in the Bridge window), it captures only the leftmost column of My Designs in the FH6 window, waits for the selection frame after reopening My Designs, reads the title and date of the selected design with the text recognition built into Windows (through Windows PowerShell), and resends Left / Right / Down (up to twice) if the position is wrong. Captured images are not sent anywhere. If the screen cannot be captured or read, Bridge only sends keys at the set intervals; dropped key input can then leave the cursor at a different position. Adjust the timing settings when necessary and confirm the final state in FH6.
 
 When reporting a problem, do not publish private information or your actual GameSave files.
 
