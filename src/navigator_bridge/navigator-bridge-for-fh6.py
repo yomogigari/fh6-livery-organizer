@@ -77,6 +77,7 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import urllib.parse
 from pathlib import Path
@@ -231,6 +232,8 @@ BRIDGE_EN = {
     "Organizer連携の解除はWindows専用です。": "Removing the Organizer integration works only on Windows.",
     "Organizer連携を登録しました。\nLivery Organizer for FH6 のHTMLで「FH6で選択デザインへ移動」を実行すると、このBridgeへ位置を渡せます。\n\nBridge本体を別フォルダへ移動・ファイル名変更した場合は、移動後の場所から再度「連携を登録」してください。": "The Organizer integration is registered.\nUse “Move to the selected design in FH6” in the Livery Organizer for FH6 HTML report to send the position to this Bridge.\n\nIf you move or rename Bridge, run “Register integration” again from the new location.",
     "Organizer連携を登録できませんでした。\n{0}": "Could not register the Organizer integration.\n{0}",
+    "登録する Python が窓のアプリの pythonw.exe ではないため、連携を登録できません（Organizer から移動するたびに黒い窓が出ます）。\nPython: {0}\npythonw.exe のある Python（python.org などから入れた本体）か、EXE から登録してください。": "The Python to register is not a windowed pythonw.exe, so the integration cannot be registered (a black console window would appear on every move from the Organizer).\nPython: {0}\nRegister from a Python that has pythonw.exe (a full installation, such as from python.org), or from the EXE.",
+    "この Bridge は一時の場所の Python で動いているため、連携を登録できません（この Python は Bridge を閉じると消えることがあり、Organizer からの移動が動かなくなります）。\nPython: {0}\n.venv など残る場所の Python か、EXE から登録してください。": "This Bridge is running on a Python in a temporary location, so the integration cannot be registered (this Python may be deleted when Bridge closes, and moves from the Organizer would stop working).\nPython: {0}\nRegister from a Python in a lasting location, such as a .venv, or from the EXE.",
     "Organizer連携を解除できませんでした。\n{0}": "Could not remove the Organizer integration.\n{0}",
     "RET後の待ち時間": "Wait after RET",
     "RET後の待ち時間は 0～5000 ms の範囲で指定してください。": "Enter a wait after RET between 0 and 5000 ms.",
@@ -1281,12 +1284,171 @@ def protocol_handler_command() -> str:
         return f'"{packaged_executable_path()}" --uri "%1"'
 
     script = Path(__file__).resolve()
-    python_exe = Path(sys.executable).resolve()
-    if python_exe.name.lower() == "python.exe":
-        pythonw = python_exe.with_name("pythonw.exe")
-        if pythonw.exists():
-            python_exe = pythonw
-    return f'"{python_exe}" "{script}" --uri "%1"'
+    return f'"{protocol_handler_python()}" "{script}" --uri "%1"'
+
+
+PE_SUBSYSTEM_WINDOWS_GUI = 2
+
+
+def windows_pe_subsystem(path: Path) -> int | None:
+    """EXE の PE ヘッダーの subsystem（2 は窓のアプリ、3 はコンソール）。読めなければ None。"""
+    try:
+        with open(path, "rb") as handle:
+            dos = handle.read(64)
+            if len(dos) < 64 or dos[:2] != b"MZ":
+                return None
+            pe_offset = struct.unpack_from("<I", dos, 0x3C)[0]
+            handle.seek(pe_offset)
+            # PE の印（4）＋ COFF ヘッダー（20）の後が optional header。subsystem はその先頭から 68 バイト目
+            # （PE32・PE32+ で同じ位置）。
+            header = handle.read(24 + 70)
+    except OSError:
+        return None
+    if len(header) < 24 + 70 or header[:4] != b"PE\0\0":
+        return None
+    return struct.unpack_from("<H", header, 24 + 68)[0]
+
+
+def _python_candidates() -> list[Path]:
+    """登録する Python の候補（先の物ほど良い）。
+
+    venv の Scripts\\pythonw.exe は、本体の Python へ橋渡しする起動役で、uv が作った venv ではコンソールの
+    プログラム（subsystem 3）になり、起動のたびに黒い窓が出る。Bridge は標準ライブラリ（と隣の
+    src/viewer の部品）だけで動くので、本体の Python（sys._base_executable）の隣の pythonw.exe を先に選ぶ。
+    """
+    candidates: list[Path] = []
+    for executable in (getattr(sys, "_base_executable", ""), sys.executable):
+        if not executable:
+            continue
+        python_exe = Path(executable)
+        candidates.append(python_exe.with_name("pythonw.exe"))
+        candidates.append(python_exe)
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        # resolve しない：uv が入れた本体は版の小さい番号を含まない入口（cpython-3.14-…、ジャンクション）が
+        # 本当の場所（cpython-3.14.7-…）を指していて、入口のまま登録すると、uv で本体を更新しても登録が切れない。
+        candidate = Path(os.path.abspath(str(candidate)))
+        key = os.path.normcase(str(candidate))
+        if key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+    return unique
+
+
+def protocol_handler_python() -> Path:
+    """Python のまま動いているときに登録する Python。
+
+    候補（_python_candidates）のうち、在って窓のアプリ（subsystem 2）の物を選ぶ。無ければ最初に在る物
+    （登録の前の確かめ ensure_protocol_handler_is_lasting で止める）。
+    """
+    existing = [candidate for candidate in _python_candidates() if candidate.is_file()]
+    for candidate in existing:
+        if windows_pe_subsystem(candidate) == PE_SUBSYSTEM_WINDOWS_GUI:
+            return candidate
+    if existing:
+        return existing[0]
+    return Path(sys.executable).resolve()
+
+
+def _path_parts_casefold(path: Path) -> tuple[str, ...]:
+    return tuple(part.casefold().rstrip("\\/") for part in Path(os.path.abspath(str(path))).parts)
+
+
+def _path_is_under(path: Path, root: Path) -> bool:
+    """path が root の下（root 自体を含む）にあるか。Windows に合わせて大文字・小文字を区別しない。"""
+    parts = _path_parts_casefold(path)
+    root_parts = _path_parts_casefold(root)
+    return bool(root_parts) and parts[: len(root_parts)] == root_parts
+
+
+def temporary_location_roots() -> list[tuple[str, Path]]:
+    """消えることのある一時の場所の一覧（uv のキャッシュ・一時フォルダー）。
+
+    - uv のキャッシュ（UV_CACHE_DIR、無ければ %LOCALAPPDATA%\\uv\\cache）：``uv run --with`` などが作る使い捨ての
+      環境（builds-v0\\.tmp* など）が入り、uv が使い終わりに消す・``uv cache clean`` で消える。
+      uv が入れた Python 本体（%APPDATA%\\uv\\python）と uv tool の環境（%APPDATA%\\uv\\tools）はキャッシュの外なので含めない。
+    - 一時フォルダー（%TEMP%・%TMP%・tempfile.gettempdir()）：pip の build isolation の環境（pip-build-env-*）などが入る。
+    """
+    roots: list[tuple[str, Path]] = []
+    uv_cache = os.environ.get("UV_CACHE_DIR", "").strip()
+    if uv_cache:
+        roots.append(("uv-cache", Path(uv_cache)))
+    local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
+    if local_appdata:
+        roots.append(("uv-cache", Path(local_appdata) / "uv" / "cache"))
+    for name in ("TEMP", "TMP"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            roots.append(("temp", Path(value)))
+    try:
+        roots.append(("temp", Path(tempfile.gettempdir())))
+    except Exception:
+        pass
+    unique: list[tuple[str, Path]] = []
+    seen: set[tuple[str, ...]] = set()
+    for kind, root in roots:
+        key = _path_parts_casefold(root)
+        if key and key not in seen:
+            seen.add(key)
+            unique.append((kind, root))
+    return unique
+
+
+def temporary_python_location(python_exe: Path) -> str:
+    """python_exe が一時の場所にあれば、その場所の種類（uv-cache・temp・pip-build-env）を返す。残る場所なら空。
+
+    実体の場所（resolve）と、見かけの場所の両方で調べる（ジャンクション越しでも見逃さない）。
+    """
+    candidates = [Path(python_exe)]
+    try:
+        candidates.append(Path(python_exe).resolve())
+    except OSError:
+        pass
+    for candidate in candidates:
+        parts = _path_parts_casefold(candidate)
+        # 環境変数を変えて動かしていても、uv のキャッシュの形（…\uv\cache\…）と pip の build 環境の名前で分かるようにする
+        for index in range(len(parts) - 1):
+            if parts[index] == "uv" and parts[index + 1] == "cache":
+                return "uv-cache"
+        if any(part.startswith("pip-build-env-") for part in parts):
+            return "pip-build-env"
+        for kind, root in temporary_location_roots():
+            if _path_is_under(candidate, root):
+                return kind
+    return ""
+
+
+class TemporaryPythonError(RuntimeError):
+    """一時の場所の Python で動いているため、連携を登録できない。"""
+
+
+class ConsolePythonError(RuntimeError):
+    """登録する Python が窓のアプリ（subsystem 2）でないため、連携を登録できない。"""
+
+
+def ensure_protocol_handler_is_lasting() -> None:
+    """登録する起動の命令が、黒い窓を出さず、Bridge を閉じた後も残る物か確かめる。
+
+    EXE（Nuitka など）は EXE の場所を登録するので調べない。Python のまま動いているときだけ、登録する Python が
+    (1) 窓のアプリ（PE の subsystem 2）であること（違えば ConsolePythonError）、
+    (2) 一時の場所（uv のキャッシュ・一時フォルダー）に無いこと（あれば TemporaryPythonError）を確かめる。
+    """
+    if running_as_packaged_executable():
+        return
+    python_exe = protocol_handler_python()
+    if windows_pe_subsystem(python_exe) != PE_SUBSYSTEM_WINDOWS_GUI:
+        raise ConsolePythonError(
+            _("登録する Python が窓のアプリの pythonw.exe ではないため、連携を登録できません（Organizer から移動するたびに黒い窓が出ます）。\n"
+              "Python: {0}\n"
+              "pythonw.exe のある Python（python.org などから入れた本体）か、EXE から登録してください。").format(python_exe)
+        )
+    if temporary_python_location(python_exe):
+        raise TemporaryPythonError(
+            _("この Bridge は一時の場所の Python で動いているため、連携を登録できません（この Python は Bridge を閉じると消えることがあり、Organizer からの移動が動かなくなります）。\n"
+              "Python: {0}\n"
+              ".venv など残る場所の Python か、EXE から登録してください。").format(python_exe)
+        )
 
 
 def protocol_root_for_scheme(scheme: str) -> str:
@@ -1377,13 +1539,17 @@ def run_integration_command(unregister: bool) -> int:
             _cli_write(f"command: {protocol_handler_command()}")
         return 0
     except Exception as exc:  # noqa: BLE001  失敗は理由を書いて 1 を返す
-        _cli_write(f"error: {exc}")
+        # Organizer は「error」を含む最後の行を結果として見せるので、理由を 1 行にまとめる
+        _cli_write("error: " + " ".join(line.strip() for line in str(exc).splitlines() if line.strip()))
         return 1
 
 
 def register_protocol() -> None:
     if not IS_WINDOWS or winreg is None:
         raise RuntimeError(_("Organizer連携の登録はWindows専用です。"))
+    # 一時の場所の Python を登録すると、その Python が消えた後は Organizer からの移動が動かない（画面の「連携を登録」と
+    # --register-integration の両方がここを通る）。
+    ensure_protocol_handler_is_lasting()
     command = protocol_handler_command()
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, PROTOCOL_ROOT) as key:
         winreg.SetValueEx(key, None, 0, winreg.REG_SZ, f"URL:{APP_NAME} Protocol")
