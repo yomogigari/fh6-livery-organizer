@@ -316,7 +316,7 @@ uv run src\organizer\livery-organizer-for-fh6.py
 uv run src\navigator_bridge\navigator-bridge-for-fh6.py
 ```
 
-Navigator Bridge can also be started without a console window from `src\navigator_bridge\start-navigator-bridge-quiet.vbs` (requires `uv`). To use a Bridge running from source with Organizer, start that Bridge by itself and run **Register integration**.
+Navigator Bridge can also be started without a console window from `src\navigator_bridge\start-navigator-bridge-quiet.vbs` (requires `uv`). To use a Bridge running from source with Organizer, start that Bridge by itself and run **Register integration**. The registration stores the `pythonw.exe` of the base Python that runs Bridge (not the virtual environment launcher, so no console window appears). Bridge cannot be registered from a Python in a temporary folder or in the uv cache, or from a Python without a usable `pythonw.exe` (Bridge shows the reason).
 
 Livery Viewer for FH6 uses `uv` and Python 3.12. Run `src\viewer\start-viewer-gui.cmd` (or `start-viewer-gui-quiet.vbs` to start without a console window) to open the Viewer settings window. On first launch, `uv` downloads the required Python packages (Pillow, numpy, psutil, and pywebview). A Viewer running from source does not have the speed-up component (DLL), so it takes longer to show a car than the release version. See [src/viewer/README.md](src/viewer/README.md) (Japanese) for details.
 

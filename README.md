@@ -340,7 +340,7 @@ uv run src\organizer\livery-organizer-for-fh6.py
 uv run src\navigator_bridge\navigator-bridge-for-fh6.py
 ```
 
-Navigator Bridgeは、`src\navigator_bridge\start-navigator-bridge-quiet.vbs` から黒い窓を出さずに起動することもできます（uvが必要です）。ソースから動かすBridgeをOrganizerから使う場合は、そのBridgeを単独起動して「連携を登録」を行ってください。
+Navigator Bridgeは、`src\navigator_bridge\start-navigator-bridge-quiet.vbs` から黒い窓を出さずに起動することもできます（uvが必要です）。ソースから動かすBridgeをOrganizerから使う場合は、そのBridgeを単独起動して「連携を登録」を行ってください。登録には、Bridgeを動かしているPythonの本体の `pythonw.exe`（仮想環境の起動役ではなく、黒い窓を出さない物）が保存されます。一時フォルダーやuvのキャッシュの中にあるPython、`pythonw.exe` を使えないPythonからは登録できません（理由を表示します）。
 
 Livery Viewer for FH6 は、uvとPython 3.12を使います。`src\viewer\start-viewer-gui.cmd`（黒い窓を出さない場合は `start-viewer-gui-quiet.vbs`）を実行すると、Viewerの設定画面が開きます。初回は、uvが必要なPythonのパッケージ（Pillow・numpy・psutil・pywebview）を取得します。ソースから動かすViewerには速くする部品（DLL）が無いので、配布版より表示までの時間が長くなります。詳しくは [src/viewer/README.md](src/viewer/README.md) を参照してください。
 
