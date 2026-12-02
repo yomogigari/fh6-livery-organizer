@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import struct
 import tempfile
@@ -247,9 +248,13 @@ class VinylMoveFlowTests(unittest.TestCase):
             self.headless(game, 6, verify_position=False)
         self.assertEqual(game.sent, [])
 
+    def test_reopen_is_not_read_again_by_default(self):
+        self.assertFalse(BRIDGE.VINYL_GROUPS_SCREEN.confirm_origin_text)
+
     def test_stops_before_moving_when_reopen_keeps_the_old_position(self):
         game = VinylGame(self.entries, 4, ret_keeps_position=True)
-        with self.assertRaises(BRIDGE.PositionCheckError) as caught:
+        checking = dataclasses.replace(BRIDGE.VINYL_GROUPS_SCREEN, confirm_origin_text=True)
+        with mock.patch.dict(BRIDGE.SCREEN_PROFILES, {"vinyl-groups": checking}),                 self.assertRaises(BRIDGE.PositionCheckError) as caught:
             self.headless(game, 6)
         self.assertEqual(game.sent, ["ESC", "RET"])
         self.assertIn("#5", str(caught.exception))

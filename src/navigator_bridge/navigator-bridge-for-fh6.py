@@ -2019,8 +2019,9 @@ VINYL_GROUPS_SCREEN = ScreenProfile(
     frame_color=FrameColor(red_min=120, green_min=180, blue_max=110),  # 要合わせ（黄緑）
     # 合わせる前の値で、開き直した後に #1 へ戻るかも分かっていないので、画面で確かめられないときはキーを送らない
     require_screen=True,
-    # 開き直した後に #1 へ戻るかを、題名で確かめる（戻らなければ移動のキーを送らずに止める）
-    confirm_origin_text=True,
+    # 開き直した後は #1 へ戻ると、本物の FH6 で確かめた（2026-12-02）。題名を読む段は待ちが延びるので行わない。
+    # 戻らない作りに変わったときは True にすると、題名で確かめ、#1 でなければ移動のキーを送らずに止める。
+    confirm_origin_text=False,
 )
 SCREEN_PROFILES = {profile.key: profile for profile in (MY_DESIGNS_SCREEN, VINYL_GROUPS_SCREEN)}
 
