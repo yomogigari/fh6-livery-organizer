@@ -1,7 +1,7 @@
-Livery Organizer for FH6 v0.7.0 Preview
+Livery Organizer for FH6 v0.8.0 Preview
 =======================================
 
-公開日: 2026-11-30
+公開日: 2026-12-03
 
 Livery Organizer for FH6 は、PC版 Forza Horizon 6 でダウンロードした
 ペイント（Livery）を、ローカル環境で一覧化・検索・整理するためのツールです。
@@ -14,35 +14,40 @@ Livery Organizer for FH6 は、PC版 Forza Horizon 6 でダウンロードした
   レポートのペイントを、FH6の車体に貼った3Dで表示します。v0.5.0から同梱しています。
 ・Navigator Bridge for FH6（任意）
   Organizerで選んだペイントの位置まで、FH6「マイデザイン」のカーソルを移動します。
+  Viewerで選んだバイナルグループの位置へ、「マイバイナルグループ」でも移動します。
 
 このリリースはプレビュー版です。
 
-v0.7.0では、Organizerに「作成者のまとめ」を追加しました。名前が変わった作成者の
-名前を結び付けると、レポートの作成者の一覧・絞り込み・検索で1人として数え、カードには
-「代表名（旧名：…）」と出します。類似候補で、作成者が違うのに中身が近い組を
-「同じ作成者かもしれない候補」として出します（押したときだけ結び付けます）。
-レポートの生成も速くしました（結果は前と同じです）。
-
-Livery Viewer for FH6 では、v0.6.0でどの車でも出ていなかった部品の選択肢（バンパー・
-ボンネット・サイドスカート・リアウイングなど）を直し、同じ車種の次のペイントでも
-「車体・部品」の選択を引き継ぐようにしました。工場出荷色（メーカーの純正色）を
-Xbox版の見え方に近づけ、初めて開く車の表示を速くしました。
+v0.8.0では、Livery Viewer for FH6 に「バイナルグループを見る」を追加しました。
+設定画面から、保存のデータのバイナルグループを一覧にし、選んだ1件を平らな絵として見ます。
+FH6の順の並び・FH6での位置・似ている候補・使っていそうなペイント・図形の内訳を出し、
+「FH6で移動」で、Navigator BridgeがFH6「マイバイナルグループ」の画面の位置へ移動します。
+3Dプレビューの画面・設定画面・バイナルグループの画面には、右上の「?」で短いヘルプを出します。
 Livery Viewer for FH6 の表示は、ゲーム内の見た目と完全には一致しません。
 
-3つのツールは、そろって v0.7.0 です。言語・表示テーマ（システム設定 / ライト / ダーク）・
-FH6本体とGameSaveのフォルダーなどの設定を共有します。Navigator Bridgeの動きは v0.6.0 と同じです。
+Navigator Bridgeは、FH6の画面を見て、RETの後に選択の枠が出るまで待ち、移動の後に
+位置を確かめて直すようになりました（初期値は入。撮った画像は保存も送信もしません）。
+Organizerでは、同じ作成者が出し直したペイントに「更新版あり」「これが最新」の札を出し、
+作成者のまとめで、Bridgeが画面で読んだ今の名前を候補に出します。
+OrganizerとNavigator Bridgeでは、言語を選ぶとその場で画面の言葉が変わります。
+
+3つのツールは、そろって v0.8.0 です。言語・表示テーマ（システム設定 / ライト / ダーク）・
+FH6本体とGameSaveのフォルダーなどの設定を共有します。
+Navigator Bridge と Livery Viewer for FH6 は、同じ版で使ってください。v0.7.0以前の
+Navigator Bridgeは、Viewerの「FH6で移動」（マイバイナルグループ）の頼みを、マイデザインの
+移動として扱ってしまいます。3つのツールをまとめて入れ替えてください。
 
 配布ZIPには、EXEとEXEの動作に必要なファイルだけを含めます。Python版（pythonフォルダー）は
 含めません。ソースコードはGitHubのリポジトリで公開しています。
 
-同梱車両メタデータは、v0.6.0と同じ 2026-11更新・667車種・package revision 4 です。
+同梱車両メタデータは、v0.7.0と同じ 2026-11更新・667車種・package revision 4 です。
 詳しい変更内容は、同梱の CHANGELOG.md を参照してください。
 
 
 ■ 配布ファイル
 
-配布ZIP（Livery-Organizer-for-FH6-v0.7.0-preview.zip）を展開すると、
-版の名前のフォルダー（Livery-Organizer-for-FH6-v0.7.0-preview）の中に次のファイルがあります。
+配布ZIP（Livery-Organizer-for-FH6-v0.8.0-preview.zip）を展開すると、
+版の名前のフォルダー（Livery-Organizer-for-FH6-v0.8.0-preview）の中に次のファイルがあります。
 
 Livery-Organizer-for-FH6.exe
 Navigator-Bridge-for-FH6.exe
@@ -74,7 +79,8 @@ Windows EXEを自分でビルドするためのBuild Kitや詳細なビルド手
 
 Organizer・Viewer・Navigator Bridgeの利用者向け表示は、日本語と英語に対応しています。
 言語と表示テーマ（システム設定 / ライト / ダーク）は3つのツールで共有します。
-言語の変更は、OrganizerとNavigator Bridgeでは次回起動時から、Viewerの設定画面では選んだときに反映されます。
+言語の変更は、Organizer・Navigator Bridge・Viewerの設定画面で、選んだときにその場で反映されます
+（Organizerのレポートの作成中・Navigator Bridgeの移動中は、終わってから反映されます）。
 3Dプレビューの画面は、共有の言語の設定ではなく、画面の右上の「表示の調整」の中の「言語」で
 切り替えます。選んだ言語は、次に開いたときも使います（まだ選んでいないときは、Windowsの表示言語で始まり、
 日本語でなければ英語）。3Dプレビューの画面の配色は、暗い色だけです。
@@ -567,7 +573,7 @@ https://yomogigari.github.io/fh6-livery-organizer/fh6-livery-organizer-demo.html
 デモは公開用のダミーデータを使用しています。
 実際のGameSave、作成者、タイトル、説明、サムネイル等は公開デモへ使用しません。
 安全のため、デモではNavigator Bridgeの起動とFH6へのキー入力を無効にしています。
-3Dプレビュー（Livery Viewer for FH6）は、デモでは使えません。デモの画面は、v0.7.0で生成したものです。
+3Dプレビュー（Livery Viewer for FH6）は、デモでは使えません。デモの画面は、v0.8.0で生成したものです。
 
 
 ■ 困ったときは（Livery Viewer for FH6）

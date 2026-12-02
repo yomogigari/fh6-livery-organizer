@@ -1,7 +1,7 @@
-Livery Organizer for FH6 v0.7.0 Preview
+Livery Organizer for FH6 v0.8.0 Preview
 =======================================
 
-Release date: 2026-11-30
+Release date: 2026-12-03
 
 Livery Organizer for FH6 is a Windows tool for listing, searching, and organizing
 paint designs (liveries) downloaded in the PC version of Forza Horizon 6.
@@ -14,40 +14,46 @@ This distribution contains three tools:
   Shows a report's livery in 3D on the FH6 car body. Bundled since v0.5.0.
 - Navigator Bridge for FH6 (optional)
   Moves the FH6 My Designs cursor to a livery position selected in Organizer.
+  It also moves in My Vinyl Groups to a vinyl group selected in the Viewer.
 
 This release is a preview version.
 
-In v0.7.0, Organizer adds Creator links. Link the names of a creator who
-changed their name, and the report counts them as one creator in the creator
-list, filters, and search, and cards show "Representative (formerly: ...)".
-Pairs of liveries with different creators but close content are listed as
-"Possibly the same creator" (they are linked only when you choose to). Report
-generation is also faster (the results are the same).
+In v0.8.0, Livery Viewer for FH6 adds View vinyl groups. From the settings
+window, it lists the vinyl groups in your save data and shows the selected one
+as a flat picture. It shows the FH6 order, the position in FH6, similar groups,
+liveries that probably use the group, and the shape breakdown, and "Move in
+FH6" has Navigator Bridge move to the group in FH6's My Vinyl Groups screen.
+The "?" button at the top right of the 3D preview, the settings window, and the
+vinyl group window shows short help. The rendering of Livery Viewer for FH6
+does not exactly match the in-game appearance.
 
-Livery Viewer for FH6 fixes the part choices (bumpers, hood, side skirts, rear
-wing, and more) that did not appear for any car in v0.6.0, and keeps the
-"Body & parts" selection for the next livery of the same car. Factory colors
-(the manufacturer's paint) look closer to the Xbox version, and a car opened for
-the first time is shown faster. The rendering of Livery Viewer for FH6 does not
-exactly match the in-game appearance.
+Navigator Bridge now watches the FH6 screen: after RET it waits for the
+selection frame, and after a move it checks the position and fixes it (on by
+default; captured images are neither saved nor sent). Organizer marks liveries
+that the same creator published again ("Newer version exists" / "Latest
+version"), and Creator links offers the current name Bridge read on the screen
+as a candidate. In Organizer and Navigator Bridge, choosing a language changes
+the screen immediately.
 
-All three tools are v0.7.0. They share settings such as the language, theme
+All three tools are v0.8.0. They share settings such as the language, theme
 (Follow system / Light / Dark), and the FH6 installation and GameSave folders.
-Navigator Bridge works the same as in v0.6.0.
+Use Navigator Bridge and Livery Viewer for FH6 of the same version. Navigator
+Bridge (v0.7.0 and earlier) treats the Viewer's "Move in FH6" request (My Vinyl
+Groups) as a My Designs move. Replace the three tools together.
 
 The release ZIP contains only the EXEs and the files they need to run. The Python
 version (python folder) is not included. The source code is published in the
 GitHub repository.
 
-The bundled vehicle metadata is the same as in v0.6.0: the 2026-11 update with
+The bundled vehicle metadata is the same as in v0.7.0: the 2026-11 update with
 667 vehicles and metadata package revision 4. See the bundled CHANGELOG.md
 (Japanese) for the detailed change history.
 
 
 ■ Release files
 
-Extracting the release ZIP (Livery-Organizer-for-FH6-v0.7.0-preview.zip) creates
-a folder named after the version (Livery-Organizer-for-FH6-v0.7.0-preview) that
+Extracting the release ZIP (Livery-Organizer-for-FH6-v0.8.0-preview.zip) creates
+a folder named after the version (Livery-Organizer-for-FH6-v0.8.0-preview) that
 contains the following files:
 
 Livery-Organizer-for-FH6.exe
@@ -82,8 +88,9 @@ included in the distribution or in the repository.
 
 The user-facing UI of Organizer, Viewer, and Navigator Bridge supports Japanese
 and English. The language and theme (Follow system / Light / Dark) are shared by
-the three tools. A language change takes effect on the next launch in Organizer
-and Navigator Bridge, and immediately in the Viewer settings window.
+the three tools. A language change takes effect immediately in Organizer,
+Navigator Bridge, and the Viewer settings window (while Organizer is creating
+a report or Navigator Bridge is moving, it takes effect when that finishes).
 The 3D preview screen does not use the shared language setting. Switch it with
 "Language" in "Display" at the top right of the screen; the chosen language is
 used again the next time (until you choose one, it starts in the Windows display
@@ -592,7 +599,7 @@ https://yomogigari.github.io/fh6-livery-organizer/fh6-livery-organizer-demo.html
 
 The public demo uses anonymized/dummy data and disables launching Navigator Bridge
 and sending keys to FH6. The 3D preview (Livery Viewer for FH6) is not available
-in the demo. The demo was generated with v0.7.0.
+in the demo. The demo was generated with v0.8.0.
 
 
 ■ Troubleshooting (Livery Viewer for FH6)

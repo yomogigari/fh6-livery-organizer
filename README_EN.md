@@ -12,33 +12,42 @@ This repository and the release package contain three tools:
 | --- | --- |
 | **Livery Organizer for FH6** (main tool) | Lists, searches, and organizes downloaded liveries and generates HTML / Excel reports. |
 | **Livery Viewer for FH6** (optional) | Shows a report's livery in 3D on the FH6 car body. Bundled starting with v0.5.0. |
-| **Navigator Bridge for FH6** (optional) | Moves the FH6 My Designs cursor to a livery position selected in Organizer. |
+| **Navigator Bridge for FH6** (optional) | Moves the FH6 My Designs cursor to a livery position selected in Organizer. It also moves in My Vinyl Groups to a vinyl group selected in the Viewer. |
 
-**v0.7.0 Preview** (release date 2026-11-30) adds **Creator links** to Organizer, which treats a creator who changed their name as one person, and makes report generation faster. **Livery Viewer for FH6** fixes the part choices that did not appear in v0.6.0, makes factory colors look closer to the Xbox version, and shows a car opened for the first time faster.
+**v0.8.0 Preview** (release date 2026-12-03) adds **View vinyl groups** to **Livery Viewer for FH6**, which lists your saved vinyl groups and shows one as a flat picture, and lets **Navigator Bridge for FH6** move to a vinyl group in FH6's My Vinyl Groups. Navigator Bridge now watches the FH6 screen to wait and checks the position after a move. Organizer adds marks for liveries that the same creator published again.
 
 > [!IMPORTANT]
 > This is a Preview release. FH6's internal save-data and asset formats are not public specifications, and some parsing behavior is based on observations from real data. The 3D rendering of Livery Viewer for FH6 does not exactly match the in-game appearance.
 
-## What's new in v0.7.0 Preview
+## What's new in v0.8.0 Preview
 
-### Livery Organizer for FH6: creator links and speed
+> [!IMPORTANT]
+> **Use Navigator Bridge for FH6 and Livery Viewer for FH6 of the same version (v0.8.0).** An older Navigator Bridge (v0.7.0 and earlier) treats the Viewer's **Move in FH6** request (My Vinyl Groups) as a My Designs move. Replace the three tools together.
 
-- **Creator links** is added to the main window to treat a creator who changed their name as one person. Select the names of the same person in the creator list and link them; the report then counts them as one creator in the creator list, the creator count, filters, search (`c:` also matches the former names), and creator colors.
-- The representative name is chosen automatically: the current name Navigator Bridge read on the FH6 screen if the group has one, otherwise the creator name of the linked livery with the newest download time. Cards show "Representative (formerly: …)", and the original creator names are kept (CSV and Excel gain a last column, the representative creator).
-- Under the similar candidate reason "similar paint content", pairs with different creators but close content are listed as **Possibly the same creator**. They are linked only when you choose to (never automatically).
-- Report generation is faster (the results are the same). With 999 liveries on the development PC: the Python version goes from about 81 to about 26 seconds without the cache and from about 14 to about 6 seconds with it, and the EXE's first run goes from about 53 to about 29 seconds.
+### Livery Viewer for FH6: vinyl groups and help
 
-### Livery Viewer for FH6: part choices, factory colors, and speed
+- **View vinyl groups** in the settings window lists the vinyl groups in your save data and shows the selected one as a flat picture (drawn the same way as livery designs). The list starts in **FH6 order** (the same order as My Vinyl Groups in the game) and shows the position in FH6 such as `#3 / #2U`. It can also show a horizontal list that looks like the game.
+- It shows similar vinyl groups (70% or more of the content is the same), liveries that probably use the vinyl group (**Preview** opens the 3D view), and the shape breakdown with a weight estimate. You can save the picture as a PNG with a transparent background.
+- **Move in FH6** (the `F` key) above the picture has Navigator Bridge move to the position in FH6's My Vinyl Groups screen.
+- The **?** button at the top right of the 3D preview, the settings window, and the vinyl group window (or the `?` key) shows short help.
+- For a car with no selectable body kits or parts, **Body & parts** now says so. A car opened for the first time is complete sooner.
 
-- Fixed the part choices in **Body & parts** (bumpers, hood, side skirts, rear wing, and more) not appearing for any car in v0.6.0.
-- Opening the next livery of the same car keeps the **Body & parts** selection. The part list changes with the body kit, and parts that the body kit decides are not drawn on top of each other.
-- Factory colors (the manufacturer's paint) are drawn in two layers from the original values, a diffuse layer and a reflective (metallic) layer, to look closer to the Xbox version. Material values are now read correctly for every material.
-- A car opened for the first time is shown faster (on the development PC, the average over five cars went from about 3.4 to about 2.8 seconds), and the body shapes in `preview-cache` are packed tighter (about 7-9% smaller).
-- Fixed the failure message for saving the six-view images closing right away, and translated the remaining Japanese messages in the English screens.
+### Navigator Bridge for FH6: watching the screen and checking the position
+
+- After `RET`, Bridge waits for the selection frame to appear on the FH6 screen instead of a fixed time. After a move, it reads the title, creator, and date of the selected tile, compares them with the target, and resends keys if they differ (up to twice). Both checks are on by default and can be turned off in the Bridge window. Captured images are neither saved nor sent.
+- Bridge moves to a vinyl group in FH6's My Vinyl Groups screen from Livery Viewer for FH6.
+- Bridge records the creator's current name read on the screen, and Organizer's Creator links uses it as a candidate.
+
+### Livery Organizer for FH6: newer versions, Creator links, and language
+
+- Liveries that the same creator published again get **Newer version exists** / **Latest version** marks. A filter for these groups and a bulk action that marks the shown older versions as delete candidates (undoable) are added.
+- Creator links offers the current name Navigator Bridge read on the FH6 screen as a candidate and prefers it as the representative name.
+- In Organizer and Navigator Bridge, choosing a language changes the screen immediately without restarting.
+- The report help and the first-use guide now describe Bridge's screen check and Creator links.
 
 ### Version number
 
-Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.7.0** (since v0.5.0, the three tools share the same version number). Navigator Bridge works the same as in v0.6.0. The bundled vehicle metadata is the same as in v0.6.0: **2026-11 update / 667 vehicles / package revision 4**.
+Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.8.0** (since v0.5.0, the three tools share the same version number). The bundled vehicle metadata is the same as in v0.7.0: **2026-11 update / 667 vehicles / package revision 4**.
 
 See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the detailed change history.
 
@@ -50,6 +59,7 @@ See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the 
 - Excel output with thumbnails
 - Search, filtering, and sorting by vehicle, manufacturer, creator, year, title, and other fields
 - 3D view of a livery applied to the car body from each report card (Livery Viewer for FH6)
+- A list of your saved vinyl groups shown as flat pictures, with similar groups and liveries that probably use them (View vinyl groups in Livery Viewer for FH6)
 - Japanese and English Organizer GUI / Viewer / Navigator Bridge / generated HTML / Excel output
 - Language, theme (Follow system / Light / Dark), and folder settings shared by the three tools
 - `/` shortcut to focus the search field and `?` shortcut to open Help
@@ -85,6 +95,8 @@ The creation-method audit score checks five structural/statistical signals in sa
 3. Click "Preview". The Viewer window shows the car with that livery. If the browser asks whether to open an external application, allow it. Clicking another livery switches the view in the same window.
 
 You can also choose a `Livery_*` folder in the Viewer settings window. From the preview screen, you can save the current view or a six-direction image as JPEG / PNG (the title, creator, upload date, and capture time are added below the image; the creator and upload date are included when the livery is opened from an Organizer report).
+
+**View vinyl groups** in the settings window lists the vinyl groups in your save data (groups of shapes that can be applied to a livery) and shows the selected one as a flat picture. It shows the FH6 order, the position in FH6, similar groups, liveries that probably use the group, and the shape breakdown, and **Move in FH6** has Navigator Bridge move to the group in FH6's My Vinyl Groups. The save data and the game data are only read. See "バイナルグループを見る" (Japanese) in [src/viewer/README.md](src/viewer/README.md) for details. The **?** button at the top right of the 3D preview, the settings window, and the vinyl group window (or the `?` key) shows short help.
 
 The Windows integration registration stores the Viewer's **absolute path**. If you move the Viewer folder, run "Register Organizer integration" again from the moved Viewer. Before removing the Viewer, run "Remove Organizer integration" in the settings window.
 
@@ -205,10 +217,10 @@ It also does not inspect the FH6 screen with image recognition, read the game's 
 
 ## Release package
 
-GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v0.7.0-preview.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
+GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v0.8.0-preview.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
 
 ```text
-Livery-Organizer-for-FH6-v0.7.0-preview\
+Livery-Organizer-for-FH6-v0.8.0-preview\
   Livery-Organizer-for-FH6.exe
   Navigator-Bridge-for-FH6.exe
   Livery-Viewer-for-FH6\
@@ -269,7 +281,7 @@ A public demo generated from anonymized/dummy data is available here:
 
 https://yomogigari.github.io/fh6-livery-organizer/fh6-livery-organizer-demo.html
 
-For safety, the public demo disables launching Navigator Bridge and sending keys to FH6. The 3D preview (Livery Viewer for FH6) is not available in the public demo. The demo was generated with v0.7.0.
+For safety, the public demo disables launching Navigator Bridge and sending keys to FH6. The 3D preview (Livery Viewer for FH6) is not available in the public demo. The demo was generated with v0.8.0.
 
 ## Supported environment
 
@@ -371,7 +383,7 @@ Navigator Bridge does not read the cursor position from the game's memory. With 
 
 When the check after a move reads a creator on the tile (the current gamertag on the FH6 screen) that differs from the name in the save data, Bridge counts “save-data name → screen name” in `navigator-bridge-creator-sightings.json`, in the same folder as the navigation settings. Names that look like misread text (`I` and `1`, `O` and `0`, and so on) are not counted. Creator Links in the Organizer offers only pairs read at least twice as candidates and never links them automatically.
 
-The **Move in FH6** button (or the `F` key) in the Vinyl Groups tool of Livery Viewer for FH6 moves to the selected vinyl group in FH6's My Vinyl Groups screen. The order is read from the vinyl groups in the save data (read only). The screen-reading values for My Vinyl Groups (frame position and color) have not yet been tuned against the real game. Therefore, in My Vinyl Groups, Bridge stops without sending any key when it cannot see the selection frame, and it also stops without sending movement keys when the selection is not on #1 after reopening with `Esc` → `Return`. The keys are the same as for My Designs (Left, Right, Down, and the fixed `Esc` / `Return`).
+The **Move in FH6** button (or the `F` key) in the Vinyl Groups tool of Livery Viewer for FH6 moves to the selected vinyl group in FH6's My Vinyl Groups screen. The order is read from the vinyl groups in the save data (read only). The screen-reading values for My Vinyl Groups (frame position and color) have not yet been tuned against the real game. Therefore, in My Vinyl Groups, Bridge stops without sending any key when it cannot see the selection frame (reopening with `Esc` → `Return` returns the selection to #1; this was checked in the real game). The keys are the same as for My Designs (Left, Right, Down, and the fixed `Esc` / `Return`).
 
 When reporting a problem, do not publish private information or your actual GameSave files.
 

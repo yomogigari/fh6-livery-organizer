@@ -1,16 +1,24 @@
-Navigator Bridge for FH6 v0.7.0
+Navigator Bridge for FH6 v0.8.0
 ===============================
-Release date: 2026-11-30
+Release date: 2026-12-03
 
-Navigator Bridge for FH6 v0.7.0 keeps the same version number as Livery
-Organizer for FH6 and Livery Viewer for FH6. It works the same as v0.5.0 (the
-three tools have shared one version number since v0.5.0; the release before
-v0.5.0 was v0.0.28).
+Navigator Bridge for FH6 v0.8.0 shares the version number with Livery
+Organizer for FH6 and Livery Viewer for FH6 (the three tools have shared one
+version number since v0.5.0; the release before v0.5.0 was v0.0.28). Use it
+with Livery Viewer for FH6 of the same version. Bridge (v0.7.0 and earlier)
+treats the Viewer's "Move in FH6" request (My Vinyl Groups) as a My Designs
+move.
+
+v0.8.0 adds the screen check: Bridge watches the FH6 screen, waits after RET
+until the selection frame appears, and checks and fixes the position after a
+move. It also moves to a vinyl group in FH6's My Vinyl Groups from View vinyl
+groups in Livery Viewer for FH6.
 
 Bridge shares the language and theme (Follow system / Light / Dark) settings
 with Livery Organizer for FH6 and Livery Viewer for FH6, and lets you switch the
 UI language (Japanese / English) and theme (since v0.5.0). A language change
-takes effect on the next launch. For new installs, the default Wait after RET is
+takes effect immediately (during a move, when the move finishes; since v0.8.0).
+For new installs, the default Wait after RET is
 1000 ms (since v0.5.0; it was 800 ms). FH6 window targeting (the exact
 "Forza Horizon 6" title, the forzahorizon6.exe owning process, and revalidation
 immediately before every normal movement key) is unchanged from v0.0.28.
@@ -213,8 +221,6 @@ Open My Vinyl Groups in FH6 first and select any group.
     Designs, Bridge therefore stops without sending keys when:
       - it cannot find the selection frame on the screen (no key is sent)
       - "confirm and fix the position after moving" is off (no key is sent)
-      - after ESC -> RET of "Return to #001U", the selection is not on #1
-        (no movement key is sent)
       - it cannot confirm the position after moving (window and sound alert)
   - The keys are the same as for My Designs (Left, Right, Down, and the fixed
     ESC / RET).
@@ -284,9 +290,9 @@ If an EXE is replaced by a newer version at the same folder and filename, the
 absolute path does not change and registration normally does not need to be
 repeated.
 
-Example: the v0.7.0 release ZIP (Livery-Organizer-for-FH6-v0.7.0-preview.zip)
+Example: the v0.8.0 release ZIP (Livery-Organizer-for-FH6-v0.8.0-preview.zip)
 extracts into a folder named after the version
-(Livery-Organizer-for-FH6-v0.7.0-preview\), and Bridge is inside that folder.
+(Livery-Organizer-for-FH6-v0.8.0-preview\), and Bridge is inside that folder.
 The folder name changes with each version from v0.5.0 on, and release ZIPs up to
 v0.4.62 did not have this folder, so Bridge's path changes even
 if you extract the new ZIP to the same place as before. Start
