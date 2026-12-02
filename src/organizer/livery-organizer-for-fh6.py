@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Livery Organizer for FH6 v0.7.0
+Livery Organizer for FH6 v0.8.0
 ====================================
 
 非公式・非営利のファンメイド整理支援ツールです。
@@ -175,7 +175,7 @@ THEME_CODES = ("system", "light", "dark")
 
 
 APP_NAME = "Livery Organizer for FH6"
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 DEFAULT_REPORT_DIR_NAME = "Livery-Organizer-for-FH6"
 LEGACY_REPORT_DIR_RE = re.compile(r"FH6-Livery-Report(?:-v\d+)?", re.IGNORECASE)
