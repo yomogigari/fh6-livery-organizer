@@ -245,6 +245,15 @@ class OrganizerTextWrapTests(unittest.TestCase):
         joined = " ".join(lines)
         self.assertIn("FH6", joined)
 
+    def test_closing_marks_in_a_row_go_to_next_line_with_a_character(self) -> None:
+        # 「（旧名：…）」」のように行の頭に来てはいけない字が続くとき、前の字と一緒に送り、幅も越えない
+        text = "カードには「代表名（旧名：…）」と出します。"
+        for width in range(8, 20):
+            lines = organizer.wrap_text_lines(text, len, width).split("\n")
+            self.assertEqual("".join(lines), text)
+            self.assertTrue(all(len(line) <= width for line in lines), (width, lines))
+            self.assertFalse(any(line[:1] in "、。：…）」" for line in lines), (width, lines))
+
     def test_keeps_existing_newlines_and_short_text(self) -> None:
         self.assertEqual(organizer.wrap_text_lines("短い文\n次の行", len, 40), "短い文\n次の行")
 

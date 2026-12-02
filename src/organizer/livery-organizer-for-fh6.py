@@ -2400,11 +2400,13 @@ def wrap_text_lines(text: object, measure, width: int) -> str:
             if not line and token.isspace():
                 continue
             if line and measure(line + token) > width:
-                # 行の頭に来てはいけない字は、前の行に付ける
-                if token[0] in _WRAP_NO_LINE_START:
-                    line += token
-                    continue
                 carry = ""
+                # 行の頭に来てはいけない字（句読点・閉じ括弧）は、前の字と一緒に次の行へ送る
+                if token[0] in _WRAP_NO_LINE_START:
+                    # 送った字の頭が、また行の頭に来てはいけない字なら、もう 1 字前から送る
+                    while len(line) > 1 and (not carry or carry[0] in _WRAP_NO_LINE_START):
+                        carry = line[-1] + carry
+                        line = line[:-1]
                 while line and line[-1] in _WRAP_NO_LINE_END:
                     carry = line[-1] + carry
                     line = line[:-1]
@@ -21588,7 +21590,8 @@ class App:
             # 日本語の文が半角の空白の前で切れないよう、字の幅を測って先に改行しておく
             try:
                 font = tkfont.Font(root=win, font=ttk.Style(win).lookup(style, "font") or "TkDefaultFont")
-                return wrap_text_lines(text, font.measure, width)
+                # 句読点を前の行に付けても Tk の折り返しの幅を越えないよう、全角 1 字分を空けて測る
+                return wrap_text_lines(text, font.measure, width - font.measure(chr(0x3002)))
             except Exception:
                 return text
 
