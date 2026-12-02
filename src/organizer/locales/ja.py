@@ -160,6 +160,8 @@ STRINGS.update({
     "quick.step3.body": "サムネイル埋め込みONは画像入りHTML、OFFはHTML + thumbnails/です。Excelは常に生成し、解析データON時だけdata/を追加します。",
     "quick.step4.title": "4  実行してHTMLを確認",
     "quick.step4.body": "実行前チェックを確認して『ペイントデータチェック』を実行します。生成後はHTMLの『レポート情報 → 利用準備』を確認し、初回や移動後は『動作診断』を実行します。",
+    "quick.step5.title": "5  あると便利な機能（任意）",
+    "quick.step5.body": "名前を変えた作成者は、主の窓の『作成者のまとめ』で同じ人として結び付けられます。Navigator Bridge を連携すると、レポートの位置の番号から FH6 のマイデザインのその位置へカーソルを移動できます（『画面の確認』で、着いた位置を確かめて直します）。",
     "quick.current_settings": "現在の設定",
     "quick.preflight_status": "実行前チェック: {marker} — {summary}",
     "quick.output_bundle": "出力構成: {bundle}",

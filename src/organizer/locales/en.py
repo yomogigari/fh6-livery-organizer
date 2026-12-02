@@ -143,6 +143,8 @@ STRINGS.update({
     "quick.step3.body": "With thumbnail embedding ON, images are included in the HTML. OFF creates HTML + thumbnails/. Excel is always created, and data/ is added only when analysis-data export is ON.",
     "quick.step4.title": "4  Run and check the HTML",
     "quick.step4.body": "Review the pre-run check, then select Check Paint Data. After generation, open Report Information → Setup Check in the HTML and run Diagnostics on first use or after moving the HTML.",
+    "quick.step5.title": "5  Handy features (optional)",
+    "quick.step5.body": "Use Creator links in the main window to treat creators who changed their names as one person. With Navigator Bridge connected, clicking a position number in the report moves the cursor to that position in FH6 My Designs (the screen checks confirm and correct the position after arriving).",
     "quick.current_settings": "Current Settings",
     "quick.preflight_status": "Pre-run check: {marker} — {summary}",
     "quick.output_bundle": "Output bundle: {bundle}",
@@ -1092,7 +1094,7 @@ REPORT_TEXT.update({
     'Organizer で目的のデザインを探し、FH6 上の位置へ移動する': 'Find a design in Organizer and move to its position in FH6',
     '車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探します。カードまたは比較画面の': 'Find the target paint by vehicle, manufacturer, year, creator, title, and other fields, then click',
     'などをクリックすると、FH6 移動対象として設定できます。': 'to set it as the FH6 move target.',
-    'Navigator Bridge は FH6 を前面に切り替え、設定した間隔でキー入力を送り、選択した位置までカーソルを移動します。到着後の読み込み・確認・削除・確定は、利用者が FH6 で行います。': 'Navigator Bridge brings FH6 to the foreground and sends key inputs at the configured intervals to move the cursor to the selected position. After it arrives, you perform loading, confirmation, deletion, and other final actions in FH6.',
+    'Navigator Bridge は FH6 を前面に切り替え、設定した間隔でキー入力を送り、選択した位置までカーソルを移動します。Bridge の「画面の確認」が入のときは、マイデザインを開き直した後に選択の枠が出るまで待ち、着いた後に題名と日付を読んで位置を確かめ、ずれていれば直します（2 回まで）。到着後の読み込み・確認・削除・確定は、利用者が FH6 で行います。': 'Navigator Bridge brings FH6 to the foreground and sends key inputs at the configured intervals to move the cursor to the selected position. When the screen checks are on in Bridge, it waits until the selection frame appears after reopening My Designs, then reads the title and date to confirm the position after arriving, and corrects it if needed (up to twice). After it arrives, you perform loading, confirmation, deletion, and other final actions in FH6.',
     '検索、並び替え、上部のクイック絞り込みから対象を探します。': 'Find targets using search, sorting, and the quick filters in the top statistics area.',
     '整理状態、車種進捗、件数、バイナル数、タグ、新規などの条件を組み合わせます。': 'Combine organization status, vehicle progress, counts, vinyl count, tags, new items, and more.',
     '残す / 削除候補 / 未決定を設定し、必要に応じてタグ・メモ・各フラグを付けます。': 'Set Keep / Delete candidate / Undecided, then add tags, notes, or flags as needed.',
@@ -1124,7 +1126,7 @@ REPORT_TEXT.update({
     'で入力欄へ戻り、Esc で候補を閉じます。': 'to return to the input field, and Esc to close suggestions.',
     'Organizer で車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探し、カードの': 'In Organizer, find the target paint by vehicle, manufacturer, year, creator, title, or another field, then click',
     'をクリックして FH6 移動対象に設定します。他の並び順、類似ペイント比較、再 DL 重複整理画面でも同じ操作ができます。選択後は「FH6で選択デザインへ移動」または': 'to set the FH6 move target. The same action works in other sort orders, Similar Paint comparison, and Re-download Duplicate organization. After selecting it, use Move to selected design in FH6 or',
-    'キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定は行いません。入力の取りこぼしで位置がずれる場合は、FH6 移動設定の待ち時間を長くしてください。': 'key. Bridge only assists with cursor movement to the target position; it does not load, select, delete, or confirm designs. If dropped inputs shift the cursor, increase the wait times in FH6 Navigation Settings.',
+    'キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定は行いません。Bridge の「画面の確認」が入なら、選択の枠が出るまで待ち、着いた後に位置を確かめて直します。切にしているときや、FH6 の画面を読めないときに位置がずれる場合は、FH6 移動設定の待ち時間を長くしてください。': 'key. Bridge only assists with cursor movement to the target position; it does not load, select, delete, or confirm designs. When the screen checks are on in Bridge, it waits for the selection frame and confirms and corrects the position after arriving. If the cursor still ends up in the wrong place with the screen checks off, or when the FH6 screen cannot be read, increase the wait times in FH6 Navigation Settings.',
     'FH6 で利用者が不要なデザインを削除した後、同じデザインを Organizer で一時的に非表示にすると、残りの実スロット番号と列＋U/D 位置を詰め直します。再計算した位置は次の Bridge 移動にも使います。上部の': 'After you delete an unwanted design in FH6, temporarily hide the same design in Organizer to renumber the remaining actual slots and column + U/D positions. The recalculated positions are used by subsequent Bridge moves. Use the',
     'から個別復元または全件復元ができます。復元画面では、車種・タイトル・作成者・元の実スロット番号 / FH6 位置で検索でき、FH6 表示日付と取得日時も確認できます。仮削除は現在の生成 HTML 専用で、新しい HTML には引き継ぎません。': 'control at the top to restore individual items or restore all. In the restore view, search by vehicle, title, creator, original actual-slot number, or FH6 position, and also check the FH6 display date and acquired time. This state belongs only to the current generated HTML and is not carried to newly generated reports.',
     '仮削除を反映した現在位置を維持し、表示対象がない列だけを省略します。ジャンプ先が絞り込みで非表示の場合は、条件を変更せずに案内を表示します。移動先は一時的に強調します。': 'Positions reflect current temporary deletions, and only columns with no visible targets are omitted. If a jump target is hidden by filters, the report explains this without changing your filters. The destination is highlighted temporarily.',
@@ -1248,6 +1250,7 @@ REPORT_TEXT.update({
     'Livery Organizer for FH6 は、GameSave と FH6 本体アセットを': 'Livery Organizer for FH6 treats GameSave and FH6 installed assets as',
     'として扱います。\n          レポート生成や HTML 上の整理操作は、GameSave 内のファイルを削除・移動・リネーム・上書きしません。\n          出力先に GameSave 配下を指定した場合は、レポート生成前に拒否します。': '.\n          Report generation and organization actions in the HTML do not delete, move, rename, or overwrite files in GameSave.\n          An output location under GameSave is rejected before report generation.',
     '「削除候補」「基準から消えた」「判定状態を全消去」「古い候補を選択」は、Organizer 側の整理・比較・選択に関する表現です。\n          FH6 側のペイントや GameSave を削除する操作ではありません。': 'Delete candidate, Missing from baseline, Clear All Decision States, and Select older candidates are all Organizer-side organization/comparison/selection terms. They do not delete FH6 paints or GameSave data.',
+    'Navigator Bridge の「画面の確認」は、FH6 の窓のうち選択の枠の辺りだけを撮り、Windows の文字の読み取りで題名と日付を読みます。撮った画像は保存も送信もしません。': 'The screen checks in Navigator Bridge capture only the area around the selection frame in the FH6 window and reads the title and date with Windows text recognition. The captured images are neither saved nor sent anywhere.',
 })
 
 REPORT_ATTR = {
