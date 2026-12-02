@@ -158,6 +158,18 @@ class HandoffTests(unittest.TestCase):
         old = BRIDGE.payload_to_args({"target": "1", "last_slot": 2})
         self.assertEqual((old.screen, old.group), ("my-designs", ""))
 
+    def test_command_line_screen_and_group(self):
+        argv = ["bridge", "--target", "3", "--last-slot", "12", "--screen", "vinyl-groups", "--group", "LayerGroup_abc-1"]
+        with mock.patch.object(BRIDGE.sys, "argv", argv), \
+                mock.patch.object(BRIDGE, "load_shared_move_settings", return_value=dict(BRIDGE.SHARED_MOVE_SETTINGS_DEFAULTS)):
+            args = BRIDGE.parse_args()
+        self.assertEqual((args.screen, args.group), ("vinyl-groups", "LayerGroup_abc-1"))
+        argv = ["bridge", "--target", "3", "--last-slot", "12", "--group", "LayerGroup_abc-1"]
+        with mock.patch.object(BRIDGE.sys, "argv", argv), \
+                mock.patch.object(BRIDGE, "load_shared_move_settings", return_value=dict(BRIDGE.SHARED_MOVE_SETTINGS_DEFAULTS)):
+            args = BRIDGE.parse_args()
+        self.assertEqual((args.screen, args.group), ("my-designs", ""))
+
     def test_keys_stay_limited(self):
         source = screen_tests.BRIDGE_PATH.read_text(encoding="utf-8")
         self.assertNotIn("VK_UP", source)

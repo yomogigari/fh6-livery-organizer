@@ -4764,6 +4764,9 @@ def parse_args() -> argparse.Namespace:
     verify_group.add_argument("--no-verify-position", dest="verify_position", action="store_false", help=_("移動の後の確かめをしない"))
     p.set_defaults(screen_wait=bool(shared["screen_wait"]), verify_position=bool(shared["verify_position"]))
     p.add_argument("--uri", help=_("Livery Organizer for FH6 連携URI"))
+    # 画面の種類と、行き先のバイナルグループのフォルダー名（URI の screen・group と同じ。確かめの bat から使う）
+    p.add_argument("--screen", choices=tuple(SCREEN_PROFILES), default=MY_DESIGNS_SCREEN.key, help=argparse.SUPPRESS)
+    p.add_argument("--group", default="", help=argparse.SUPPRESS)
     p.add_argument("--autostart", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--protocol-self-test-output", help=argparse.SUPPRESS)
     p.add_argument("--protocol-self-test-diagnostics-output", help=argparse.SUPPRESS)
@@ -4774,8 +4777,8 @@ def parse_args() -> argparse.Namespace:
     args.from_protocol = False
     args.protocol_action = ""
     args.livery = ""
-    args.screen = MY_DESIGNS_SCREEN.key
-    args.group = ""
+    args.screen = screen_profile(args.screen).key
+    args.group = normalize_group_id(args.group) if args.screen == VINYL_GROUPS_SCREEN.key else ""
     return apply_protocol_uri(args)
 
 
