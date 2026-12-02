@@ -365,6 +365,11 @@ BRIDGE_EN = {
     "FH6 の画面で位置を確かめています…": "Checking the position on the FH6 screen…",
     "マイデザインの画面を待っています…": "Waiting for the My Designs screen…",
     "FH6での位置の確認": "Position check in FH6",
+    "未対応の画面の種類です: {0}": "Unsupported screen type: {0}",
+    "マイバイナルグループへの移動には、「移動の後に位置を確かめる」を入にしてください（画面で確かめずには送りません）。": "To move in My Vinyl Groups, turn on \"check the position after moving\" (Bridge does not send keys there without checking the screen).",
+    "FH6 の画面でマイバイナルグループの選択の枠を見つけられなかったため、キーは送信していません。\nFH6 でマイバイナルグループの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。": "The selection frame of My Vinyl Groups was not found on the FH6 screen, so no keys were sent.\nOpen the My Vinyl Groups screen in FH6, select any group, and try again.",
+    "開き直した後の選択が #1 ではありませんでした（画面で読み取った位置: {0}）。移動のキーは送信していません。\nマイバイナルグループは、開き直しても前の位置のままになるのかもしれません。FH6 の画面を確かめてください。": "After reopening, the selection was not on #1 (position read from the screen: {0}). No movement keys were sent.\nMy Vinyl Groups may keep the previous position when reopened. Check the FH6 screen.",
+    "マイバイナルグループの画面（#1 の選択の枠）を {0:.0f} 秒待っても確認できなかったため、移動キーは送信していません。\nFH6 の画面を確かめてから、もう一度実行してください。": "The My Vinyl Groups screen (the selection frame on #1) did not appear within {0:.0f} seconds, so no movement keys were sent.\nCheck the FH6 screen and try again.",
 }
 # 今の画面の色（apply_gui_theme が設定）。ダイアログのタイトルバーに使います。
 ACTIVE_GUI_PALETTE: dict | None = None
@@ -1614,6 +1619,13 @@ def apply_protocol_uri(args: argparse.Namespace) -> argparse.Namespace:
         args.last_slot = int(normalize_ascii_digits(last_slot_raw))
     # 行き先のペイントのフォルダーの名前（着いた後の確かめに使う。決まった形でなければ使わない）
     args.livery = normalize_livery_id((query.get("livery") or [""])[0])
+    # 画面の種類（my-designs・vinyl-groups）。vinyl-groups は Viewer のバイナルグループの道具から届く
+    screen_raw = (query.get("screen") or [""])[0].strip().casefold()
+    if screen_raw and screen_raw not in SCREEN_PROFILES:
+        raise ValueError(_("未対応の画面の種類です: {0}").format(screen_raw))
+    args.screen = screen_raw or MY_DESIGNS_SCREEN.key
+    # 行き先のバイナルグループのフォルダーの名前（決まった形でなければ使わない）
+    args.group = normalize_group_id((query.get("group") or [""])[0]) if args.screen == VINYL_GROUPS_SCREEN.key else ""
     timing_fields = {
         "interval_ms": ("interval_ms", "interval-ms"),
         "switch_delay_ms": ("switch_delay_ms", "switch-delay-ms"),
@@ -1638,7 +1650,7 @@ def apply_protocol_uri(args: argparse.Namespace) -> argparse.Namespace:
     args.from_protocol = True
 
     # URI は、意図して、位置・時間と、決まった ESC → RETURN の始めの位置へ戻す並びを使うかどうかと、
-    # 行き先のペイントのフォルダー名（読むだけの確かめに使う）だけを受け付ける。
+    # 画面の種類と、行き先のペイント・バイナルグループのフォルダー名（読むだけの確かめに使う）だけを受け付ける。
     # キー・キーのコード・キーの並びを渡す項目は無い。
     # 移動の計画は、左・右・下のキーだけになる。
     return args
@@ -1681,6 +1693,8 @@ def _args_to_ipc_payload(args: argparse.Namespace) -> dict:
         "target": str(getattr(args, "target", "") or ""),
         "last_slot": getattr(args, "last_slot", None),
         "livery": normalize_livery_id(getattr(args, "livery", "")),
+        "screen": screen_profile(getattr(args, "screen", "")).key,
+        "group": normalize_group_id(getattr(args, "group", "")),
         "interval_ms": float(getattr(args, "interval_ms", 50.0)),
         "switch_delay_ms": float(getattr(args, "switch_delay_ms", 500.0)),
         "turn_delay_ms": float(getattr(args, "turn_delay_ms", 200.0)),
@@ -1934,9 +1948,91 @@ OCR_MAX_SCALE = 5.0
 OCR_READ_TIMEOUT_S = 4.0
 OCR_START_TIMEOUT_S = 8.0
 LIVERY_DIR_RE = re.compile(r"^Livery_(\d{4})_(\d{14})$", re.IGNORECASE)
+GROUP_DIR_RE = re.compile(r"^LayerGroup_[0-9A-Za-z-]{1,80}$")
+GROUP_DATA_FILE = "C_group"
+
+
+@dataclass(frozen=True)
+class FrameColor:
+    """選択の枠の色の決まり（R・G は下限と上限、B は上限。0〜255）。"""
+    red_min: int
+    green_min: int
+    blue_max: int
+    red_max: int = 255
+
+    def tables(self) -> tuple[bytes, bytes, bytes]:
+        red = bytes(1 if self.red_min < value <= self.red_max else 0 for value in range(256))
+        green = bytes(1 if value > self.green_min else 0 for value in range(256))
+        blue = bytes(1 if value < self.blue_max else 0 for value in range(256))
+        return red, green, blue
+
+
+@dataclass(frozen=True)
+class ScreenProfile:
+    """FH6 の 1 つの画面（マイデザイン・マイバイナルグループ）の、読み取りの決まり。
+
+    位置は、中身 1600×900 の窓での値（ピクセル）。ほかの大きさの窓は、倍率を掛けて使います。
+    """
+    key: str
+    ref_frame_left: float
+    ref_frame_top: float
+    ref_frame_size: float
+    ref_row_pitch: float
+    title_band_ratio: float  # 題名・作成者の帯（枠の上から）
+    date_band_ratio: float  # 日付の帯（枠の下から）。0 なら日付の帯は無い
+    frame_color: FrameColor
+    # 画面で確かめられないときに、キーを 1 つも送らずに止めるか（False ならマイデザインと同じく、決まった待ちで続ける）
+    require_screen: bool
+    # 開き直した（ESC → RET）後に、選択が #1 かを文字で確かめるか
+    confirm_origin_text: bool
+
+
+MY_DESIGNS_SCREEN = ScreenProfile(
+    key="my-designs",
+    ref_frame_left=SCREEN_REF_FRAME_LEFT,
+    ref_frame_top=SCREEN_REF_FRAME_TOP,
+    ref_frame_size=SCREEN_REF_FRAME_SIZE,
+    ref_row_pitch=SCREEN_REF_ROW_PITCH,
+    title_band_ratio=SCREEN_TITLE_BAND_RATIO,
+    date_band_ratio=SCREEN_DATE_BAND_RATIO,
+    # 黄色（R>200・G>200・B<90）
+    frame_color=FrameColor(red_min=200, green_min=200, blue_max=90),
+    require_screen=False,
+    confirm_origin_text=False,
+)
+
+# ---------------------------------------------------------------------
+# マイバイナルグループの画面の値（本物の FH6 で合わせる前の仮の値。合わせる値はここだけ）
+# ---------------------------------------------------------------------
+# 利用者の画面の写真の様子：左上に「マイバイナルグループ」、左の端に作成者の欄、1 列に上・下の 2 枠、
+# 各枠は灰色の題名の帯と暗い背景の縮小画像、選んだ枠は黄緑の太い枠。枠の位置・大きさはマイデザインと
+# 同じ部品と見て、同じ値から始める。枠の色は黄色と黄緑の両方を拾える幅にしてある（R 120〜255・G>180・B<110）。
+# 合わせ方：本物の画面を撮り、tool の測りで枠の左上・大きさ・段の間・題名の帯の高さ・枠の色を読み、下の値を替える。
+VINYL_GROUPS_SCREEN = ScreenProfile(
+    key="vinyl-groups",
+    ref_frame_left=317.0,  # 要合わせ
+    ref_frame_top=214.5,  # 要合わせ
+    ref_frame_size=283.0,  # 要合わせ
+    ref_row_pitch=276.0,  # 要合わせ
+    title_band_ratio=0.22,  # 要合わせ（灰色の題名の帯の高さ）
+    date_band_ratio=0.0,  # 要合わせ（写真では日付が見えないので、帯は読まない）
+    frame_color=FrameColor(red_min=120, green_min=180, blue_max=110),  # 要合わせ（黄緑）
+    # 合わせる前の値で、開き直した後に #1 へ戻るかも分かっていないので、画面で確かめられないときはキーを送らない
+    require_screen=True,
+    # 開き直した後に #1 へ戻るかを、題名で確かめる（戻らなければ移動のキーを送らずに止める）
+    confirm_origin_text=True,
+)
+SCREEN_PROFILES = {profile.key: profile for profile in (MY_DESIGNS_SCREEN, VINYL_GROUPS_SCREEN)}
+
+
+def screen_profile(key: object) -> ScreenProfile:
+    """URI・受け渡しの screen の値から、画面の決まりを返します。無い・知らない値はマイデザイン。"""
+    return SCREEN_PROFILES.get(str(key or "").strip().casefold(), MY_DESIGNS_SCREEN)
+
 
 _YELLOW_HIGH_TABLE = bytes(1 if value > 200 else 0 for value in range(256))
 _YELLOW_LOW_TABLE = bytes(1 if value < 90 else 0 for value in range(256))
+_FRAME_COLOR_TABLES: dict[FrameColor, tuple[bytes, bytes, bytes]] = {}
 
 
 class ScreenImage:
@@ -1993,19 +2089,24 @@ def stack_images(upper: ScreenImage, lower: ScreenImage, gap: int) -> ScreenImag
     return ScreenImage(upper.width, upper.height + max(0, int(gap)) + lower.height, upper.data + white + lower.data)
 
 
-def yellow_mask(image: ScreenImage) -> bytes:
-    """選択の枠の黄色（R>200・G>200・B<90）の画素を 1、それ以外を 0 にした並び。"""
+def yellow_mask(image: ScreenImage, color: FrameColor | None = None) -> bytes:
+    """選択の枠の色（既定はマイデザインの黄色：R>200・G>200・B<90）の画素を 1、それ以外を 0 にした並び。"""
     count = image.width * image.height
     if count == 0:
         return b""
+    color = color or MY_DESIGNS_SCREEN.frame_color
+    tables = _FRAME_COLOR_TABLES.get(color)
+    if tables is None:
+        tables = _FRAME_COLOR_TABLES[color] = color.tables()
     data = image.data
-    red = int.from_bytes(data[2::4].translate(_YELLOW_HIGH_TABLE), "little")
-    green = int.from_bytes(data[1::4].translate(_YELLOW_HIGH_TABLE), "little")
-    blue = int.from_bytes(data[0::4].translate(_YELLOW_LOW_TABLE), "little")
+    red = int.from_bytes(data[2::4].translate(tables[0]), "little")
+    green = int.from_bytes(data[1::4].translate(tables[1]), "little")
+    blue = int.from_bytes(data[0::4].translate(tables[2]), "little")
     return (red & green & blue).to_bytes(count, "little")
 
 
-def find_selection_frame(image: ScreenImage, expected_size: float) -> tuple[int, int, int, int] | None:
+def find_selection_frame(image: ScreenImage, expected_size: float,
+                         color: FrameColor | None = None) -> tuple[int, int, int, int] | None:
     """画像の中の、選択の黄色の枠の外形（左・上・右・下。右と下は枠の画素を含む）を返します。
 
     枠の上下の辺は「横に長く続く黄色の行」として探し、上の辺と下の辺の組で、幅・高さが想定に近く、
@@ -2014,7 +2115,7 @@ def find_selection_frame(image: ScreenImage, expected_size: float) -> tuple[int,
     width, height = image.width, image.height
     if width <= 0 or height <= 0 or expected_size <= 4:
         return None
-    mask = yellow_mask(image)
+    mask = yellow_mask(image, color)
     min_run = max(4, int(expected_size * 0.7))
     if min_run > width:
         return None
@@ -2073,14 +2174,16 @@ class TileLayout:
     origin_y: float
     client_width: int
     client_height: int
+    profile: ScreenProfile = MY_DESIGNS_SCREEN
 
     @property
     def frame_size(self) -> float:
-        return SCREEN_REF_FRAME_SIZE * self.scale
+        return self.profile.ref_frame_size * self.scale
 
     def frame_rect(self, row: str) -> tuple[float, float, float, float]:
-        left = self.origin_x + SCREEN_REF_FRAME_LEFT * self.scale
-        top = self.origin_y + (SCREEN_REF_FRAME_TOP + (SCREEN_REF_ROW_PITCH if row == "D" else 0.0)) * self.scale
+        profile = self.profile
+        left = self.origin_x + profile.ref_frame_left * self.scale
+        top = self.origin_y + (profile.ref_frame_top + (profile.ref_row_pitch if row == "D" else 0.0)) * self.scale
         return left, top, left + self.frame_size, top + self.frame_size
 
     def _with_margin(self, left: float, top: float, right: float, bottom: float) -> tuple[int, int, int, int]:
@@ -2108,18 +2211,18 @@ class TileLayout:
         return "U" if abs(frame_top - upper) <= abs(frame_top - lower) else "D"
 
 
-def tile_layouts(client_width: int, client_height: int) -> list[TileLayout]:
+def tile_layouts(client_width: int, client_height: int, profile: ScreenProfile = MY_DESIGNS_SCREEN) -> list[TileLayout]:
     """窓の中身の大きさに対する、枠の位置の候補（1 つか 2 つ）。"""
     if client_width < 320 or client_height < 180:
         return []
     scale = min(client_width / SCREEN_REF_WIDTH, client_height / SCREEN_REF_HEIGHT)
     free_x = client_width - SCREEN_REF_WIDTH * scale
     free_y = client_height - SCREEN_REF_HEIGHT * scale
-    layouts = [TileLayout("center", scale, free_x / 2.0, free_y / 2.0, client_width, client_height)]
-    margin = max(8.0, SCREEN_REF_FRAME_SIZE * scale * SCREEN_FRAME_MARGIN_RATIO)
+    layouts = [TileLayout("center", scale, free_x / 2.0, free_y / 2.0, client_width, client_height, profile)]
+    margin = max(8.0, profile.ref_frame_size * scale * SCREEN_FRAME_MARGIN_RATIO)
     # 16:9 から外れていて、中央と端の差が余白を超えるときだけ、左（上）に寄せた候補を足す
     if max(free_x, free_y) / 2.0 > margin * 0.6:
-        layouts.append(TileLayout("edge", scale, 0.0, 0.0, client_width, client_height))
+        layouts.append(TileLayout("edge", scale, 0.0, 0.0, client_width, client_height, profile))
     return layouts
 
 
@@ -2141,16 +2244,18 @@ class SelectionSight:
     def title_band(self) -> ScreenImage:
         size = self.frame[3] - self.frame[1] + 1
         inset = max(4, int(round(size * SCREEN_FRAME_INSET_RATIO)))
-        return self._band(inset / size, SCREEN_TITLE_BAND_RATIO)
+        return self._band(inset / size, self.layout.profile.title_band_ratio)
 
     def date_band(self) -> ScreenImage:
         size = self.frame[3] - self.frame[1] + 1
         inset = max(4, int(round(size * SCREEN_FRAME_INSET_RATIO)))
-        return self._band(1.0 - SCREEN_DATE_BAND_RATIO, 1.0 - inset / size)
+        return self._band(1.0 - self.layout.profile.date_band_ratio, 1.0 - inset / size)
 
     def text_image(self) -> ScreenImage:
-        """文字の読み取りに渡す画像（題名・作成者の帯と、日付の帯）。"""
+        """文字の読み取りに渡す画像（題名・作成者の帯と、日付の帯。日付の帯が無い画面は題名の帯だけ）。"""
         title = self.title_band()
+        if self.layout.profile.date_band_ratio <= 0:
+            return title
         return stack_images(title, self.date_band(), max(4, title.height // 6))
 
     def stability_key(self) -> tuple:
@@ -2161,7 +2266,7 @@ def look_for_selection(image: ScreenImage | None, layout: TileLayout, rect: tupl
     """rect（窓の中身の中の範囲）を撮った image から、選択の枠を探します。"""
     if image is None or image.width <= 0 or image.height <= 0 or image.is_flat():
         return None
-    frame = find_selection_frame(image, layout.frame_size)
+    frame = find_selection_frame(image, layout.frame_size, layout.profile.frame_color)
     if frame is None:
         return None
     client_frame = (frame[0] + rect[0], frame[1] + rect[1], frame[2] + rect[0], frame[3] + rect[1])
@@ -2660,6 +2765,71 @@ def load_my_design_entries(save_root: Path | str | None) -> list[DesignEntry]:
         return []
 
 
+def current_group_dirs(save_root: Path) -> list[Path]:
+    """今のマイバイナルグループのフォルダーを、FH6 のマイバイナルグループの順に並べて返します。
+
+    Viewer のバイナルグループの道具と同じ決まりです：今のスナップショット（current。無ければ番号の一番大きい物）の
+    LayerGroup_* のうち C_group がある物を、フォルダー名の ID（GUID の文字列）を小文字にした昇順に並べます。
+    """
+    found: list[tuple[str, Path]] = []
+    for dirpath, dirnames, _files in os.walk(save_root):
+        for name in list(dirnames):
+            if GROUP_DIR_RE.match(name):
+                parent = Path(dirpath)
+                snapshot = parent.parent.name if parent.name.lower() == "containersroot" else ""
+                found.append((snapshot, parent / name))
+                dirnames.remove(name)
+            elif LIVERY_DIR_RE.match(name):
+                dirnames.remove(name)  # ペイントの中は見ない
+    snapshots = {snapshot for snapshot, _path in found if snapshot}
+    current = [snapshot for snapshot in snapshots if snapshot.lower() == "current"]
+    numbered = [snapshot for snapshot in snapshots if snapshot.isdigit()]
+    if current:
+        preferred = current[0]
+    elif numbered:
+        preferred = max(numbered, key=int)
+    elif snapshots:
+        preferred = max(snapshots)
+    else:
+        preferred = ""
+    paths = [path for snapshot, path in found
+             if (not preferred or snapshot == preferred) and (path / GROUP_DATA_FILE).is_file()]
+    return sorted(paths, key=lambda path: (path.name[len("LayerGroup_"):].lower(), path.name))
+
+
+def load_vinyl_group_entries(save_root: Path | str | None) -> list[DesignEntry]:
+    """保存のデータの場所から、マイバイナルグループの順の題名・作成者・日付の並びを作ります（読むだけ）。
+
+    バイナルグループの header は、題名・説明・日付・作成者の並びがペイントと同じなので、同じ読み方を使います。
+    livery_id には LayerGroup_* のフォルダーの名前を入れます。
+    """
+    if not save_root:
+        return []
+    try:
+        root = Path(save_root)
+        if not root.is_dir():
+            return []
+        entries = []
+        for path in current_group_dirs(root):
+            title, creator, date = read_design_header(path / "header")
+            entries.append(DesignEntry(livery_id=path.name, title=title, creator=creator, date=date))
+        return entries
+    except OSError:
+        return []
+
+
+def load_screen_entries(profile: ScreenProfile, save_root: Path | str | None) -> list[DesignEntry]:
+    if profile.key == VINYL_GROUPS_SCREEN.key:
+        return load_vinyl_group_entries(save_root)
+    return load_my_design_entries(save_root)
+
+
+def normalize_group_id(value: object) -> str:
+    """Viewer から渡されたバイナルグループのフォルダーの名前。決まった形（LayerGroup_ ＋ 英数字とハイフン）でなければ空。"""
+    text = str(value or "").strip()
+    return text if GROUP_DIR_RE.match(text) else ""
+
+
 def suite_save_folder() -> str:
     """Organizer と共有の設定にある、保存のデータの場所。無ければ空。"""
     if SUITE_SETTINGS is None:
@@ -2807,6 +2977,120 @@ def correction_moves(actual_index: int, expected_index: int) -> list[tuple[str, 
     return moves
 
 
+# ---------------------------------------------------------------------
+# 画面の作成者の名前（今のゲーマータグ）と header の名前の違いを書き留める
+# ---------------------------------------------------------------------
+# 画面の枠の作成者は、オンラインの今のゲーマータグです。保存のデータ（header）には、取得した時の名前が入っています。
+# 違って見えたら「同じ作成者かもしれない：header の名前 → 画面の名前」として、Organizer と共有の場所に書き留めます。
+# Organizer は、同じ組を何度か読んだときだけ、作成者のまとめの候補に出します（自動では結び付けない）。
+CREATOR_SIGHTINGS_FILE = "navigator-bridge-creator-sightings.json"
+CREATOR_SIGHTINGS_VERSION = 1
+CREATOR_SIGHTINGS_LIMIT = 500
+CREATOR_SIGHTING_ITEMS_LIMIT = 5
+# 題名の行と見なす近さ・読み違いと見なす近さ（読み違えやすい字をそろえた後）
+CREATOR_TITLE_LINE_MIN = 0.8
+CREATOR_MISREAD_SIMILARITY = 0.75
+# ゲーマータグの形（英数字と空白、3〜16 字。末尾の #1234 の印は許す）
+_GAMERTAG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ]{1,14})[A-Za-z0-9](?:#\d{1,4})?$")
+# 文字の読み取りで取り違えやすい字（そろえてから比べる）
+_CONFUSABLE = str.maketrans({
+    "i": "1", "l": "1", "|": "1", "!": "1", "j": "1",
+    "o": "0", "q": "0", "d": "0",
+    "s": "5", "b": "8", "z": "2", "g": "9", "t": "7", "a": "4", "e": "3",
+    "u": "v", "y": "v", "n": "m", "h": "m", "c": "0",
+})
+
+
+def confusable_fold(text: str) -> str:
+    """読み違えやすい字をそろえた、比べるための形（I と 1、O と 0、rn と m など）。"""
+    folded = normalize_match_text(text).replace("rn", "m").replace("vv", "w").replace("cl", "d")
+    return folded.translate(_CONFUSABLE)
+
+
+def likely_misread(screen_name: str, header_name: str) -> bool:
+    """画面の名前が、header の名前の読み違いに見えるか（同じ名前を読み違えた物は候補にしない）。"""
+    first, second = confusable_fold(screen_name), confusable_fold(header_name)
+    if not first or not second or first == second:
+        return True
+    return difflib.SequenceMatcher(None, first, second).ratio() >= CREATOR_MISREAD_SIMILARITY
+
+
+def screen_creator_name(lines: list[str], entry: DesignEntry) -> str:
+    """読んだ行から、画面の作成者の名前を取り出します。header と違う名前と言えるときだけ返し、それ以外は空。
+
+    枠の帯は「題名の行 → 作成者の行」の順なので、題名とはっきり合う行のすぐ次の行を作成者と見なします。
+    日付の行・題名に近い行・ゲーマータグの形でない行・header の名前の読み違いに見える行は使いません。
+    """
+    cleaned = [unicodedata.normalize("NFKC", line).strip() for line in lines or [] if line and line.strip()]
+    cleaned = [line for line in cleaned if not extract_tile_date([line])]
+    if len(cleaned) < 2 or not entry.title or not entry.creator:
+        return ""
+    scores = [text_similarity([line], entry.title) for line in cleaned]
+    title_index = max(range(len(cleaned)), key=lambda index: scores[index])
+    if scores[title_index] < CREATOR_TITLE_LINE_MIN or title_index + 1 >= len(cleaned):
+        return ""
+    candidate = re.sub(r"\s+", " ", cleaned[title_index + 1])
+    if not _GAMERTAG_RE.match(candidate):
+        return ""
+    if text_similarity([candidate], entry.title) >= 0.5:
+        return ""
+    if normalize_match_text(candidate) == normalize_match_text(entry.creator):
+        return ""
+    if likely_misread(candidate, entry.creator):
+        return ""
+    return candidate
+
+
+def creator_sightings_path() -> Path:
+    """Organizer と共有の場所（移動の設定と同じフォルダー）の、作成者の名前の記録。"""
+    return shared_move_settings_path().with_name(CREATOR_SIGHTINGS_FILE)
+
+
+def load_creator_sightings(path: Path | None = None) -> list[dict]:
+    path = path or creator_sightings_path()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return []
+    if not isinstance(raw, dict) or raw.get("version") != CREATOR_SIGHTINGS_VERSION:
+        return []
+    items = raw.get("sightings")
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def record_creator_sighting(header_name: str, screen_name: str, item_id: str = "", screen: str = "",
+                            *, path: Path | None = None, now: str | None = None) -> None:
+    """「header の名前 → 画面の名前」を 1 回読んだとして数えます（同じ組は回数を足す）。"""
+    if not header_name or not screen_name:
+        return
+    path = path or creator_sightings_path()
+    stamp = now or time.strftime("%Y-%m-%dT%H:%M:%S")
+    sightings = load_creator_sightings(path)
+    for item in sightings:
+        if item.get("header") == header_name and item.get("screen") == screen_name:
+            item["count"] = int(item.get("count") or 0) + 1
+            item["last_seen"] = stamp
+            break
+    else:
+        item = {"header": header_name, "screen": screen_name, "count": 1, "first_seen": stamp, "last_seen": stamp,
+                "items": [], "screens": []}
+        sightings.append(item)
+    items = [value for value in item.get("items") or [] if isinstance(value, str)]
+    if item_id and item_id not in items:
+        items = (items + [item_id])[-CREATOR_SIGHTING_ITEMS_LIMIT:]
+    item["items"] = items
+    screens = [value for value in item.get("screens") or [] if isinstance(value, str)]
+    if screen and screen not in screens:
+        screens.append(screen)
+    item["screens"] = screens
+    sightings.sort(key=lambda value: str(value.get("last_seen") or ""), reverse=True)
+    payload = {"version": CREATOR_SIGHTINGS_VERSION, "sightings": sightings[:CREATOR_SIGHTINGS_LIMIT]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    temp.replace(path)
+
+
 @dataclass
 class VerifyOutcome:
     status: str  # "match" / "corrected" / "unverified" / "mismatch" / "aborted"
@@ -2840,17 +3124,24 @@ class ScreenAssist:
         ocr=None,
         entries_loader=None,
         clock=time.perf_counter,
+        screen: ScreenProfile = MY_DESIGNS_SCREEN,
+        sightings=None,
     ) -> None:
         self.hwnd = hwnd
         self.plan = plan
+        self.screen = screen
         self.screen_wait = bool(screen_wait)
         self.verify = bool(verify)
-        self.livery_id = normalize_livery_id(livery_id)
+        # 行き先のフォルダーの名前（マイデザインは Livery_*、マイバイナルグループは LayerGroup_*）
+        self.livery_id = (normalize_group_id(livery_id) if screen.key == VINYL_GROUPS_SCREEN.key
+                          else normalize_livery_id(livery_id))
         self._log = log or (lambda _text: None)
         self.capture = capture if capture is not None else ScreenCapture(hwnd)
         self.ocr = ocr
-        self._entries_loader = entries_loader or (lambda: load_my_design_entries(suite_save_folder()))
+        self._entries_loader = entries_loader or (lambda: load_screen_entries(screen, suite_save_folder()))
         self._clock = clock
+        # 画面の作成者の名前と header の名前の違いを書き留める係（None なら共有の場所のファイルに書く）
+        self._sightings = sightings if sightings is not None else record_creator_sighting
         self.layout: TileLayout | None = None
         self.entries: list[DesignEntry] = []
         self._entries_thread: threading.Thread | None = None
@@ -2897,7 +3188,7 @@ class ScreenAssist:
         if not self.enabled:
             return False
         width, height = self.capture.client_size()
-        layouts = tile_layouts(width, height)
+        layouts = tile_layouts(width, height, self.screen)
         if not layouts:
             self._log(f"screen: client size not usable ({width}x{height})")
             return False
@@ -2918,6 +3209,44 @@ class ScreenAssist:
                 return False
         self._log(f"screen: selection frame not found (client={width}x{height}); using fixed waits")
         return False
+
+    def screen_required_reason(self) -> str:
+        """画面で確かめられないと止める画面（マイバイナルグループ）で、確かめられないときの理由。続けてよければ空。
+
+        probe の後、キーを 1 つも送る前に呼びます。
+        """
+        if not self.screen.require_screen:
+            return ""
+        if not self.verify:
+            return _("マイバイナルグループへの移動には、「移動の後に位置を確かめる」を入にしてください（画面で確かめずには送りません）。")
+        if self.layout is None:
+            return _("FH6 の画面でマイバイナルグループの選択の枠を見つけられなかったため、キーは送信していません。\nFH6 でマイバイナルグループの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。")
+        return ""
+
+    def check_origin(self, sleep) -> str:
+        """開き直した後の選択が、並びの #1 かを題名で確かめます（confirm_origin_text の画面だけ）。
+
+        "ok"（#1 だった・確かめない画面）・"unknown"（読めなかった）・"aborted"・それ以外は止める理由の文。
+        """
+        if not (self.screen.confirm_origin_text and self.verify and self.layout is not None):
+            return "ok"
+        entries = self._wait_entries()
+        if not entries:
+            return "unknown"
+        sight = self._settle(sleep)
+        if sight == "aborted":
+            return "aborted"
+        if sight is None:
+            return "unknown"
+        text = self._read(sight)
+        location = locate_selection(text, sight.row, entries, 0)
+        self._log(f"origin: row={sight.row} result={location.status} index={location.index} {location.detail}")
+        if location.status == "match":
+            return "ok"
+        if location.status == "elsewhere":
+            return _("開き直した後の選択が #1 ではありませんでした（画面で読み取った位置: {0}）。移動のキーは送信していません。\nマイバイナルグループは、開き直しても前の位置のままになるのかもしれません。FH6 の画面を確かめてください。").format(
+                describe_entry(entries, location.index))
+        return "unknown"
 
     # --- (1) マイデザインを開き直した後の待ち ---
     def wait_for_origin(self, sleep, timeout_s: float = SCREEN_WAIT_TIMEOUT_S) -> str:
@@ -3050,6 +3379,7 @@ class ScreenAssist:
             )
             if location.status == "match":
                 outcome.status = "corrected" if outcome.corrections else "match"
+                self._note_creator(text, entries[expected])
                 return outcome
             moves: list[tuple[str, int]] | None
             if location.status == "elsewhere":
@@ -3088,6 +3418,18 @@ class ScreenAssist:
             self._log(f"verify: correction {outcome.corrections} sent {moves}")
         return outcome
 
+    def _note_creator(self, text: TileText | None, entry: DesignEntry) -> None:
+        """画面の作成者の名前が header と違って見えたら、同じ作成者かもしれない組として書き留めます（失敗しても続ける）。"""
+        if text is None or not entry.creator:
+            return
+        try:
+            screen_name = screen_creator_name(text.lines, entry)
+            if screen_name:
+                self._log(f"creator: header and screen differ ({len(entry.creator)} / {len(screen_name)} chars)")
+                self._sightings(entry.creator, screen_name, entry.livery_id, self.screen.key)
+        except Exception as exc:
+            self._log(f"creator: not recorded ({type(exc).__name__})")
+
     def close(self) -> None:
         if self._owns_ocr and self.ocr is not None:
             try:
@@ -3095,6 +3437,13 @@ class ScreenAssist:
             except Exception:
                 pass
             self.ocr = None
+
+
+def reopen_timeout_message(assist: "ScreenAssist | None") -> str:
+    """開き直した後に選択の枠が出なかったときの知らせ（画面ごと）。"""
+    if assist is not None and assist.screen.key == VINYL_GROUPS_SCREEN.key:
+        return _("マイバイナルグループの画面（#1 の選択の枠）を {0:.0f} 秒待っても確認できなかったため、移動キーは送信していません。\nFH6 の画面を確かめてから、もう一度実行してください。").format(SCREEN_WAIT_TIMEOUT_S)
+    return _("マイデザインの画面（#001U の選択の枠）を {0:.0f} 秒待っても確認できなかったため、移動キーは送信していません。\nFH6 の画面を確かめてから、もう一度実行してください。").format(SCREEN_WAIT_TIMEOUT_S)
 
 
 def wait_after_reopen(assist: "ScreenAssist | None", reset_ret_delay_s: float, sleep) -> str:
@@ -3195,9 +3544,11 @@ class NavigatorApp:
         self.verify_position_var = tk.BooleanVar(value=bool(getattr(args, "verify_position", SHARED_MOVE_SETTINGS_DEFAULTS["verify_position"])))
         # Organizer が渡した、行き先のペイントのフォルダーの名前（行き先の番号と組で持つ。手で番号を変えたら使わない）
         self._livery_hint: tuple[int, str] | None = None
+        self._screen_hint: tuple[int, str] | None = None
         # 文字の読み取りの係。Bridge の画面を開いている間は 1 つを使い回し、閉じるときに終える
         self._ocr_worker: OcrWorker | None = None
-        self._remember_livery_hint(args.target or "", getattr(args, "livery", ""))
+        self._remember_livery_hint(args.target or "", getattr(args, "livery", ""),
+                                   getattr(args, "screen", ""), getattr(args, "group", ""))
         self.plan_var = tk.StringVar(value=_("移動先と最終実スロット番号を入力してください。"))
         self.operation_var = tk.StringVar(value=_("操作: —"))
         self.status_var = tk.StringVar(value=_(WAITING_STATUS_TEXT))
@@ -3260,22 +3611,27 @@ class NavigatorApp:
             return
         self._apply_ipc_move_payload(payload)
 
-    def _remember_livery_hint(self, target: str, livery: object) -> None:
-        livery_id = normalize_livery_id(livery)
+    def _remember_livery_hint(self, target: str, livery: object, screen: object = "", group: object = "") -> None:
+        profile = screen_profile(screen)
+        livery_id = normalize_group_id(group) if profile.key == VINYL_GROUPS_SCREEN.key else normalize_livery_id(livery)
         self._livery_hint = None
-        if not livery_id:
-            return
+        self._screen_hint = None
         try:
-            self._livery_hint = (parse_target(str(target)).slot, livery_id)
+            slot = parse_target(str(target)).slot
         except ValueError:
-            pass
+            return
+        if livery_id:
+            self._livery_hint = (slot, livery_id)
+        if profile.key != MY_DESIGNS_SCREEN.key:
+            # 画面の種類は、受け渡しで届いた行き先のままのときだけ使う（手で番号を替えたらマイデザイン）
+            self._screen_hint = (slot, profile.key)
 
     def _apply_ipc_move_payload(self, payload: dict) -> None:
         target = str(payload.get("target") or "").strip()
         last_slot = payload.get("last_slot")
         if target:
             self.target_var.set(target)
-            self._remember_livery_hint(target, payload.get("livery"))
+            self._remember_livery_hint(target, payload.get("livery"), payload.get("screen"), payload.get("group"))
         if last_slot not in (None, ""):
             self.last_slot_var.set(str(last_slot))
         self.reset_origin_var.set(bool(payload.get("reset_origin", False)))
@@ -3876,6 +4232,8 @@ class NavigatorApp:
             return
 
         hint = self._livery_hint
+        screen_hint = getattr(self, "_screen_hint", None)
+        profile = screen_profile(screen_hint[1] if screen_hint and screen_hint[0] == plan.target.slot else "")
         verify = bool(self.verify_position_var.get())
         assist = ScreenAssist(
             hwnd,
@@ -3885,6 +4243,7 @@ class NavigatorApp:
             livery_id=hint[1] if hint and hint[0] == plan.target.slot else "",
             log=bridge_log,
             ocr=self._shared_ocr_worker() if verify else None,
+            screen=profile,
         )
         threading.Thread(
             target=self._move_worker,
@@ -3972,6 +4331,11 @@ class NavigatorApp:
             if self._should_abort():
                 self._finish(_("中止しました。"))
                 return
+            required = assist.screen_required_reason()
+            if required:
+                # マイバイナルグループ：画面で確かめられないときは、キーを 1 つも送らずに止める
+                self._finish(required, error=True, alert=True)
+                return
 
             done = 0
             total = plan.total_presses + (2 if reset_origin else 0)
@@ -3999,11 +4363,14 @@ class NavigatorApp:
                     self._finish(_("中止しました。{0}/{1}キー送信済み。").format(done, total))
                     return
                 if waited == "timeout":
-                    self._finish(
-                        _("マイデザインの画面（#001U の選択の枠）を {0:.0f} 秒待っても確認できなかったため、移動キーは送信していません。\nFH6 の画面を確かめてから、もう一度実行してください。").format(SCREEN_WAIT_TIMEOUT_S),
-                        error=True,
-                        alert=True,
-                    )
+                    self._finish(reopen_timeout_message(assist), error=True, alert=True)
+                    return
+                origin = assist.check_origin(self._sleep_abortable)
+                if origin == "aborted":
+                    self._finish(_("中止しました。{0}/{1}キー送信済み。").format(done, total))
+                    return
+                if origin not in ("ok", "unknown"):
+                    self._finish(origin, error=True, alert=True)
                     return
                 if not is_foreground_fh6_window(hwnd):
                     self._finish(_("安全のため中止: マイデザイン再入場後にFH6として前面確認できなくなりました。"), error=True)
@@ -4064,6 +4431,10 @@ class NavigatorApp:
                     return
                 if outcome.status == "mismatch":
                     self._finish(outcome.message, error=True, alert=True)
+                    return
+                if outcome.status == "unverified" and assist.screen.require_screen:
+                    self._finish(_("移動は行いましたが、画面での確認はできませんでした（{0}）。FH6 の画面で位置を確かめてください。").format(outcome.reason),
+                                 error=True, alert=True)
                     return
 
             text = _("完了: #{0} / #{1:03d}{2}（{3}キー送信）").format(plan.target.slot, plan.target.column, plan.target.row, done)
@@ -4168,17 +4539,20 @@ def execute_headless_move(args: argparse.Namespace) -> str:
     save_shared_move_settings(move_settings_from_args(args))
     windows = find_fh6_windows()
     hwnd, title = select_unique_fh6_window(windows)
+    profile = screen_profile(getattr(args, "screen", ""))
     bridge_log(
-        f"request target={plan.target.slot} position={plan.target.column:03d}{plan.target.row} "
+        f"request screen={profile.key} target={plan.target.slot} position={plan.target.column:03d}{plan.target.row} "
         f"last_slot={plan.last_slot} interval_ms={interval_s*1000:g} reset_origin={int(reset_origin)} title={title!r}"
     )
+    target_id = getattr(args, "group", "") if profile.key == VINYL_GROUPS_SCREEN.key else getattr(args, "livery", "")
     assist = ScreenAssist(
         hwnd,
         plan,
         screen_wait=bool(getattr(args, "screen_wait", True)) and reset_origin,
         verify=bool(getattr(args, "verify_position", True)),
-        livery_id=str(getattr(args, "livery", "") or ""),
+        livery_id=str(target_id or ""),
         log=bridge_log,
+        screen=profile,
     )
     try:
         return _execute_headless_move_keys(
@@ -4227,6 +4601,10 @@ def _execute_headless_move_keys(
         )
     # キーを送る前（マイデザインが出ている時）に、選択の枠を見つけられる窓かを確かめる
     assist.probe(_plain_sleep)
+    required = assist.screen_required_reason()
+    if required:
+        # マイバイナルグループ：画面で確かめられないときは、キーを 1 つも送らずに止める
+        raise PositionCheckError(required)
 
     done = 0
     if reset_origin:
@@ -4243,9 +4621,10 @@ def _execute_headless_move_keys(
         send_origin_reset_step("RET")
         done += 1
         if wait_after_reopen(assist, reset_ret_delay_s, _plain_sleep) == "timeout":
-            raise RuntimeError(
-                _("マイデザインの画面（#001U の選択の枠）を {0:.0f} 秒待っても確認できなかったため、移動キーは送信していません。\nFH6 の画面を確かめてから、もう一度実行してください。").format(SCREEN_WAIT_TIMEOUT_S)
-            )
+            raise RuntimeError(reopen_timeout_message(assist))
+        origin = assist.check_origin(_plain_sleep)
+        if origin not in ("ok", "unknown", "aborted"):
+            raise PositionCheckError(origin)
         if not is_foreground_fh6_window(hwnd):
             raise RuntimeError(_("マイデザイン再入場後にFH6として前面確認できなくなったため、安全のため中止しました。"))
 
@@ -4292,6 +4671,9 @@ def _execute_headless_move_keys(
         note = assist.count_note()
         if outcome.status == "unverified":
             bridge_log("verify skipped: " + outcome.reason)
+            if assist.screen.require_screen:
+                # マイバイナルグループ：確かめられなかったことを、黙らずに知らせる
+                raise PositionCheckError(_("移動は行いましたが、画面での確認はできませんでした（{0}）。FH6 の画面で位置を確かめてください。").format(outcome.reason))
             if note:
                 # 件数が合っていないのに確かめもできなかったときは、ずれているおそれがあるので知らせる
                 raise PositionCheckError(note + "\n" + _("移動は行いましたが、画面での確認はできませんでした（{0}）。FH6 の画面で位置を確かめてください。").format(outcome.reason))
@@ -4306,6 +4688,8 @@ def payload_to_args(payload: dict) -> argparse.Namespace:
         target=str(payload.get("target") or ""),
         last_slot=payload.get("last_slot"),
         livery=normalize_livery_id(payload.get("livery")),
+        screen=screen_profile(payload.get("screen")).key,
+        group=normalize_group_id(payload.get("group")),
         screen_wait=bool(shared["screen_wait"]),
         verify_position=bool(shared["verify_position"]),
         interval_ms=float(payload.get("interval_ms", 50.0)),
@@ -4390,6 +4774,8 @@ def parse_args() -> argparse.Namespace:
     args.from_protocol = False
     args.protocol_action = ""
     args.livery = ""
+    args.screen = MY_DESIGNS_SCREEN.key
+    args.group = ""
     return apply_protocol_uri(args)
 
 
