@@ -97,13 +97,15 @@ try:
         pseudo_localize,
         set_language,
         tr,
+        translate,
         build_report_i18n_script,
         locale_for_language,
     )
 except ImportError:
     from i18n import (
         DEFAULT_LANGUAGE, available_languages, get_language, language_display_name,
-        normalize_language, pseudo_localize, set_language, tr, build_report_i18n_script, locale_for_language,
+        normalize_language, pseudo_localize, set_language, tr, translate, build_report_i18n_script,
+        locale_for_language,
     )
 
 def _import_sibling_module(filename_stem: str):
@@ -20548,16 +20550,13 @@ class App:
         self._creator_links_edited = False
         self._creator_links_window = None
 
-        frm = ttk.Frame(master, padding=14)
-        frm.pack(fill="both", expand=True)
-
-        ttk.Label(frm, text=f"{APP_NAME} v{VERSION}", font=(GUI_FONT_FAMILY, GUI_TITLE_FONT_SIZE, "bold")).pack(anchor="w")
-        ttk.Label(
-            frm,
-            text=tr("app.subtitle"),
-            wraplength=930,
-            justify="left",
-        ).pack(anchor="w", pady=(2, 14))
+        # 開いている小さな窓（言語を変えたときに、閉じて新しい言語で開き直す）
+        self._support_window = None
+        self._integration_window = None
+        self._integration_running = False
+        # 処理の途中で選んだ言語（処理が終わってから画面に反映する）
+        self._pending_language = None
+        self._main_frame = None
 
         self.root_var = tk.StringVar(value=display_path_text(default_root))
         self.game_root_var = tk.StringVar(value=display_path_text(default_game_root))
@@ -20590,6 +20589,38 @@ class App:
             var.trace_add("write", self._schedule_save_settings)
             var.trace_add("write", self._schedule_preflight_update)
         self.master.protocol("WM_DELETE_WINDOW", self.on_close)
+
+        self._build_main_ui()
+        self.log(tr("log.ready", app=APP_NAME, version=VERSION))
+        self.log(tr("log.settings_file", path=settings_path()))
+
+        # 窓の大きさを中身に合わせます（2026-11-21）。幅は 1000 を下限にします。翻訳が長いときや、
+        # 今後項目を足したときも、中身が求める大きさに自動で合います（作業領域より大きくしません）。
+        fit_window_to_content(self.master, min_width=1000)
+
+        if self._suite and self._suite.get("writable") and not self._suite.get("exists") and not self._first_run:
+            self.master.after(500, self._save_suite_now)
+
+        if self._first_run:
+            self.master.after(300, self.show_quick_start_guide)
+
+    def _build_main_ui(self) -> None:
+        """主の窓の部品（ボタン・見出し・説明の文・ログの欄など）を、今の言語で作ります。
+
+        言語を変えたときは、作った部品を消してからこれを呼び直します。入力の値・選んでいる状態は
+        部品の外の変数（root_var など）に持つので、作り直しても残ります。
+        """
+        frm = ttk.Frame(self.master, padding=14)
+        frm.pack(fill="both", expand=True)
+        self._main_frame = frm
+
+        ttk.Label(frm, text=f"{APP_NAME} v{VERSION}", font=(GUI_FONT_FAMILY, GUI_TITLE_FONT_SIZE, "bold")).pack(anchor="w")
+        ttk.Label(
+            frm,
+            text=tr("app.subtitle"),
+            wraplength=930,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 14))
 
         self._path_row(frm, tr("path.save_root"), self.root_var, self.choose_root)
         self._path_row(frm, tr("path.game_root"), self.game_root_var, self.choose_game_root)
@@ -20736,18 +20767,6 @@ class App:
         # ログ欄は 10 行（窓を広げると、ログ欄が広がります）
         self.status = tk.Text(frm, height=10, wrap="word")
         self.status.pack(fill="both", expand=True)
-        self.log(tr("log.ready", app=APP_NAME, version=VERSION))
-        self.log(tr("log.settings_file", path=settings_path()))
-
-        # 窓の大きさを中身に合わせます（2026-11-21）。幅は 1000 を下限にします。翻訳が長いときや、
-        # 今後項目を足したときも、中身が求める大きさに自動で合います（作業領域より大きくしません）。
-        fit_window_to_content(self.master, min_width=1000)
-
-        if self._suite and self._suite.get("writable") and not self._suite.get("exists") and not self._first_run:
-            self.master.after(500, self._save_suite_now)
-
-        if self._first_run:
-            self.master.after(300, self.show_quick_start_guide)
 
     def _on_language_selected(self, *_):
         selected = self.language_var.get()
@@ -20756,10 +20775,92 @@ class App:
             return
         self._settings_language = code
         self._save_settings_now()
-        message = tr("language.saved")
-        if os.environ.get("FH6_ORGANIZER_LANG"):
-            message += "\n\n" + tr("language.env_override")
-        messagebox.showinfo(tr("language.saved_title"), message)
+        if self._language_env_override or os.environ.get("FH6_ORGANIZER_LANG"):
+            # 開発用の環境変数で言語を決めているときは、画面の言語を変えずに保存だけを知らせます。
+            messagebox.showinfo(
+                tr("language.saved_title"),
+                tr("language.saved") + "\n\n" + tr("language.env_override"),
+            )
+            return
+        if self._busy_for_language_change():
+            # レポートの作成などの途中では、途中の知らせ・作るレポートの言語が混ざらないよう、
+            # 終わってから画面の言語を変えます（設定は今保存します）。
+            self._pending_language = code
+            self.log(translate(code, "language.deferred"))
+            return
+        self.apply_ui_language(code)
+
+    def _busy_for_language_change(self) -> bool:
+        """言語の切り替えを後回しにする処理（レポートの作成・車両データの更新の確認・連携の登録と解除）の途中か。"""
+        return bool(self._scan_running or self._vehicle_metadata_update_running or self._integration_running)
+
+    def _apply_pending_language(self) -> None:
+        """処理の途中で選ばれた言語があれば、処理が終わった今、画面に反映します。"""
+        code = self._pending_language
+        if code is None or self._busy_for_language_change():
+            return
+        self._pending_language = None
+        if code != get_language():
+            self.apply_ui_language(code)
+
+    def _open_child_windows(self) -> list:
+        """開いている小さな窓を、開き直す関数の一覧で返します（言語の切り替えで閉じて開き直すため）。"""
+        windows = (
+            ("_quick_start_window", self.show_quick_start_guide),
+            ("_support_window", self.show_support_info),
+            ("_integration_window", self.show_integration_dialog),
+            ("_creator_links_window", self.show_creator_links_dialog),
+        )
+        opened = []
+        for attribute, reopen in windows:
+            win = getattr(self, attribute, None)
+            try:
+                alive = win is not None and bool(win.winfo_exists())
+            except tk.TclError:
+                alive = False
+            if alive:
+                opened.append((attribute, win, reopen))
+        return opened
+
+    def apply_ui_language(self, code: str) -> None:
+        """画面の言語をその場で変えます（起動し直さない）。
+
+        主の窓の部品を新しい言語で作り直し、入力の値・チェックの状態・ログの欄の中身は残します。
+        開いている小さな窓（初回利用ガイド・サポート情報・連携・作成者のまとめ）は、閉じて新しい言語で
+        開き直します。窓の大きさは、作り直した中身に合わせます（日本語と英語で幅が変わるため）。
+        """
+        set_language(code)
+        log_text = ""
+        try:
+            log_text = self.status.get("1.0", "end-1c")
+        except (AttributeError, tk.TclError):
+            pass
+        reopen = []
+        for attribute, win, open_again in self._open_child_windows():
+            setattr(self, attribute, None)
+            try:
+                win.destroy()
+            except tk.TclError:
+                pass
+            reopen.append(open_again)
+        if self._main_frame is not None:
+            try:
+                self._main_frame.destroy()
+            except tk.TclError:
+                pass
+            self._main_frame = None
+        self._build_main_ui()
+        if log_text:
+            self.status.insert("1.0", log_text + "\n")
+        self.log(tr("language.applied", language=self._language_labels.get(code, code)))
+        # 作り直した部品にも、今の配色を当てます（tk.Text などの色）
+        apply_gui_theme(self.master, self._theme)
+        fit_window_to_content(self.master, min_width=1000)
+        for open_again in reopen:
+            try:
+                open_again()
+            except Exception as exc:  # 開き直せなくても、主の窓の切り替えは済ませる
+                self.log(tr("settings.save_warning", error=exc))
 
     def _on_theme_selected(self, *_):
         code = self._theme_codes.get(self.theme_var.get(), "system")
@@ -20940,6 +21041,7 @@ class App:
     def show_support_info(self):
         win = tk.Toplevel(self.master)
         win.withdraw()
+        self._support_window = win
         win.title(f"{APP_NAME} — {tr('support.title')}")
         win.minsize(720, 560)
         try:
@@ -21004,6 +21106,7 @@ class App:
         import queue
         win = tk.Toplevel(self.master)
         win.withdraw()
+        self._integration_window = win
         win.title(f"{APP_NAME} — {tr('integration.title')}")
         try:
             win.transient(self.master)
@@ -21079,6 +21182,8 @@ class App:
                 for button in action_buttons:
                     button.configure(state="normal")
                 grow()
+            self._integration_running = False
+            self._apply_pending_language()
 
         def poll():
             try:
@@ -21090,6 +21195,7 @@ class App:
             finish(action, results)
 
         def run(action):
+            self._integration_running = True
             for button in action_buttons:
                 button.configure(state="disabled")
             message_var.set(tr("integration.running"))
@@ -21572,6 +21678,9 @@ class App:
             self.vehicle_metadata_update_btn.configure(state="normal")
         except Exception:
             pass
+        # 確かめの途中で選ばれた言語は、この処理を抜けた後の空き時間に反映します（結果の知らせの窓は、
+        # 確かめたときの言語のまま出します）
+        self.master.after_idle(self._apply_pending_language)
 
     def _finish_vehicle_metadata_download(self, state, error):
         self._set_vehicle_metadata_update_idle()
@@ -21881,6 +21990,8 @@ class App:
     ):
         self.progress.stop()
         self._scan_running = False
+        # 作成の途中で選ばれた言語を、ここで画面に反映します（作ったレポートは、作り始めたときの言語のまま）
+        self._apply_pending_language()
         self.update_preflight()
         self.log(tr(
             "log.complete",
@@ -21934,6 +22045,7 @@ class App:
     def failed(self, e: Exception):
         self.progress.stop()
         self._scan_running = False
+        self._apply_pending_language()
         self.update_preflight()
         self.log(tr("log.error_type", name=type(e).__name__))
         self.log(tr("log.error", error=repr(e)))

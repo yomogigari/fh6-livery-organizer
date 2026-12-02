@@ -139,11 +139,23 @@ def language_display_name(code: str) -> str:
 
 def tr(key: str, /, **kwargs: object) -> str:
     """翻訳キーを取得し、必要なら ``str.format`` で値を埋め込みます。"""
-    if _current_language == PSEUDO_LANGUAGE:
+    return _translate_in(_current_language, key, kwargs)
+
+
+def translate(language: object, key: str, /, **kwargs: object) -> str:
+    """今の言語を変えずに、指定した言語の文を返します（切り替える前の知らせを、選んだ言語で出すため）。
+
+    レポートの作成の糸が同時に ``tr`` を使っていても混ざらないよう、プロセス全体の言語には触れません。
+    """
+    return _translate_in(normalize_language(language), key, kwargs)
+
+
+def _translate_in(language: str, key: str, kwargs: Mapping[str, object]) -> str:
+    if language == PSEUDO_LANGUAGE:
         base = EN_STRINGS.get(key, JA_STRINGS.get(key, key))
         template = pseudo_localize(base)
     else:
-        table = _TRANSLATIONS.get(_current_language, JA_STRINGS)
+        table = _TRANSLATIONS.get(language, JA_STRINGS)
         template = table.get(key, JA_STRINGS.get(key, key))
     if not kwargs:
         return template

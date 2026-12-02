@@ -54,11 +54,14 @@ class LocalizationTests(unittest.TestCase):
             if not (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name)
-                and node.func.id == "tr"
+                and node.func.id in {"tr", "translate"}
             ):
                 continue
-            if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
-                used.add(node.args[0].value)
+            # translate(言語, キー) はキーが 2 つ目（言語を指定して文を引く。2026-12-02）
+            key_index = 1 if node.func.id == "translate" else 0
+            key_arg = node.args[key_index] if len(node.args) > key_index else None
+            if isinstance(key_arg, ast.Constant) and isinstance(key_arg.value, str):
+                used.add(key_arg.value)
             else:
                 dynamic_calls.append(node.lineno)
         self.assertEqual(dynamic_calls, [], msg=f"動的tr()キーがあります: {dynamic_calls}")

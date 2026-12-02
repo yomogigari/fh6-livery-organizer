@@ -54,7 +54,9 @@ For these reasons, **reviewing and incorporating translation changes may take ti
 - The Organizer GUI uses the language in the settings shared by the three tools (`ui.language` in `%APPDATA%\Livery-Organizer-for-FH6\desktop-suite-settings.json`) first. When you choose a language, Organizer saves it both there and as `language` in its own `settings.json` (`%APPDATA%\Livery-Organizer-for-FH6\settings.json`).
 - If the shared settings are missing or unreadable (including running from source without `src/viewer/lo4fh6_desktop_suite`), Organizer uses `language` in `settings.json`.
 - The CLI uses only `language` in `settings.json`; it does not read the shared settings.
-- A language change in the main window takes effect on the next launch (the same applies to Navigator Bridge; the Viewer settings window switches immediately).
+- A language change in the main window takes effect immediately, without restarting. The main window's widgets are rebuilt in the new language; entered values, check boxes, and the log contents are kept. Open smaller windows (Quick Start Guide, Support Information, integration, creator links) are closed and reopened in the new language, and the window is resized to fit the rebuilt content.
+- If the language is changed while a report is being created, the vehicle data update is being checked, or the integration is being registered/unregistered, only the setting is saved and the screen switches when that task finishes (so progress messages and the report language are not mixed).
+- Navigator Bridge also rebuilds its window immediately. If the language is changed during a move to FH6, it switches when the move finishes. The Viewer settings window still switches immediately, and the other Viewer windows follow their own behavior.
 - During development/testing, `FH6_ORGANIZER_LANG=en` can temporarily override the saved language (Organizer only).
 - The environment-variable override does not rewrite the saved preference.
 - Generated HTML and Excel reports use the Organizer language that is active when the report is generated.
@@ -65,7 +67,7 @@ Since v0.5.0, Livery Viewer for FH6 and Navigator Bridge for FH6 are also availa
 
 | Tool / window | Strings | How the language is chosen | When a language change takes effect |
 | --- | --- | --- | --- |
-| Navigator Bridge | The `BRIDGE_EN` table in `src/navigator_bridge/navigator-bridge-for-fh6.py` (keyed by the Japanese text; text missing from the table stays Japanese) | Shared settings | Next launch |
+| Navigator Bridge | The `BRIDGE_EN` table in `src/navigator_bridge/navigator-bridge-for-fh6.py` (keyed by the Japanese text; text missing from the table stays Japanese) | Shared settings | Immediately (after the move finishes if a move is in progress) |
 | Viewer settings window | The `I18N` table in `src/viewer/viewer_gui.py` | Shared settings | Immediately (also saved to the shared settings) |
 | Viewer preview window (3D) | `src/viewer/tools/livery-inspector/locales/ja.js` / `en.js` (logic in `i18n.js` in the same folder) | The `lang` URL parameter (the language saved as `viewer_language` in the Viewer's `preview-settings.json`), otherwise the WebView2 language (`navigator.language`; English unless it is Japanese) | Immediately, through the Language selector in Display at the top right of the window (since v0.6.0, the chosen language is saved as `viewer_language` and used again the next time; it is not saved to the shared settings) |
 

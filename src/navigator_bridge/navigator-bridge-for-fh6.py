@@ -155,6 +155,8 @@ THEME_LABELS = {"system": "システム設定", "light": "ライト", "dark": "�
 # 日本語の文をそのまま鍵にして英語の表 BRIDGE_EN を引きます（表に無い文は日本語のまま）。
 BRIDGE_LANGUAGES = (("ja", "日本語"), ("en", "English"))
 BRIDGE_LANGUAGE = "ja"
+# 待機中の状態の文（言語を変えたとき、この文のままなら新しい言語の文に差し替える）
+WAITING_STATUS_TEXT = "待機中（タイトルが「Forza Horizon 6」と完全一致するウィンドウだけを検出します）"
 
 
 def _(text: str) -> str:
@@ -339,7 +341,7 @@ BRIDGE_EN = {
     "ダーク": "Dark",
     "言語": "Language",
     "言語の設定": "Language",
-    "言語の設定を保存しました。次回起動時に反映されます。": "The language setting was saved and will take effect the next time Bridge starts.",
+    "言語の設定を保存しました。移動が終わってから、画面の言語を切り替えます。": "The language setting was saved. The screen will switch languages when the move finishes.",
     "言語の設定を共有設定へ保存できませんでした: {0}": "Could not save the language to the shared settings: {0}",
     "マイデザインを開き直した後、FH6 の画面を見て、選択の枠が出るまで待つ": "After reopening My Designs, watch the FH6 screen and wait until the selection frame appears",
     "画面を見ずに、RET後の待ち時間だけ待つ": "Do not watch the screen; only wait for the wait after RET",
@@ -3198,7 +3200,9 @@ class NavigatorApp:
         self._remember_livery_hint(args.target or "", getattr(args, "livery", ""))
         self.plan_var = tk.StringVar(value=_("移動先と最終実スロット番号を入力してください。"))
         self.operation_var = tk.StringVar(value=_("操作: —"))
-        self.status_var = tk.StringVar(value=_("待機中（タイトルが「Forza Horizon 6」と完全一致するウィンドウだけを検出します）"))
+        self.status_var = tk.StringVar(value=_(WAITING_STATUS_TEXT))
+        # 移動の途中で選んだ言語（移動が終わってから画面に反映する）
+        self._pending_language: str | None = None
         # Organizer連携欄で _build_ui() 中に参照するため、UI構築前に初期化する。
         self.protocol_status_var = tk.StringVar(value=_("Organizer連携: 確認中"))
         self.execution_format_var = tk.StringVar(value=_("実行形式: {0}").format(execution_format_label()))
@@ -3333,6 +3337,8 @@ class NavigatorApp:
         self._wrapping_labels: list[ttk.Label] = []
         outer = ttk.Frame(self.root, padding=14)
         outer.grid(sticky="nsew")
+        # 言語を変えたときは、この枠ごと消して作り直す（入力の値は枠の外の変数に持つので残る）
+        self._outer = outer
 
         header = ttk.Frame(outer)
         header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
@@ -3348,7 +3354,7 @@ class NavigatorApp:
             # 表示テーマ（Viewer・Organizer と共有。すぐに反映）
             theme_box = ttk.Frame(header)
             theme_box.pack(side="right", anchor="ne")
-            # 言語（Viewer・Organizer と共有。次回の起動で反映）
+            # 言語（Viewer・Organizer と共有。選ぶとすぐに、この画面を新しい言語で作り直す）
             ttk.Label(theme_box, text=_("言語")).pack(side="left")
             self._language_labels = dict(BRIDGE_LANGUAGES)
             self.language_var = tk.StringVar(value=self._language_labels[BRIDGE_LANGUAGE])
@@ -3526,14 +3532,62 @@ class NavigatorApp:
 
     def _on_language_selected(self, *_args) -> None:
         code = {label: code for code, label in BRIDGE_LANGUAGES}.get(self.language_var.get(), "ja")
-        if not self._suite_writable:
+        if self._suite_writable:
+            error = save_suite_language(code)
+            if error:
+                self.status_var.set(_("言語の設定を共有設定へ保存できませんでした: {0}").format(error))
+                return
+        if code == BRIDGE_LANGUAGE:
+            self._pending_language = None
             return
-        error = save_suite_language(code)
-        if error:
-            self.status_var.set(_("言語の設定を共有設定へ保存できませんでした: {0}").format(error))
+        if self.running:
+            # FH6 へ送っている途中は、知らせの言語が混ざらないよう、移動が終わってから切り替える
+            self._pending_language = code
+            self.status_var.set(_("言語の設定を保存しました。移動が終わってから、画面の言語を切り替えます。"))
             return
-        if code != BRIDGE_LANGUAGE:
-            show_app_info(self.root, _("言語の設定を保存しました。次回起動時に反映されます。"), _("言語の設定"))
+        self.apply_language(code)
+
+    def apply_language(self, code: str) -> None:
+        """画面の言語をその場で変える（起動し直さない）。
+
+        部品を新しい言語で作り直し、入力の値・チェックの状態は残す。移動計画・操作・連携の状態の文は
+        新しい言語で作り直し、状態の行は待機中の文のときだけ差し替える（移動の結果などの知らせは残す）。
+        """
+        old_waiting = _(WAITING_STATUS_TEXT)
+        status = self.status_var.get()
+        set_bridge_language(code)
+        self._pending_language = None
+        try:
+            self._outer.destroy()
+        except tk.TclError:
+            pass
+        self._build_ui()
+        if status == old_waiting:
+            self.status_var.set(_(WAITING_STATUS_TEXT))
+        self.set_running(self.running)
+        self.refresh_protocol_status()
+        self.update_preview()
+        self._refit_window()
+
+    def _refit_window(self) -> None:
+        """作り直した中身に窓の大きさを合わせる。位置はそのままにし、作業領域からはみ出すときだけ寄せる。"""
+        self.root.update_idletasks()
+        for label in self._wrapping_labels:
+            self._set_wrap_length(label, label.winfo_width())
+        self.root.update_idletasks()
+        required_width, required_height = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
+        left, top, right, bottom = _work_area_rect(self.root)
+        if required_width > right - left or required_height > bottom - top:
+            fit_window_to_content(self.root)
+            return
+        # 大きさの指定を外し、中身が求める大きさに戻す（日本語と英語で幅が変わる）
+        self.root.geometry("")
+        x, y = self.root.winfo_x(), self.root.winfo_y()
+        if left <= x < right and top <= y < bottom:
+            new_x = min(x, right - required_width)
+            new_y = min(y, bottom - required_height)
+            if (new_x, new_y) != (x, y):
+                self.root.geometry(f"+{max(left, new_x)}+{max(top, new_y)}")
 
     def _on_theme_selected(self, *_args) -> None:
         code = {_(label): code for code, label in THEME_LABELS.items()}.get(self.theme_var.get(), "system")
@@ -4034,6 +4088,9 @@ class NavigatorApp:
                 play_alert_sound()
             if error:
                 show_app_error(self.root, text)
+            if self._pending_language is not None:
+                # 移動の途中で選ばれた言語を、ここで画面に反映する
+                self.apply_language(self._pending_language)
             pending = self.pending_ipc_payload
             self.pending_ipc_payload = None
             if pending:
