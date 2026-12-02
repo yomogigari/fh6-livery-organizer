@@ -59,7 +59,8 @@ See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the 
 - Keep / Delete candidate / Undecided organization states
 - Favorites, Review later, tags, and notes
 - Persistent creator colors with a dedicated creator-color manager
-- **Creator links**, which counts a creator who changed their name as one person
+- **Creator links**, which counts a creator who changed their name as one person (current names that Navigator Bridge read on the FH6 screen are also offered as candidates)
+- “Newer version exists” / “Latest version” marks for paints that the same creator published again, and a bulk action that marks the older versions as delete candidates
 - Creator upload-date display and newest-first / oldest-first sorting
 - Similar-candidate review (exact thumbnail match and similar paint content) with Similar: highest first / lowest first sorting
 - Re-download duplicate comparison and organization
@@ -367,6 +368,10 @@ FH6 save-data and game-asset structures are not controlled by this project. Game
 The 3D rendering of Livery Viewer for FH6 is an independent reproduction from the game files and does not exactly match the in-game appearance. It has not been verified to match the Xbox or PC game screen.
 
 Navigator Bridge does not read the cursor position from the game's memory. With “Screen check” on (the default; you can turn it off in the Bridge window), it captures only the leftmost column of My Designs in the FH6 window, waits for the selection frame after reopening My Designs, reads the title and date of the selected design with the text recognition built into Windows (through Windows PowerShell), and resends Left / Right / Down (up to twice) if the position is wrong. Captured images are not sent anywhere. If the screen cannot be captured or read, Bridge only sends keys at the set intervals; dropped key input can then leave the cursor at a different position. Adjust the timing settings when necessary and confirm the final state in FH6.
+
+When the check after a move reads a creator on the tile (the current gamertag on the FH6 screen) that differs from the name in the save data, Bridge counts “save-data name → screen name” in `navigator-bridge-creator-sightings.json`, in the same folder as the navigation settings. Names that look like misread text (`I` and `1`, `O` and `0`, and so on) are not counted. Creator Links in the Organizer offers only pairs read at least twice as candidates and never links them automatically.
+
+The **Move in FH6** button (or the `F` key) in the Vinyl Groups tool of Livery Viewer for FH6 moves to the selected vinyl group in FH6's My Vinyl Groups screen. The order is read from the vinyl groups in the save data (read only). The screen-reading values for My Vinyl Groups (frame position and color) have not yet been tuned against the real game. Therefore, in My Vinyl Groups, Bridge stops without sending any key when it cannot see the selection frame, and it also stops without sending movement keys when the selection is not on #1 after reopening with `Esc` → `Return`. The keys are the same as for My Designs (Left, Right, Down, and the fixed `Esc` / `Return`).
 
 When reporting a problem, do not publish private information or your actual GameSave files.
 

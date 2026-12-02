@@ -179,6 +179,47 @@ can cause the resulting cursor position to differ from the target. Increase the
 key interval or waits if necessary and confirm the final position yourself.
 
 
+■ Recording creator names seen on the screen (Creator Links candidates)
+
+The creator on an FH6 tile is the current online gamertag. The save data keeps
+the name from the time of download. When "confirm and fix the position after
+moving" reads a creator on the tile that differs from the save-data name,
+Bridge counts "save-data name -> screen name" in this file (the same folder as
+the navigation settings):
+
+  %APPDATA%\Livery-Organizer-for-FH6\navigator-bridge-creator-sightings.json
+
+To keep misread text out of the candidates, Bridge does not count:
+  - readings where the title line was not read clearly (the creator line is unknown)
+  - text that is not shaped like a gamertag (letters, digits and spaces)
+  - names that equal or closely match the save-data name after folding easily
+    confused characters (I and 1, O and 0, rn and m, and so on)
+Creator Links in the Organizer offers only pairs read at least twice as
+candidates. It never links them automatically.
+
+
+■ Moving in My Vinyl Groups (from Livery Viewer for FH6)
+
+Press "Move in FH6" (or the F key) in the Vinyl Groups tool of Livery Viewer
+for FH6 to move to the selected vinyl group in FH6's My Vinyl Groups screen.
+Open My Vinyl Groups in FH6 first and select any group.
+
+  - The order is read from the vinyl groups (LayerGroup_*) in the save data,
+    by the ID in the folder name (read only).
+  - After moving, Bridge reads the title in the selection frame and compares it
+    with the target (up to two resends, as in My Designs).
+  - The screen-reading values for My Vinyl Groups (frame position, title band,
+    frame color) have not yet been tuned against the real game. Unlike My
+    Designs, Bridge therefore stops without sending keys when:
+      - it cannot find the selection frame on the screen (no key is sent)
+      - "confirm and fix the position after moving" is off (no key is sent)
+      - after ESC -> RET of "Return to #001U", the selection is not on #1
+        (no movement key is sent)
+      - it cannot confirm the position after moving (window and sound alert)
+  - The keys are the same as for My Designs (Left, Right, Down, and the fixed
+    ESC / RET).
+
+
 ■ Starting position #001U
 
 Normal movement calculations use #001U as the starting point.

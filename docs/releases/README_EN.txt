@@ -225,6 +225,11 @@ responsibility and check the game's terms of use.
 - Favorites, Review later, tags, and notes
 - Persistent creator colors and a dedicated creator-color manager
 - Creator links, which counts a creator who changed their name as one person
+  (current names that Navigator Bridge read on the FH6 screen are also offered
+  as candidates)
+- "Newer version exists" / "Latest version" marks for paints that the same
+  creator published again, and a bulk action that marks the older versions as
+  delete candidates
 - Creator upload-date display and newest-first / oldest-first sorting
 - Per-vehicle organization progress and unfinished-vehicle navigation
 - Undo / Redo
