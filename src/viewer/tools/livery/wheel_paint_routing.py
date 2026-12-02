@@ -13,7 +13,7 @@ REFERENCE_PROJECT = "参照製品（外部の公開実装。形式・挙動の�
 REFERENCE_COMMIT = "2c54a63ddc6a687eb18cde8e7a01a259093d4bc4"
 REFERENCE_LICENSE = "AGPL-3.0"
 
-# 1-based indices match the C_livery paintable-group names.
+# 1 から数える番号は、C_livery の塗れるグループの名前に合う。
 AXLE_CHANNEL_BY_MATERIAL_TOKEN: dict[str, int] = {
     "rim": 1,
     "rim2": 2,
@@ -90,11 +90,11 @@ def route_for_material(
 
 
 def build_report(binding: dict[str, Any], *, include_rows_without_user_color0: bool = False) -> dict[str, Any]:
-    """Build a per-mesh routing report from a wheel material-binding report.
+    """ホイールの材質の結び付けの報告から、メッシュごとの振り分けの報告を作る。
 
-    ``binding`` should follow the structural output of the r260 wheel material /
-    user-colour binding audit.  Only meshes that expose ``g_CarUserColor0`` are
-    routed unless ``include_rows_without_user_color0`` is set.
+    ``binding`` は、r260 のホイールの材質・利用者の色の結び付けの調べの
+    構造に沿った出力に従うこと。``include_rows_without_user_color0`` を付けない限り、
+    振り分けるのは ``g_CarUserColor0`` を持つメッシュだけ。
     """
 
     cars_out: list[dict[str, Any]] = []

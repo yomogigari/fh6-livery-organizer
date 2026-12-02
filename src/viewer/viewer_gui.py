@@ -28,6 +28,10 @@ VIEWER_FIXTURE_FORMAT = "lo4fh6_viewer_livery_fixture_v1"
 LIVERY_NAME_RE = re.compile(r"^Livery_(\d+)(?:_|$)", re.IGNORECASE)
 CONFIG_FORMAT = "lo4fh6_preview_viewer_gui_v1"
 SHARED_UI_CSS = ROOT / "tools" / "livery-inspector" / "lo4fh6-ui.css"
+# 短いヘルプ（2026-12-02）：3D の画面と同じ部品と文（locales の help.*）を、設定画面の中に埋め込む
+HELP_SCRIPT = ROOT / "tools" / "livery-inspector" / "viewer-help.js"
+HELP_LOCALES = ROOT / "tools" / "livery-inspector" / "locales"
+HELP_EXPORT_LINE = "export {installViewerHelp, HELP_SECTIONS, HELP_ORDERS};"
 
 BUILD_IDENTITY_PATH = ROOT / "tools" / "livery-inspector" / "lo4fh6-build-identity.json"
 BUILD_IDENTITY_SCHEMA = "lo4fh6.viewer.private-build-identity.v1"
@@ -122,6 +126,44 @@ def _shared_ui_css() -> str:
     return SHARED_UI_CSS.read_text(encoding="utf-8")
 
 
+def _help_inline_script() -> str:
+    """設定画面に埋め込むヘルプの台本（2026-12-02）。
+
+    3D の画面の viewer-help.js（最後の export の行だけを外す）と、locales の ja.js・en.js の中身（export default の
+    後の物）を 1 つの台本にする。設定画面はファイルを import できないため。読めないときは空を返し、
+    設定画面はヘルプのボタンを出さない（設定画面そのものは止めない）。
+    """
+    try:
+        module = HELP_SCRIPT.read_text(encoding="utf-8")
+        if module.count(HELP_EXPORT_LINE) != 1:
+            return ""
+        module = module.replace(HELP_EXPORT_LINE, "")
+        texts = {}
+        for language in ("ja", "en"):
+            source = (HELP_LOCALES / f"{language}.js").read_text(encoding="utf-8")
+            _head, found, body = source.partition("export default")
+            if not found:
+                return ""
+            texts[language] = body.strip().rstrip(";")
+    except (OSError, UnicodeError):
+        return ""
+    script = "\n".join((
+        "(() => {",
+        module,
+        "const helpTexts = {ja: " + texts["ja"] + ", en: " + texts["en"] + "};",
+        "const helpButton = document.getElementById('gui-help');",
+        "const helpLanguage = () => document.getElementById('suite-language')?.value === 'en' ? 'en' : 'ja';",
+        "if (helpButton) {",
+        "  helpButton.hidden = false;",
+        "  installViewerHelp({button: helpButton, screen: 'settings',",
+        "    text: key => helpTexts[helpLanguage()][key] ?? helpTexts.en[key] ?? key});",
+        "}",
+        "})();",
+    ))
+    # 台本の中の "</" で、HTML の <script> が途中で終わらないようにする（JS の文字列では同じ意味）
+    return script.replace("</", "<\\/")
+
+
 def _local_appdata() -> Path:
     raw = os.environ.get("LOCALAPPDATA")
     if raw:
@@ -160,11 +202,11 @@ def normalize_livery_source(value: str | Path) -> Path:
 
 
 def prefer_current_livery_source(value: str | Path) -> Path:
-    """Save a live GameSave ``current`` alias, not its changing numeric target.
+    """変わる番号の行き先でなく、使っている GameSave の ``current`` の別名を保存する。
 
-    Only a validated per-profile GameSave link is eligible.  Never rewrite a
-    regular copied Livery folder, a non-link ``current`` directory, or a link
-    pointing outside its profile.  No account ID or save-slot number is fixed.
+    確かめた、プロファイルごとの GameSave のリンクだけを対象にする。ふつうに写した
+    Livery のフォルダー、リンクでない ``current`` のフォルダー、プロファイルの外を指すリンクは
+    決して書き換えない。アカウントの ID やセーブのスロットの番号は決め打ちしない。
     """
     source = normalize_livery_source(value)
     if not LIVERY_NAME_RE.match(source.name):
@@ -185,7 +227,7 @@ def prefer_current_livery_source(value: str | Path) -> Path:
         if not is_link:
             return source
         link_target = current.resolve(strict=True)
-        # The moving alias must target a sibling numbered slot of this profile.
+        # 動く別名は、このプロファイルの、隣にある番号のスロットを指すこと。
         if link_target.parent != profile.resolve(strict=True) or not link_target.name.isdecimal():
             return source
         candidate = current / "ContainersRoot" / source.name
@@ -234,7 +276,7 @@ def validate_livery_source(value: str | Path) -> tuple[Path, int]:
     if car_id is None:
         raise LauncherInputError("carIdNotFound",
                                  "フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。")
-    # abspath normalizes relative input without dereferencing GameSave/current.
+    # abspath は、GameSave/current をたどらずに、相対の入力を正規化する。
     return Path(os.path.abspath(source)), car_id
 
 
@@ -393,6 +435,24 @@ def preview_command(source: Path, game_folder: Path, output_root: Path, car_id: 
     )
 
 
+def vinyl_groups_command(source_value: str | Path, game_value: str | Path, language: str = "ja") -> list[str]:
+    """バイナルグループを見る道具を起動する命令。
+
+    設定画面の欄の値を渡す（空・無い場所は渡さず、道具が共通の設定と既定の場所から決める）。Livery_* フォルダーは、
+    その親（保存のデータの ContainersRoot）を探す場所として渡す。
+    """
+    args: list[str] = []
+    source = normalize_livery_source(source_value) if str(source_value or "").strip() else None
+    if source is not None and source.is_dir():
+        is_livery = (source / "C_livery").is_file() or bool(LIVERY_NAME_RE.match(source.name))
+        args += ["--save-root", str(source.parent if is_livery else source)]
+    game = Path(str(game_value)).expanduser() if str(game_value or "").strip() else None
+    if game is not None and game.is_dir():
+        args += ["--game-folder", str(game)]
+    args += ["--language", "en" if language == "en" else "ja"]
+    return self_command('vinyl-groups', *args)
+
+
 def _creationflags() -> int:
     return int(getattr(subprocess, "CREATE_NO_WINDOW", 0)) if os.name == "nt" else 0
 
@@ -489,9 +549,9 @@ def gamedb_state() -> dict[str, Any]:
 
 
 def _windows_folder_dialog(title: str, directory: str = "") -> str:
-    # Use an STA Windows Forms picker instead of invoking pywebview's dialog
-    # from a JS API callback. This avoids WebView2/pywebview combinations where
-    # the folder picker can fail to surface even though the JS call succeeds.
+    # pywebview の知らせの窓を、JS の API の呼び戻しから呼ぶ代わりに、
+    # STA の Windows Forms の選ぶ窓を使う。こうして、WebView2・pywebview の組み合わせで、
+    # JS の呼び出しはうまくいくのに、フォルダーを選ぶ窓が出てこないことを避ける。
     script = "\n".join([
         "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
         "Add-Type -AssemblyName System.Windows.Forms",
@@ -577,6 +637,7 @@ def _launcher_html(config: dict[str, str]) -> str:
                                ensure_ascii=False).replace('<', '\\u003c')
     palette_json = json.dumps(PALETTES, ensure_ascii=True)
     shared_css = _shared_ui_css()
+    help_script = _help_inline_script()
     # 既存lo4fh6-ui.cssの変数だけを上書きし、rendererやGUIイベント構造は維持。
     def palette(name: str) -> str:
         t = PALETTES[name]
@@ -601,7 +662,8 @@ def _launcher_html(config: dict[str, str]) -> str:
 <style>{theme_css}</style>
 <style>
 body{{margin:0}}
-main{{max-width:1040px;margin:0 auto;padding:10px 16px 8px;box-sizing:border-box}}h1{{font-size:23px;margin:0 0 4px}}p{{color:var(--lo4-text-muted);line-height:1.4;margin:0 0 5px}}
+main{{max-width:1040px;margin:0 auto;padding:10px 16px 8px;box-sizing:border-box}}h1{{font-size:23px;margin:0 0 4px}}
+.title-row{{display:flex;align-items:center;justify-content:space-between;gap:8px}}.title-row .lo4-help-button{{min-height:28px;min-width:28px;margin:0 0 4px}}p{{color:var(--lo4-text-muted);line-height:1.4;margin:0 0 5px}}
 .card{{padding:8px 12px;margin-top:7px}}.row{{display:grid;grid-template-columns:150px minmax(0,1fr) 66px;gap:8px;align-items:center;margin:5px 0}}.row>.lo4-button{{width:66px;min-width:66px;padding-left:7px;padding-right:7px}}
 label{{color:var(--lo4-text-control)}}input{{width:100%;min-width:0;box-sizing:border-box}}input[type=checkbox]{{width:auto;min-width:0}}
 .checkrow{{display:flex;gap:8px;align-items:center;margin:8px 0 2px}}
@@ -611,7 +673,7 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 .gamedb-state{{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:-1px 0 4px 158px;min-height:28px}}
 .gamedb-state .lo4-button{{min-height:0;padding:3px 10px;white-space:nowrap}}
 @media(max-width:700px){{.row{{grid-template-columns:1fr}}.gamedb-state{{margin-left:0}}}}
-</style></head><body class="lo4-ui"><main><h1>Livery Viewer for FH6</h1>
+</style></head><body class="lo4-ui"><main><div class="title-row"><h1>Livery Viewer for FH6</h1><button class="lo4-help-button" id="gui-help" type="button" title="ヘルプ（? キー）" aria-label="ヘルプ（? キー）" hidden>?</button></div>
 <div class="small" id="lo4fh6-gui-build-id" style="font-weight:700;margin:0 0 8px" data-label-ja="{html.escape(_build_identity_label())}" data-label-en="{html.escape(_build_identity_label_en())}">{html.escape(_build_identity_label())}</div>
 <p data-i18n="description">Organizerと連携して3Dリバリーを表示します。Livery_* フォルダーを指定してください。</p>
 <div class="card lo4-card"><div class="toolbar lo4-toolbar"><button class="lo4-button" onclick="registerIntegration()" data-i18n="register">Organizer連携を登録</button><button class="lo4-button" onclick="unregisterIntegration()" data-i18n="unregister">連携登録を解除</button></div>
@@ -625,15 +687,15 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 <div class="row"><label data-i18n="output">preview-cache</label><input class="lo4-input" id="output"><button class="lo4-button" onclick="chooseOutput()" data-i18n="browse">参照...</button></div>
 <div class="row"><label for="gamedb" data-i18n="gamedb">GameDB</label><input class="lo4-input" id="gamedb" spellcheck="false"><button class="lo4-button" onclick="chooseGamedb()" data-i18n="browse">参照...</button></div>
 <div class="gamedb-state small"><span id="gamedb-state"></span><button class="lo4-button" id="gamedb-clear" onclick="clearGamedb()" data-i18n="gamedbClear" hidden>設定を外す</button></div>
-<div class="toolbar lo4-toolbar" style="justify-content:flex-end;margin-top:16px"><button class="primary lo4-button lo4-button-primary" onclick="openPreview()" data-i18n="open">3Dプレビューを開く</button></div>
+<div class="toolbar lo4-toolbar" style="justify-content:flex-end;margin-top:16px"><button class="lo4-button" onclick="openVinylGroups()" data-i18n="vinylGroups">バイナルグループを見る</button><button class="primary lo4-button lo4-button-primary" onclick="openPreview()" data-i18n="open">3Dプレビューを開く</button></div>
 </div>
 <div class="card lo4-card"><div id="status" data-i18n="ready">準備完了</div><pre id="log"></pre><div class="small"><span data-i18n="log">ログ</span>: {html.escape(str(log_path()))}</div></div>
 </main><script>
 const INITIAL={initial};
 const INITIAL_SUITE={initial_suite};
 const I18N={{
- ja: {{liveryNotFound:'Livery_* フォルダーが見つかりません',cLiveryNotFound:'C_livery が見つかりません',carIdNotFound:'フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。',gameFolderInvalid:'FH6フォルダーを確認できません。インストール先または Content フォルダーを選択してください。',openFailed:'3Dプレビューを開始できませんでした',unsupportedSetting:'未対応の設定です',suiteSaveFailed:'共通表示設定を保存できません',suiteLoadFailed:'共通設定の読込に失敗しました。既存ファイルは変更していません',description:'Organizerと連携して3Dリバリーを表示します。Livery_* フォルダーを指定してください。',language:'言語',theme:'表示テーマ',system:'システム設定',light:'ライト',dark:'ダーク',register:'Organizer連携を登録',unregister:'連携登録を解除',game:'FH6フォルダー',livery:'Livery_* フォルダー',output:'preview-cache',browse:'参照...',ready:'準備完了',log:'ログ',open:'3Dプレビューを開く',chooseGame:'FH6フォルダーを選択してください...',chooseLivery:'Livery_* フォルダーを選択してください...',chooseOutput:'preview-cache フォルダーを選択してください...',selectFailed:'フォルダー選択に失敗しました',registering:'連携を登録しています...',unregistering:'連携登録を解除しています...',opening:'3Dプレビューを開始しています...',registerFailed:'Organizer連携を登録できませんでした',unregisterFailed:'Organizer連携を解除できませんでした',registerDone:'Organizer連携を登録しました',unregisterDone:'Organizer連携を解除しました',openDone:'3Dプレビューを起動しました',saveDone:'共通表示設定を保存しました',sourceMaterial:'原本材質',neutralGrade:'色補正中立化',wheelMode:'車輪・タイヤ',wheelProxy:'従来の車輪',wheelStock:'原本車輪（タイヤ補完）',wheelVerified:'原本4輪＋タイヤ（ローカル原本・研究比較）',appearanceError:'描画設定を保存できませんでした',standby:'Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。裏でメモリーを使います）',standbyDone:'Organizerの起動時の準備の設定を保存しました',standbyError:'設定を保存できませんでした',gamedb:'GameDB',gamedbClear:'設定を外す',chooseGamedb:'GameDB のファイルを選択してください...',gamedbInUse:'この GameDB を使います（ロゴのステッカーと、ホイール・タイヤの位置・寸法をより正確に表示します）',gamedbFoundDefault:'既定の場所で見つけた GameDB を使います',gamedbEnvironment:'環境変数 LO4FH6_GAMEDB の GameDB を使います（この欄より優先されます）',gamedbNone:'GameDB は未設定です（無くても表示できます。あると、ロゴのステッカーと、ホイール・タイヤをより正確に表示します）',gamedbUnusable:'GameDB として使えません：',gamedbNotFound:'ファイルが見つかりません',gamedbNotSqlite:'SQLite のデータベースとして読めません',gamedbMissingTables:'車の表（data_car など）がそろっていません',gamedbInvalid:'内容を確かめられません',gamedbSaveFailed:'GameDB の設定を保存できませんでした',gamedbSaved:'GameDB を設定しました',gamedbCleared:'GameDB の設定を外しました',outputInGameSave:'preview-cache を GameSave（ペイントのセーブデータ）の中には置けません。ほかの場所を選んでください。',outputInGameFolder:'preview-cache を FH6 のフォルダーの中には置けません。ほかの場所を選んでください。'}},
- en: {{liveryNotFound:'The Livery_* folder was not found',cLiveryNotFound:'C_livery was not found',carIdNotFound:'The Car ID could not be read from the folder name. Choose a Livery_<Car ID>_* folder.',gameFolderInvalid:'The FH6 folder could not be confirmed. Choose the install folder or its Content folder.',openFailed:'Could not start the 3D preview',unsupportedSetting:'This setting is not supported',suiteSaveFailed:'Could not save the shared appearance settings',suiteLoadFailed:'Could not read the shared settings. The existing file was not changed',description:'Preview liveries in 3D and connect with Organizer. Choose a Livery_* folder to start.',language:'Language',theme:'Theme',system:'Follow system',light:'Light',dark:'Dark',register:'Register Organizer integration',unregister:'Remove Organizer integration',game:'FH6 folder',livery:'Livery_* folder',output:'preview-cache',browse:'Browse...',ready:'Ready',log:'Log',open:'Open 3D preview',chooseGame:'Choose your FH6 folder...',chooseLivery:'Choose a Livery_* folder...',chooseOutput:'Choose preview-cache folder...',selectFailed:'Folder selection failed',registering:'Registering Organizer integration...',unregistering:'Removing Organizer integration...',opening:'Launching 3D preview...',registerFailed:'Could not register Organizer integration',unregisterFailed:'Could not remove Organizer integration',registerDone:'Organizer integration registered',unregisterDone:'Organizer integration removed',openDone:'3D preview launched',saveDone:'Shared appearance saved',sourceMaterial:'Source materials',neutralGrade:'Neutral livery grade',wheelMode:'Wheels / tires',wheelProxy:'Legacy wheels',wheelStock:'Recovered wheel with neutral tire',wheelVerified:'Local original wheels + tires (research comparison)',appearanceError:'Could not save rendering settings',standby:'Prepare the 3D preview when Organizer starts (faster first preview; uses memory in the background)',standbyDone:'Organizer startup preparation setting saved',standbyError:'Could not save the setting',gamedb:'GameDB',gamedbClear:'Clear',chooseGamedb:'Choose the GameDB file...',gamedbInUse:'This GameDB is used (logo stickers and wheel/tire placement and size are shown more accurately).',gamedbFoundDefault:'Using the GameDB found in the default folder.',gamedbEnvironment:'Using the GameDB from the LO4FH6_GAMEDB environment variable (it takes priority over this field).',gamedbNone:'No GameDB is set (previews still work; with a GameDB, logo stickers and wheels/tires are shown more accurately).',gamedbUnusable:'Cannot use this as a GameDB: ',gamedbNotFound:'the file was not found',gamedbNotSqlite:'it cannot be read as an SQLite database',gamedbMissingTables:'the vehicle tables (data_car, etc.) are missing',gamedbInvalid:'its contents could not be verified',gamedbSaveFailed:'Could not save the GameDB setting',gamedbSaved:'GameDB set',gamedbCleared:'GameDB setting cleared',outputInGameSave:'preview-cache cannot be inside GameSave (the paint save data). Choose another folder.',outputInGameFolder:'preview-cache cannot be inside the FH6 folder. Choose another folder.'}}
+ ja: {{liveryNotFound:'Livery_* フォルダーが見つかりません',cLiveryNotFound:'C_livery が見つかりません',carIdNotFound:'フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。',gameFolderInvalid:'FH6フォルダーを確認できません。インストール先または Content フォルダーを選択してください。',openFailed:'3Dプレビューを開始できませんでした',unsupportedSetting:'未対応の設定です',suiteSaveFailed:'共通表示設定を保存できません',suiteLoadFailed:'共通設定の読込に失敗しました。既存ファイルは変更していません',description:'Organizerと連携して3Dリバリーを表示します。Livery_* フォルダーを指定してください。',language:'言語',theme:'表示テーマ',system:'システム設定',light:'ライト',dark:'ダーク',register:'Organizer連携を登録',unregister:'連携登録を解除',game:'FH6フォルダー',livery:'Livery_* フォルダー',output:'preview-cache',browse:'参照...',ready:'準備完了',log:'ログ',open:'3Dプレビューを開く',vinylGroups:'バイナルグループを見る',vinylGroupsOpening:'バイナルグループの画面を開いています...',vinylGroupsDone:'バイナルグループの画面を起動しました',vinylGroupsFailed:'バイナルグループの画面を開始できませんでした',chooseGame:'FH6フォルダーを選択してください...',chooseLivery:'Livery_* フォルダーを選択してください...',chooseOutput:'preview-cache フォルダーを選択してください...',selectFailed:'フォルダー選択に失敗しました',registering:'連携を登録しています...',unregistering:'連携登録を解除しています...',opening:'3Dプレビューを開始しています...',registerFailed:'Organizer連携を登録できませんでした',unregisterFailed:'Organizer連携を解除できませんでした',registerDone:'Organizer連携を登録しました',unregisterDone:'Organizer連携を解除しました',openDone:'3Dプレビューを起動しました',saveDone:'共通表示設定を保存しました',sourceMaterial:'原本材質',neutralGrade:'色補正中立化',wheelMode:'車輪・タイヤ',wheelProxy:'従来の車輪',wheelStock:'原本車輪（タイヤ補完）',wheelVerified:'原本4輪＋タイヤ（ローカル原本・研究比較）',appearanceError:'描画設定を保存できませんでした',standby:'Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。裏でメモリーを使います）',standbyDone:'Organizerの起動時の準備の設定を保存しました',standbyError:'設定を保存できませんでした',gamedb:'GameDB',gamedbClear:'設定を外す',chooseGamedb:'GameDB のファイルを選択してください...',gamedbInUse:'この GameDB を使います（ロゴのステッカーと、ホイール・タイヤの位置・寸法をより正確に表示します）',gamedbFoundDefault:'既定の場所で見つけた GameDB を使います',gamedbEnvironment:'環境変数 LO4FH6_GAMEDB の GameDB を使います（この欄より優先されます）',gamedbNone:'GameDB は未設定です（無くても表示できます。あると、ロゴのステッカーと、ホイール・タイヤをより正確に表示します）',gamedbUnusable:'GameDB として使えません：',gamedbNotFound:'ファイルが見つかりません',gamedbNotSqlite:'SQLite のデータベースとして読めません',gamedbMissingTables:'車の表（data_car など）がそろっていません',gamedbInvalid:'内容を確かめられません',gamedbSaveFailed:'GameDB の設定を保存できませんでした',gamedbSaved:'GameDB を設定しました',gamedbCleared:'GameDB の設定を外しました',outputInGameSave:'preview-cache を GameSave（ペイントのセーブデータ）の中には置けません。ほかの場所を選んでください。',outputInGameFolder:'preview-cache を FH6 のフォルダーの中には置けません。ほかの場所を選んでください。'}},
+ en: {{liveryNotFound:'The Livery_* folder was not found',cLiveryNotFound:'C_livery was not found',carIdNotFound:'The Car ID could not be read from the folder name. Choose a Livery_<Car ID>_* folder.',gameFolderInvalid:'The FH6 folder could not be confirmed. Choose the install folder or its Content folder.',openFailed:'Could not start the 3D preview',unsupportedSetting:'This setting is not supported',suiteSaveFailed:'Could not save the shared appearance settings',suiteLoadFailed:'Could not read the shared settings. The existing file was not changed',description:'Preview liveries in 3D and connect with Organizer. Choose a Livery_* folder to start.',language:'Language',theme:'Theme',system:'Follow system',light:'Light',dark:'Dark',register:'Register Organizer integration',unregister:'Remove Organizer integration',game:'FH6 folder',livery:'Livery_* folder',output:'preview-cache',browse:'Browse...',ready:'Ready',log:'Log',open:'Open 3D preview',vinylGroups:'View vinyl groups',vinylGroupsOpening:'Opening the vinyl group window...',vinylGroupsDone:'Vinyl group window launched',vinylGroupsFailed:'Could not start the vinyl group window',chooseGame:'Choose your FH6 folder...',chooseLivery:'Choose a Livery_* folder...',chooseOutput:'Choose preview-cache folder...',selectFailed:'Folder selection failed',registering:'Registering Organizer integration...',unregistering:'Removing Organizer integration...',opening:'Launching 3D preview...',registerFailed:'Could not register Organizer integration',unregisterFailed:'Could not remove Organizer integration',registerDone:'Organizer integration registered',unregisterDone:'Organizer integration removed',openDone:'3D preview launched',saveDone:'Shared appearance saved',sourceMaterial:'Source materials',neutralGrade:'Neutral livery grade',wheelMode:'Wheels / tires',wheelProxy:'Legacy wheels',wheelStock:'Recovered wheel with neutral tire',wheelVerified:'Local original wheels + tires (research comparison)',appearanceError:'Could not save rendering settings',standby:'Prepare the 3D preview when Organizer starts (faster first preview; uses memory in the background)',standbyDone:'Organizer startup preparation setting saved',standbyError:'Could not save the setting',gamedb:'GameDB',gamedbClear:'Clear',chooseGamedb:'Choose the GameDB file...',gamedbInUse:'This GameDB is used (logo stickers and wheel/tire placement and size are shown more accurately).',gamedbFoundDefault:'Using the GameDB found in the default folder.',gamedbEnvironment:'Using the GameDB from the LO4FH6_GAMEDB environment variable (it takes priority over this field).',gamedbNone:'No GameDB is set (previews still work; with a GameDB, logo stickers and wheels/tires are shown more accurately).',gamedbUnusable:'Cannot use this as a GameDB: ',gamedbNotFound:'the file was not found',gamedbNotSqlite:'it cannot be read as an SQLite database',gamedbMissingTables:'the vehicle tables (data_car, etc.) are missing',gamedbInvalid:'its contents could not be verified',gamedbSaveFailed:'Could not save the GameDB setting',gamedbSaved:'GameDB set',gamedbCleared:'GameDB setting cleared',outputInGameSave:'preview-cache cannot be inside GameSave (the paint save data). Choose another folder.',outputInGameFolder:'preview-cache cannot be inside the FH6 folder. Choose another folder.'}}
 }};
 const languageInput=document.getElementById('suite-language');
 const themeInput=document.getElementById('suite-theme');
@@ -724,6 +786,8 @@ async function unregisterIntegration(){{
   }} catch(e) {{log(String(e));status(tr('unregisterFailed'),true)}}
 }}
 async function openPreview(){{status(tr('opening'));const r=await pywebview.api.open_preview(source.value,game.value,output.value);if(r.source)source.value=r.source;log(r.output||'');status(r.ok?tr('openDone'):failureText(r,'openFailed'),!r.ok)}}
+// バイナルグループを見る道具を別の窓で開く（2026-12-01）。保存のデータの場所は Livery_* フォルダーの親から決める。
+async function openVinylGroups(){{status(tr('vinylGroupsOpening'));try{{const r=await pywebview.api.open_vinyl_groups(source.value,game.value);log((r&&r.output)||'');status(r&&r.ok?tr('vinylGroupsDone'):failureText(r,'vinylGroupsFailed'),!(r&&r.ok))}}catch(e){{log(String(e));status(tr('vinylGroupsFailed'),true)}}}}
 window.addEventListener('beforeunload',()=>{{pywebview.api.save_settings(source.value,game.value,output.value)}});
 // GameDB（2026-11-21）：参照で選ぶか、場所を書いて確定すると、使えるかを確かめてから覚える。下の行に今の状態を出す。
 var gamedbLast={{}};
@@ -756,7 +820,7 @@ async function saveGamedb(){{try{{afterGamedb(await pywebview.api.set_gamedb(doc
 async function clearGamedb(){{try{{afterGamedb(await pywebview.api.clear_gamedb())}}catch(e){{status(tr('gamedbSaveFailed'),true)}}}}
 document.getElementById('gamedb').addEventListener('change',()=>{{void saveGamedb()}});
 window.addEventListener('pywebviewready',()=>{{pywebview.api.gamedb_state().then(showGamedb).catch(()=>{{}})}});
-</script></body></html>'''
+</script><script>{help_script}</script></body></html>'''
 
 
 def _work_area_logical() -> tuple[int, int]:
@@ -783,9 +847,9 @@ def _work_area_logical() -> tuple[int, int]:
 
 class LauncherApi:
     def __init__(self) -> None:
-        # Keep the pywebview Window private.  pywebview introspects public
-        # js_api members recursively; exposing the Window object causes it to
-        # walk native WebView2/Accessibility COM objects from a worker thread.
+        # pywebview の Window は非公開に保つ。pywebview は、公開の
+        # js_api の項目を奥までたどる。Window を出すと、
+        # ネイティブの WebView2・Accessibility の COM の物を、作業の糸からたどってしまう。
         self._window: Any = None
 
     def fit_window(self, need_width: Any, need_height: Any, inner_width: Any, inner_height: Any) -> dict[str, Any]:
@@ -912,15 +976,15 @@ class LauncherApi:
         return {"ok": True, **gamedb_state()}
 
     def _integration(self, unregister: bool = False) -> dict[str, Any]:
-        # Old successful registration command is unchanged; only GUI exception
-        # boundaries are hardened. A frozen EXE needs its separate URI-entry
-        # dispatch to be verified on Windows before release approval.
+        # 前にうまくいった登録の命令は変えない。強くしたのは、画面の例外の
+        # 境目だけ。固めた EXE では、URI からの別の入口の
+        # 振り分けを、公開の承認の前に Windows で確かめる必要がある。
         option = "--unregister-uri-scheme" if unregister else "--register-uri-scheme"
         try:
             code, output = run_bridge_capture(bridge_command(option))
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-            # pywebview serializes dict results reliably; raising leaves the
-            # JS Promise rejected and the GUI stuck at 'registering'.
+            # pywebview は dict の結果を確かに送れる。例外を出すと、
+            # JS の Promise が失敗のままになり、画面が 'registering' のまま止まる。
             verb = "解除" if unregister else "登録"
             return {"ok": False, "message": f"Organizer連携の{verb}に失敗しました ({type(exc).__name__})",
                     "reason": "unregisterFailed" if unregister else "registerFailed", "detail": type(exc).__name__,
@@ -1030,9 +1094,9 @@ class LauncherApi:
         finally:
             handle.close()
 
-        # Do not touch the pywebview Window from a background thread.
-        # The child Viewer owns its own lifecycle; the launcher only starts it.
-        # This avoids WebView2 COM access from a non-UI thread.
+        # 裏の糸から pywebview の Window に触れない。
+        # 子の Viewer は自分で始まりと終わりを持つ。起動役は起動するだけ。
+        # こうして、画面の糸でない所から WebView2 の COM に触れるのを避ける。
         return {
             "ok": True,
             "source": str(source),
@@ -1041,6 +1105,21 @@ class LauncherApi:
             "car_id": car_id,
             "shared_settings_warning": shared_warning,
         }
+
+
+    def open_vinyl_groups(self, source_value: str, game_value: str) -> dict[str, Any]:
+        """バイナルグループを見る道具を、別のプロセス・別の窓で開く（2026-12-01）。"""
+        try:
+            command = vinyl_groups_command(source_value, game_value, _suite_preferences()['ui'].get('language', 'ja'))
+            log = log_path()
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8", errors="replace") as handle:
+                subprocess.Popen(command, cwd=str(ROOT), stdout=handle, stderr=subprocess.STDOUT, text=True,
+                                 encoding="utf-8", errors="replace", env=_child_env(), creationflags=_creationflags())
+        except Exception as exc:
+            return {"ok": False, "message": "バイナルグループの画面を開始できませんでした", "reason": "vinylGroupsFailed",
+                    "detail": type(exc).__name__, "output": ""}
+        return {"ok": True, "message": "バイナルグループの画面を起動しました", "output": subprocess.list2cmdline(command)}
 
 
 def main() -> int:

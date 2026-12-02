@@ -110,7 +110,7 @@ def _remembered_cars_dir(key: str, candidates: list[Path]) -> Path | None:
 
 def resolve_fh6_cars_dir(game_folder: Path | str) -> Path:
     root = Path(game_folder).expanduser()
-    # A ZIP beside the game executable is not evidence of a car directory.
+    # ゲームの実行ファイルの横の ZIP は、車のフォルダーの手がかりにならない。
     candidates = [
         root / "media" / "cars",
         root / "Content" / "media" / "cars",
@@ -151,7 +151,7 @@ def resolve_fh6_cars_dir(game_folder: Path | str) -> Path:
 
 
 def normalize_fh6_game_folder(game_folder: Path | str) -> Path:
-    """Return a stable install root after proving that it contains FH6 car data."""
+    """FH6 の車のデータを含むことを確かめてから、変わらない入れた場所の根を返す。"""
 
     cars_dir = resolve_fh6_cars_dir(game_folder)
     if cars_dir.name.casefold() == "cars" and cars_dir.parent.name.casefold() == "media":
@@ -257,7 +257,7 @@ def discover_fh6_game_folder(
     process_executables: Iterable[Path] | None = None,
     steam_roots: Iterable[Path] | None = None,
 ) -> Path | None:
-    """Find an FH6 install without recursively crawling arbitrary user folders."""
+    """利用者の任意のフォルダーを奥までたどらずに、FH6 の入れた場所を探す。"""
 
     drives = list(drive_roots) if drive_roots is not None else _windows_drive_roots()
     executables = (
@@ -455,7 +455,7 @@ def read_projection_assets(asset: VehicleAsset) -> dict[str, bytes]:
 
 
 def read_projection_metadata(asset: VehicleAsset) -> dict[str, Any]:
-    """Derive a portable projection contract without copying game assets."""
+    """ゲームの資源を写さずに、持ち運べる投影の取り決めを作る。"""
     inventory: list[dict[str, Any]] = []
     sections: list[dict[str, Any]] = []
     with zipfile.ZipFile(asset.archive_path) as bundle:
@@ -488,7 +488,7 @@ def read_projection_metadata(asset: VehicleAsset) -> dict[str, Any]:
 
 
 def read_vehicle_assembly_metadata(asset: VehicleAsset) -> dict[str, Any]:
-    """Read local-only inspection placement data from the car archive."""
+    """車の書庫から、手元だけで使う調べの配置のデータを読む。"""
 
     try:
         with zipfile.ZipFile(asset.archive_path) as bundle:
@@ -544,9 +544,9 @@ def read_vehicle_assembly_metadata(asset: VehicleAsset) -> dict[str, Any]:
     if wheelbase < 1.0 or wheelbase > 6.0:
         return {}
 
-    # These dimensions are intentionally neutral inspection geometry. The car's
-    # local locators provide exact placement; wheelbase-relative dimensions keep
-    # the stand-ins proportionate without redistributing game tuning data.
+    # これらの寸法は、意図して当たり障りの無い調べの形にしている。車の
+    # 手元の目印が正確な位置を与える。ホイールベースに対する比の寸法で、
+    # ゲームの調整のデータを配らずに、代わりの形の釣り合いを保つ。
     tire_radius = min(0.48, max(0.24, wheelbase * 0.12))
     tire_width = min(0.42, max(0.18, wheelbase * 0.095))
     return {
@@ -600,13 +600,13 @@ def resolve_body_kit_overlay_plan(asset: VehicleAsset, body_kit_part_id: int) ->
 
 
 def _resolve_body_kit_part_selection_uncached(asset: VehicleAsset, body_kit_part_id: int) -> dict[str, int]:
-    """Map one explicit CarBody PartId onto matching exterior upgrade families.
+    """明示した CarBody の PartId 1 つを、合う外装のアップグレードの種類に対応させる。
 
-    FH6 vehicle manifests commonly reuse the same PartId for the CarBody and
-    companion exterior families that belong to one body-kit profile.  Only
-    families whose matching variant references exterior geometry are promoted;
-    unrelated interior/performance families keep their deterministic baseline.
-    The result is a manual research selection, not save-state evidence.
+    FH6 の車の目録は、CarBody と、1 つのボディキットに属する外装の
+    種類に、よく同じ PartId を使う。上げるのは、合う形が
+    外装の形を参照する種類だけ。
+    関係の無い内装・性能の種類は、決まった基準のまま。
+    結果は手で選んだ研究用の選択で、セーブの状態の手がかりではない。
     """
 
     wanted = int(body_kit_part_id)
@@ -667,10 +667,10 @@ def _resolve_body_kit_part_selection_uncached(asset: VehicleAsset, body_kit_part
 
 
 def _list_body_kit_part_ids_uncached(asset: VehicleAsset) -> list[int]:
-    """Return sorted Manifest CarBody PartIds available for manual Viewer selection.
+    """Viewer で手で選べる、目録の CarBody の PartId を並べて返す。
 
-    This enumerates available local vehicle variants only. It is not garage/save
-    state evidence and does not claim which body kit the painted vehicle used.
+    これは、手元にある車の形を並べるだけ。ガレージ・セーブの
+    状態の手がかりではなく、塗った車がどのボディキットだったかも言わない。
     """
 
     with zipfile.ZipFile(asset.archive_path) as bundle:
@@ -741,14 +741,14 @@ def _without_paired_slod(rows: list[tuple[str, int]]) -> list[str]:
 
 
 def _resolve_body_kit_overlay_plan_uncached(asset: VehicleAsset, body_kit_part_id: int) -> dict[str, Any]:
-    """Resolve an explicit Manifest body-kit profile as baseline removals + loose additions.
+    """明示した目録のボディキットを、基準から除く物 ＋ ばらで足す物として決める。
 
-    The bundled chassis converter currently assembles only the carbin scene's
-    deterministic stock/default upgrade choices.  For research variants we keep
-    that exact scene as the transform-safe baseline, remove baseline-only model
-    entries in Viewer, and convert only selected-only Manifest entries through
-    the converter's loose-entry path.  The result is still a manual selection;
-    no garage/save-state claim is made here.
+    同梱の車体の変換の道具は、今は carbin のシーンの
+    決まった純正・既定のアップグレードの選択だけを組み立てる。研究用の形では、
+    そのシーンをそのまま、変換に安全な基準として保ち、基準だけのモデルの
+    項目を Viewer で除き、選んだ物だけにある目録の項目だけを、
+    変換の道具のばらの項目の経路で変換する。結果は、やはり手で選んだ物。
+    ガレージ・セーブの状態だとは、ここでは言わない。
     """
 
     selection = resolve_body_kit_part_selection(asset, int(body_kit_part_id))
@@ -856,11 +856,11 @@ def inspection_model_entries(
     *,
     part_selection: dict[str, int] | None = None,
 ) -> list[str]:
-    """Resolve locally owned model parts needed by the inspector.
+    """調べの画面が要る、手元にあるモデルの部品を決める。
 
-    ``part_selection`` is a research-only explicit manifest selection keyed by
-    ``PartEnum``.  Unspecified families retain the deterministic lowest-PartId
-    baseline.  This never claims to represent the player's garage/save state.
+    ``part_selection`` は、研究用の、目録で明示した選択で、
+    ``PartEnum`` をキーにする。指定の無い種類は、決まった一番小さい PartId の
+    基準のまま。これがプレイヤーのガレージ・セーブの状態を表すとは決して言わない。
     """
 
     with zipfile.ZipFile(asset.archive_path) as bundle:
@@ -901,8 +901,8 @@ def inspection_model_entries(
     for model in manifest.findall(".//NonUpgradeablePart/Model"):
         add_model(model)
 
-    # Upgrade parts default to the first/lowest PartId option in each family.
-    # r206 can override individual families explicitly for body-kit research.
+    # アップグレードの部品は、種類ごとに最初の・一番小さい PartId の選択肢を既定にする。
+    # r206 では、ボディキットの研究のため、種類ごとにはっきり上書きできる。
     normalized_selection = {
         str(key).casefold(): int(value)
         for key, value in (part_selection or {}).items()
@@ -956,7 +956,7 @@ def inspection_model_entries(
 
 
 def inspection_carbin_entry(asset: VehicleAsset) -> str:
-    """Resolve the car scene that assembles the local chassis model instances."""
+    """手元の車体のモデルのインスタンスを組み立てる、車のシーンを決める。"""
 
     with zipfile.ZipFile(asset.archive_path) as bundle:
         entries = [

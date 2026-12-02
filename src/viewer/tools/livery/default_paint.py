@@ -41,10 +41,10 @@ def _manifest_body_record(data: bytes) -> dict[str, Any]:
 
 
 def inspect_vehicle_default_paint_candidates(asset: VehicleAsset) -> dict[str, Any]:
-    """Collect read-only evidence for an implicit/default base-paint descriptor.
+    """暗黙・既定の下地の塗装の記述について、読むだけで手がかりを集める。
 
-    The function never chooses a default colour.  It exposes candidate references
-    from the vehicle archive so a later revision can establish the actual rule.
+    この関数は、既定の色を選ばない。車の書庫から候補の参照を出して、
+    後の版で実際の決まりを決められるようにする。
     """
     result: dict[str, Any] = {
         'archive_name': asset.archive_name,
@@ -110,14 +110,14 @@ def inspect_vehicle_default_paint_candidates(asset: VehicleAsset) -> dict[str, A
     return result
 
 def resolve_vehicle_default_paint(asset: VehicleAsset, diagnostics: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Resolve an implicit/default paint conservatively from vehicle evidence.
+    """暗黙・既定の塗装を、車の手がかりから控えめに決める。
 
-    The rule is intentionally fail-closed.  A descriptor with no explicit finish,
-    RGB, or manufacturer selector is treated as ManufacturerColors selector 0 only
-    when the vehicle body itself uses the generic FH6 carpaint material, selector 0
-    resolves successfully, and no BaseLivery material is actually referenced by the
-    body/carbin evidence.  Merely having a BaseLivery member in the ZIP is not enough
-    to override this rule because such members may be present but unreferenced.
+    この決まりは、意図して、不確かなら閉じる形にしている。仕上げ・
+    RGB・メーカーの色の選択がどれも書かれていない記述を、ManufacturerColors の選択 0 と見なすのは、
+    車体自身が FH6 の汎用の carpaint の材質を使い、選択 0 が
+    うまく決まり、車体・carbin の手がかりで BaseLivery の材質が実際には
+    参照されていないときだけ。ZIP に BaseLivery の項目があるだけでは、
+    この決まりを覆さない。そうした項目は、あっても参照されていないことがあるため。
     """
     diagnostics = diagnostics if diagnostics is not None else inspect_vehicle_default_paint_candidates(asset)
     manufacturer_zero = diagnostics.get('manufacturer_selector_zero') or {}

@@ -43,11 +43,11 @@ def resolve_finish_only_material(
     *,
     catalog: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Resolve a finish-only descriptor when the GameDB material needs no input colour.
+    """GameDB の材質が入力の色を要らないとき、仕上げだけの記述を決める。
 
-    A material with ``num_input_colors == 0`` is self-contained from the base-paint
-    source point of view.  The resolver intentionally does not manufacture an RGB
-    value for such a material; the material path/texture remains the source of truth.
+    ``num_input_colors == 0`` の材質は、下地の塗装の元データから見て、それだけで
+    完結する。この決め方では、そうした材質に RGB の値を意図して
+    作らない。材質のパス・テクスチャーを正とする。
     """
 
     finish_id = int(finish_code_raw)

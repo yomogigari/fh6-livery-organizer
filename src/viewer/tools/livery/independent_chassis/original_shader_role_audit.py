@@ -205,9 +205,9 @@ def research_role_from_verified_family(current_role:str,binding:dict|None, *, ha
     if binding.get('game_shader_gpu_verified') is not False or binding.get('original_mask_pixels_verified') is not False:
         raise ShaderRoleAuditError('research source Shader evidence flags inconsistent')
     family=binding.get('source_shader_family')
-    # car_glass is also used by lamp lenses and gauge covers; it is not
-    # evidence of a paintable/window-translucent surface. Native window shader
-    # is the only source-backed generic window candidate here.
+    # car_glass は、ランプのレンズや計器のカバーにも使われる。そのため、
+    # 塗れる面や窓の透ける面の手がかりにはならない。ネイティブの窓のシェーダーだけが、
+    # ここで元データに裏付けられた、汎用の窓の候補。
     role='paint' if family=='car_livery' else 'glass' if family=='car_window' else None
     if role is None:return current_role
     domain=0x3f if role=='paint' else 0x7c0

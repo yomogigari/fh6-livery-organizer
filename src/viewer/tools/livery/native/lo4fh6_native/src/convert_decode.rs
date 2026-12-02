@@ -223,7 +223,7 @@ pub(crate) fn mesh_record(data: &[u8], v13: bool, out: &mut Vec<u8>) -> bool {
         put_i32(out, sid);
         let ncb = r.count(1024)?;
         r.take(4 * ncb as usize)?;
-        r.u32()?; // source mesh index
+        r.u32()?; // 元データのメッシュの番号
         out.extend_from_slice(r.take(4 * 28)?); // UV 20・scale 4・translate 4
         if r.pos != data.len() {
             return None;

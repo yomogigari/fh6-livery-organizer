@@ -15,10 +15,10 @@ from .surface_tree_flatten import _components
 # r485の元描画へ戻せることを前提とした厳密な数値ゲート。
 MATRIX_EPS = 1e-5
 COMPONENT_EPS = 1e-12
-# r485 canonical 2D section coordinate bases, derived by exact 6-component
-# comparisons on independent Vivio/Jaguar C_livery leaves. This is a section
-# projection only: no car-ID, paint-ID or group-flag special casing.
-# Degrees are counterclockwise in the column-vector 2D affine convention.
+# r485 の正規の 2D の部位の座標の基準。独立した Vivio・Jaguar の C_livery の葉で、
+# 6 つの成分を完全に比べて求めた。これは部位への投影だけで、
+# 車の ID・ペイントの ID・グループの印による特別な扱いは無い。
+# 角度は、列ベクトルの 2D のアフィンの決まりで、左回り。
 SECTION_QUARTER_TURNS = {
     'Right': 2,
     'RightWindow': 2,
@@ -37,10 +37,10 @@ def _render_matrix(data):
 
 
 def _candidate_components(affine, section):
-    # Apply the section projection to both linear axes AND translation.
-    # In particular, front glass and spoiler use +90 degrees, rear glass
-    # -90 degrees; the older bridge only handled right-side 180 degrees.
-    # Other sections are identity. Unknown sections are never approved.
+    # 部位の投影を、2 つの線形の軸と平行移動の両方にかける。
+    # 特に、前のガラスとスポイラーは +90 度、後ろのガラスは
+    # -90 度。古い橋渡しは、右側の 180 度だけを扱っていた。
+    # ほかの部位は変えない。知らない部位は決して認めない。
     if section not in (
         'Front', 'Back', 'Top', 'Left', 'Right', 'Spoiler',
         'FrontWindshield', 'BackWindshield', 'TopWindow',
@@ -76,9 +76,9 @@ def bind_native_affine_transform(payload: bytes, layers: list[dict], native_repo
         ):
             return layers,{**report,'reason':'ordered_leaf_mismatch'}
         matrices=list(source_shear_matrices(parsed,rotation_sign=1))
-        # Second, independently computed candidate for a nested, one-byte-prefixed
-        # group rotation. This is a hypothesis only: the canonical numeric
-        # placement remains the authority and all nonmatching leaves fall back.
+        # 入れ子の、1 バイトの頭が付いたグループの回転の、別に独立して計算した
+        # 2 つ目の候補。これは仮説にすぎない。正規の数値の
+        # 配置を正とし、合わない葉はすべて元の値に戻す。
         flipped=list(source_shear_matrices(
             parsed,rotation_sign=1,prefixed_group_rotation_sign=-1))
         if len(matrices)!=len(layers) or len(flipped)!=len(layers) or any(

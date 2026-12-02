@@ -132,13 +132,13 @@ def _shader_parameter_ids_uncached(shader_data: bytes, root: ET.Element) -> dict
 
 
 def semantic_external_user_color_evidence(root: ET.Element, resolved_parameter_ids: dict[str, dict]) -> dict:
-    """Classify shader XML g_CarUserColor* entries as semantic external inputs.
+    """シェーダーの XML の g_CarUserColor* の項目を、意味の上の外からの入力として分ける。
 
-    r195 established the structural distinction used here: material-owned controls
-    resolve through the shaderbin compact name/hash + default-record table, while
-    g_CarUserColor* is referenced by shader XML but is absent from that table.
-    This is semantic routing evidence only; it does not claim a compiled constant-
-    buffer offset or an instruction-level shader equation.
+    ここで使う構造の区別は r195 で確かめた。材質が持つ設定は、
+    shaderbin の詰めた名前・ハッシュ ＋ 既定の記録の表で引ける。一方、
+    g_CarUserColor* は、シェーダーの XML からは参照されるが、その表には無い。
+    これは意味の振り分けの手がかりにすぎない。コンパイルした定数の
+    バッファーのオフセットや、命令の段のシェーダーの式までは言わない。
     """
     return _semantic_user_colors([elem.attrib for elem in root.findall(".//Parameter")], resolved_parameter_ids)
 
@@ -182,7 +182,7 @@ def _semantic_user_colors(parameter_attribs: list[dict], resolved_parameter_ids:
 
 
 def external_user_color_contract(runtime: dict, expected_input_count: object) -> dict:
-    """Return renderer-contract diagnostics for resolved semantic user-colour inputs."""
+    """決まった、意味の上の利用者の色の入力について、描き手の取り決めの診断を返す。"""
     evidence = dict(runtime.get("semantic_external_user_color_inputs") or {})
     input_rows = evidence.get("inputs")
     rows = [dict(row) for row in input_rows if isinstance(row, dict)] \
@@ -244,13 +244,13 @@ def external_user_color_contract(runtime: dict, expected_input_count: object) ->
 
 
 def _shader_texture_parameter_ids_uncached(shader_data: bytes, root: ET.Element) -> dict[str, dict]:
-    """Resolve Texture2D parameter hashes from shaderbin/XML evidence.
+    """shaderbin・XML の手がかりから、Texture2D の項目のハッシュを決める。
 
-    FH6 shader XML keeps texture parameters in ``<Texture>`` elements rather
-    than the scalar/vector ``<Parameter>`` collection.  The compiled shaderbin
-    still carries the same base-name + uint32 hash relationship used by the
-    numeric parameter decoder.  Keep this path separate so texture records are
-    never mis-decoded as floats.
+    FH6 のシェーダーの XML は、テクスチャーの項目を、数値・ベクトルの
+    ``<Parameter>`` の集まりでなく、``<Texture>`` の要素に持つ。コンパイルした shaderbin も、
+    数値の項目の読み取りと同じ、元の名前 ＋ uint32 のハッシュの関係を
+    持つ。この経路を別に保ち、テクスチャーの記録を
+    浮動小数と取り違えて読まないようにする。
     """
     resolved: dict[str, dict] = {}
     for elem in root.findall(".//Texture"):
@@ -268,9 +268,9 @@ def _shader_texture_parameter_ids_uncached(shader_data: bytes, root: ET.Element)
             end = pos + len(encoded)
             if end + 4 <= len(shader_data):
                 param_id = shader_data[end:end + 4]
-                # Default shader Texture2D records use the same leading
-                # version/hash bytes as scalar records.  Requiring the record
-                # keeps incidental printable strings from becoming evidence.
+                # シェーダーの既定の Texture2D の記録は、数値の記録と同じ先頭の
+                # 版・ハッシュのバイトを使う。記録を求めることで、
+                # たまたま読める文字列が手がかりになるのを防ぐ。
                 record_prefix = b"\x03\x04" + param_id + b"\x01"
                 record_pos = shader_data.find(record_prefix)
                 if record_pos >= 0:
@@ -485,7 +485,7 @@ class _ShaderValues:
 
 
 def _read_7bit_uint(data: bytes, offset: int) -> tuple[int, int] | None:
-    """Read the variable-byte-count length used by FH6 Texture2D paths."""
+    """FH6 の Texture2D のパスが使う、可変のバイト数の長さを読む。"""
     value = 0
     shift = 0
     for index in range(5):
@@ -501,12 +501,12 @@ def _read_7bit_uint(data: bytes, offset: int) -> tuple[int, int] | None:
 
 
 def decode_material_texture_override(material_data: bytes, parameter_id_hex: str) -> dict | None:
-    """Decode one material Texture2D parameter by shader parameter hash.
+    """シェーダーの項目のハッシュで、材質の Texture2D の項目を 1 つ読み解く。
 
-    This mirrors the audited 参照ツール material record layout: version bytes,
-    uint32 name hash, optional v3.1+ field, type byte, GUID for v3+, then the
-    variable-byte-count path and v2+ path hash.  Only type 6 (Texture2D) is
-    accepted; malformed candidates fail closed.
+    調べ済みの参照ツールの材質の記録の並びに合わせる：版のバイト、
+    uint32 の名前のハッシュ、v3.1 以降の任意の項目、型のバイト、v3 以降の GUID、その後に
+    可変のバイト数のパスと、v2 以降のパスのハッシュ。受け付けるのは型 6（Texture2D）
+    だけ。形の崩れた候補は失敗にする。
     """
     param_id = bytes.fromhex(parameter_id_hex)
     start = 0
@@ -564,11 +564,11 @@ def decode_material_texture_override(material_data: bytes, parameter_id_hex: str
 
 
 def decode_shader_texture_default(shader_data: bytes, record_offset: int) -> dict | None:
-    """Decode one shader-default Texture2D record at an audited record offset.
+    """調べ済みの記録のオフセットにある、シェーダーの既定の Texture2D の記録を 1 つ読み解く。
 
-    Texture defaults use the same versioned Texture2D payload layout as
-    material overrides.  The shader record carries the default-record marker
-    at byte 6; malformed or non-Texture2D records fail closed.
+    テクスチャーの既定は、材質の上書きと同じ、版付きの Texture2D の中身の並びを
+    使う。シェーダーの記録は、6 バイト目に既定の記録の印を
+    持つ。形の崩れた記録や Texture2D でない記録は失敗にする。
     """
     pos = int(record_offset)
     if pos < 0 or pos + 12 > len(shader_data) or shader_data[pos:pos + 2] != b"\x03\x04":
@@ -619,7 +619,7 @@ def decode_shader_texture_default(shader_data: bytes, record_offset: int) -> dic
 
 
 def shader_texture_defaults(shader_data: bytes, root: ET.Element) -> list[dict]:
-    """Return shader Texture2D defaults tied to exact XML parameter hashes."""
+    """XML の項目のハッシュに正確に結び付いた、シェーダーの Texture2D の既定を返す。"""
     rows: list[dict] = []
     for name, meta in shader_texture_parameter_ids(shader_data, root).items():
         decoded = decode_shader_texture_default(shader_data, meta["default_record_offset"])
@@ -634,7 +634,7 @@ def shader_texture_defaults(shader_data: bytes, root: ET.Element) -> list[dict]:
 
 
 def material_texture_bindings(material_data: bytes, shader_data: bytes, root: ET.Element) -> list[dict]:
-    """Return shader-name -> material texture bindings backed by both assets."""
+    """両方の資源で裏付けた、シェーダー名 → 材質のテクスチャーの結び付けを返す。"""
     rows: list[dict] = []
     for name, meta in shader_texture_parameter_ids(shader_data, root).items():
         decoded = decode_material_texture_override(material_data, meta["parameter_id_hex"])
@@ -649,7 +649,7 @@ def material_texture_bindings(material_data: bytes, shader_data: bytes, root: ET
 
 
 def texture_binding_evidence(runtime: dict, game_ref: str) -> dict:
-    """Return exact shader Texture2D binding evidence for one resolved asset."""
+    """決まった資源 1 つについて、シェーダーの Texture2D の結び付けの手がかりを返す。"""
     target = _normalized_game_relative(game_ref).casefold()
     rows = [
         dict(row) for row in (runtime.get("material_texture_bindings") or [])
@@ -669,7 +669,7 @@ def texture_binding_evidence(runtime: dict, game_ref: str) -> dict:
 
 
 def weave_semantic_evidence(runtime: dict) -> dict:
-    """Summarize decoded weave controls without inventing a shader equation."""
+    """シェーダーの式を作らずに、読み解いた織り目の設定をまとめる。"""
     effective = dict(runtime.get("effective_focus") or {})
     tint_a = ((effective.get("WeaveColorTintAColorParam") or {}).get("value"))
     tint_b = ((effective.get("WeaveColorTintBColorParam") or {}).get("value"))
@@ -1100,9 +1100,9 @@ def _zip_member_casefold(z: zipfile.ZipFile, candidate: str) -> str | None:
     if target in by_lower:
         matches = by_lower[target]
     else:
-        # Older Cars Shader ZIPs contain either family/family.shaderbin or
-        # family.shaderbin. Retain that compatibility, but never arbitrarily
-        # choose a same-named member from two different archive directories.
+        # 古い Cars の Shader の ZIP には、family/family.shaderbin か
+        # family.shaderbin のどちらかが入っている。その互換は保つが、
+        # 違う書庫のフォルダーにある同じ名前の項目を、勝手に選ばない。
         matches = [name for low, names in by_lower.items()
                    if low.endswith(target) for name in names]
     if len(matches) > 1:
@@ -1121,7 +1121,7 @@ def _normalized_game_relative(game_ref: str) -> str:
 
 
 def _game_refs_from_material(data: bytes, extension: str) -> list[str]:
-    """Extract clean Game:\\... references ending at the requested extension."""
+    """求めた拡張子で終わる、きれいな Game:\\... の参照を取り出す。"""
     suffix = str(extension or "").casefold()
     if suffix in (".shaderbin", ".swatchbin"):
         from . import native_material
@@ -1142,7 +1142,7 @@ def _game_refs_from_material(data: bytes, extension: str) -> list[str]:
 
 
 def _texture_role_candidate(game_ref: str) -> str:
-    """Infer only filename-explicit texture roles; ambiguous refs remain unknown."""
+    """ファイル名ではっきり分かるテクスチャーの役割だけを推測する。あいまいな参照は不明のまま。"""
     text = _normalized_game_relative(game_ref).casefold()
     name = Path(text).name.casefold()
     if any(token in name for token in ("basecolor", "base_color", "albedo", "diffuse")):
@@ -1166,10 +1166,10 @@ def _strict_scoped_zip_member_path_only(member: str) -> None:
 
 
 def _strict_scoped_zip_member(archive: zipfile.ZipFile, member: str) -> str | None:
-    """FH6 library namespace is part of the original asset identity.
+    """FH6 のライブラリーの名前空間は、元の資源の識別の一部。
 
-    For global archives, never resolve a basename/suffix from another directory
-    and never silently choose one of multiple case-folded ZIP members.
+    全体の書庫では、別のフォルダーのファイル名・末尾からは決めない。
+    大文字・小文字をそろえて重なった ZIP の項目から、黙って 1 つを選ぶこともしない。
     """
     _strict_scoped_zip_member_path_only(member)
     matches = list(_casefold_index(archive, slash=False).get(member.casefold(), ()))
@@ -1208,13 +1208,13 @@ def _texture_source(content: Path, game_ref: str, vehicle_archive: Path | None) 
         # 独立したCars/_libraryを車両ZIPや別スコープから代用しない。
         raise FileNotFoundError(f"texture reference not found in local FH6 assets: {game_ref}")
 
-    # Game:/Media/_library/textures/... is a separate FH6 archive namespace.
-    # Do not search a similarly named car/vehicle swatch as a substitute.
+    # Game:/Media/_library/textures/... は、FH6 の別の書庫の名前空間。
+    # 名前の似た車のスウォッチを、代わりに探さない。
     global_prefix = "media/_library/textures/"
     if relative.casefold().startswith(global_prefix):
         member = relative[len(global_prefix):]
         archive = content / "media" / "_library" / "Textures.zip"
-        # Validate even when the original archive is absent; never consult Cars.
+        # 元の書庫が無くても確かめる。Cars は決して見ない。
         _strict_scoped_zip_member_path_only(member)
         if _scoped_is_file(archive):
             with _open_zip(archive) as z:
@@ -1242,7 +1242,7 @@ def inspect_material_texture_assets(
     *,
     vehicle_archive: Path | None = None,
 ) -> list[dict]:
-    """Resolve material-referenced swatches without assigning unproven semantics.
+    """材質が参照するスウォッチを決める。示せていない意味は付けない。
 
     shared_archive_reads の中（準備の間）では、同じ参照の行を覚えて写しを返す（2026-11-22。ホイールの材質ごとに同じ
     画像を Textures.zip から読み、SHA-256 を求め直していた）。外では毎回読む。
@@ -1282,10 +1282,10 @@ def _material_texture_asset_row(content: Path, ref: str, vehicle_archive: Path |
 
 
 def extract_material_texture_preview(texture_asset: dict, output: Path) -> dict:
-    """Decode one already-resolved runtime swatch to a derived local PNG.
+    """決まった実行時のスウォッチを 1 つ、手元の派生の PNG に読み解く。
 
-    The source swatch stays in the installed FH6 asset archive.  Only a derived
-    PNG is written into the local preview cache.
+    元のスウォッチは、入れた FH6 の資源の書庫に置いたまま。手元のプレビューの
+    キャッシュに書くのは、派生の PNG だけ。
     """
     result = {
         "available": False,
@@ -1385,8 +1385,8 @@ def _material_source_uncached(content: Path, game_ref: str, vehicle_archive: Pat
         # 独立したCars/_libraryを車両ZIPや別スコープから代用しない。
         raise FileNotFoundError(f"material reference not found in local FH6 assets: {game_ref}")
 
-    # Game:/Media/_library/materials is NOT the same archive as
-    # Game:/Media/Cars/_library/materials. Both exist in FH6 originals.
+    # Game:/Media/_library/materials は、
+    # Game:/Media/Cars/_library/materials と同じ書庫では *ない*。FH6 の元には両方ある。
     global_prefix = 'media/_library/materials/'
     if relative.casefold().startswith(global_prefix):
         member = relative[len(global_prefix):]
@@ -1485,9 +1485,9 @@ def remembered_shader_zip_value(archive: Path, kind: str, compute: Callable[[], 
 
 
 def _shader_bundle_uncached(content: Path, family: str, shader_refs: list[str] | None = None) -> tuple[dict, str, str, bytes, bytes]:
-    # Global and Cars shaders are distinct FH6 namespaces, just as Materials
-    # and Textures are. A global shader reference must NEVER fall through to a
-    # same-named Cars family ZIP.
+    # 全体の・Cars のシェーダーは、Materials と Textures と同じく、FH6 の別の
+    # 名前空間。全体のシェーダーの参照を、同じ名前の Cars の種類の ZIP へ
+    # 決して流さない。
     global_prefix = 'media/_library/shaders/'
     cars_prefix = 'media/cars/_library/shaders/'
     explicit_scopes: set[str] = set()
@@ -1504,8 +1504,8 @@ def _shader_bundle_uncached(content: Path, family: str, shader_refs: list[str] |
             _strict_scoped_zip_member_path_only(suffix)
             explicit_scopes.add('cars')
         elif rel.casefold().startswith('media/') and '/shaders/' in rel.casefold():
-            # Parts, Tracks, etc. are not a synonym for Cars. Explicitly
-            # reject unknown origins until their original library is verified.
+            # Parts・Tracks などは Cars の別名ではない。知らない出どころは、
+            # 元のライブラリーを確かめるまで、はっきり断る。
             raise ValueError('unsupported FH6 Shader library namespace: ' + rel)
     if len(explicit_scopes) > 1:
         raise ValueError('FH6 MaterialBin references multiple incompatible Shader library namespaces')
@@ -1513,9 +1513,9 @@ def _shader_bundle_uncached(content: Path, family: str, shader_refs: list[str] |
     shader_root = (content / 'media' / '_library' / 'shaders' if global_scope else
                    content / 'media' / 'cars' / '_library' / 'shaders')
 
-    # Retail FH6 assets may expose a shader family as an extracted directory
-    # rather than a ZIP. Prefer the exact Game:\ reference carried by the
-    # material, then try the canonical family directory.
+    # 市販の FH6 の資源では、シェーダーの種類が ZIP でなく、取り出したフォルダーの
+    # 形のことがある。材質が持つ Game:\ の参照をそのまま
+    # 優先し、その次に正規の種類のフォルダーを試す。
     direct_candidates: list[Path] = []
     for ref in shader_refs or []:
         relative = _normalized_game_relative(ref)
@@ -1539,9 +1539,9 @@ def _shader_bundle_uncached(content: Path, family: str, shader_refs: list[str] |
 
     candidates = [shader_root / f"{family}.zip"]
     if global_scope:
-        # MaterialBin provides the exact path hierarchy: e.g.
-        # Media/_library/shaders/pg/family/family.shaderbin can be bundled as
-        # Media/_library/shaders/pg/family.zip. No cross-family wildcard scan.
+        # MaterialBin は、パスの階層を正確に持つ。例：
+        # Media/_library/shaders/pg/family/family.shaderbin は
+        # Media/_library/shaders/pg/family.zip にまとめられることがある。種類をまたいだワイルドカードの探しはしない。
         for directory in family_source_dirs:
             d = Path(directory)
             if d.name.casefold() == family.casefold() and str(d.parent) != '.':
@@ -1558,10 +1558,10 @@ def _shader_bundle_uncached(content: Path, family: str, shader_refs: list[str] |
         if not global_scope and shader_root.is_dir():
             yield from (path for path in sorted(shader_root.glob('*.zip')) if path not in candidates)
 
-    # The shipped shader archives observed by the research prototype do not
-    # guarantee a family-name directory inside the ZIP. Match by file-name
-    # suffix so both `family/family.shaderbin` and root-level
-    # `family.shaderbin` layouts are accepted.
+    # 研究の試作で見た、出荷のシェーダーの書庫は、ZIP の中に種類の名前のフォルダーが
+    # あるとは限らない。ファイル名の
+    # 末尾で合わせ、`family/family.shaderbin` と、一番上の
+    # `family.shaderbin` の、どちらの並びも受け付ける。
     bin_suffix = f"{family}.shaderbin"
     xml_suffix = f"{family}.shaderbin.xml"
     searched_archives: list[str] = []
@@ -1631,10 +1631,10 @@ def inspect_game_material_runtime(
     vehicle_archive: Path | None = None,
     include_shader_default_textures: bool = False,
 ) -> dict:
-    """Resolve one FH6 material reference and decode shader defaults/overrides.
+    """FH6 の材質の参照を 1 つ決め、シェーダーの既定・上書きを読み解く。
 
-    The function is read-only and returns diagnostic metadata only.  It does not
-    copy game material or shader bytes into the preview output.
+    この関数は読むだけで、返すのは診断のメタデータだけ。ゲームの
+    材質やシェーダーのバイトを、プレビューの出力へ写さない。
 
     同じプロセスで同じ原本（_library 以下の全ファイルと車両 ZIP の場所・大きさ・更新日時が同じ）と同じ引数の
     結果は覚えて写しを返す（同じ車のペイントを続けて開くたびに、材質・画像・シェーダーの ZIP を開き直して
@@ -1786,14 +1786,14 @@ def inspect_material_runtime_bytes(
     material_source: dict | None = None,
     vehicle_archive: Path | None = None,
 ) -> dict:
-    """Decode shader/runtime evidence from already-resolved FH6 material bytes.
+    """決まった FH6 の材質のバイト列から、シェーダー・実行時の手がかりを読み解く。
 
-    WheelStyle modelbin embeds ``MatI`` material-instance bundles directly.  The
-    normal runtime path starts from a ``Game:\\...materialbin`` reference, but
-    the same shader-family/default/override decoder can operate on the embedded
-    bytes without inventing a filesystem path.  This helper is read-only and is
-    intended for diagnostics first; it does not map the decoded values onto the
-    Viewer by itself.
+    WheelStyle の modelbin は、``MatI`` の材質のインスタンスの組を直に持つ。
+    ふつうの実行時の経路は ``Game:\\...materialbin`` の参照から始まるが、
+    同じシェーダーの種類・既定・上書きの読み取りは、持っているバイト列にも
+    ファイルのパスを作らずに使える。この手伝いは読むだけで、
+    まず診断のための物。読み解いた値を、これだけで
+    Viewer に当てはめはしない。
     """
     data = bytes(material_data or b"")
     result = {
@@ -1891,10 +1891,10 @@ _TAG_MATERIAL_SHADER_PARAMETER = 0x4D545052
 
 
 def _embedded_bundle_payloads(data: bytes) -> list[dict]:
-    """Return read-only child payloads from one embedded FH6 Grub bundle.
+    """FH6 の Grub の組 1 つから、子の中身を読むだけで返す。
 
-    This intentionally implements only the bundle table fields needed for
-    MaterialInstance diagnostics. Compressed children fail closed.
+    組の表の項目は、MaterialInstance の診断に要る物だけを、意図して
+    実装している。圧縮した子は失敗にする。
     """
     payload = bytes(data or b"")
     from . import native_material
@@ -1953,7 +1953,7 @@ def _embedded_material_resource_path(data: bytes) -> str:
 
 
 def embedded_material_instance_components(data: bytes) -> dict:
-    """Decode resource-path and inline shader-parameter children from a MatI bundle."""
+    """MatI の組から、資源のパスと、中に書かれたシェーダーの項目の子を読み解く。"""
     resource_paths: list[str] = []
     parameter_blobs: list[bytes] = []
     for row in _embedded_bundle_payloads(data):
@@ -1978,16 +1978,16 @@ def inspect_embedded_material_instance_runtime(
     vehicle_archive: Path | None = None,
     include_texture_assets: bool = True,
 ) -> dict:
-    """Resolve an embedded WheelStyle MatI through its nested MATI + MTPR children.
+    """持っている WheelStyle の MatI を、入れ子の MATI ＋ MTPR の子からたどって決める。
 
     include_texture_assets=False は、参照Textureの中身（Swatchの寸法・形式）の読み取りを省く。
     Textureの割当（material_texture_bindings）は従来どおり返す。車体trimの色の計算で、
     材質ごとにTextures.zipを開き直す時間（1回約0.1秒）を避けるために使う。
 
-    FH6 stock WheelStyle materials are a bundle-of-bundles: the outer ``MatI``
-    carries a nested material-resource path (``MATI``) plus zero or more inline
-    shader-parameter blobs (``MTPR``). The base material supplies the shader
-    family/defaults and the inline MTPR values override that base instance.
+    FH6 の純正の WheelStyle の材質は、組の組：外側の ``MatI`` は、
+    入れ子の材質の資源のパス（``MATI``）と、0 個以上の、中に書かれた
+    シェーダーの項目の塊（``MTPR``）を持つ。元の材質がシェーダーの
+    種類・既定を与え、中の MTPR の値がその元のインスタンスを上書きする。
     """
     data = bytes(material_instance_data or b"")
     result = {
@@ -2202,13 +2202,13 @@ def _roughness_from_shift(shift: float | None, fallback: float = 0.42) -> float:
 
 
 def material_defined_paint_color(effective_focus: dict, shader_family: str) -> dict:
-    """Return a renderer colour only when the installed material defines it itself.
+    """入れた材質が自分で色を決めているときだけ、描き手の色を返す。
 
-    Finish-only livery materials declare ``num_input_colors == 0`` in GameDB.
-    For automotive-paint shader families, ``PaintColorColorParam`` is therefore
-    usable as material-owned colour evidence when the user-colour switches are
-    not enabled.  This helper never falls back to descriptor RGB and never
-    invents a colour for texture-driven families such as carbon fibre.
+    仕上げだけのペイントの材質は、GameDB で ``num_input_colors == 0`` と宣言する。
+    そのため、車の塗装のシェーダーの種類では、利用者の色の切り替えが
+    入っていないとき、``PaintColorColorParam`` を、材質が持つ色の手がかりとして使える。
+    この手伝いは、記述の RGB に戻すことも、
+    カーボンのようなテクスチャーで決まる種類の色を作ることも、決してしない。
     """
     family = str(shader_family or "").casefold()
     automotive_families = {
@@ -2268,7 +2268,7 @@ def release_safe_viewer_candidate(
     source: str,
     named_focus: dict | None = None,
 ) -> tuple[dict, dict]:
-    """Map decoded FH6 material evidence to bounded Viewer PBR controls.
+    """読み解いた FH6 の材質の手がかりを、範囲を決めた Viewer の PBR の設定に対応させる。
 
     named_focus は別名の付いた記録だけにある値（named_overrides_focus）。表示の値には使わず、目録の情報の
     flake_color・paint_color・user_color_override・material_flake_coverage 等にだけ使う（2026-11-29）。
@@ -2382,11 +2382,11 @@ def release_safe_viewer_candidate(
                 })
             else:
                 if family == "car_carbonfiber_user":
-                    # r186: r185 raw-normal A/B on shipped CarbonFiberMatte showed
-                    # TEXCOORD_0 carrying the coherent twin-twill detail mapping while
-                    # TEXCOORD_1 was effectively flat for this fixed shader path.
-                    # Promote UV0 only for the audited user-carbon family; retain both
-                    # candidates for diagnostics and keep other carbon families closed.
+                    # r186：r185 の、出荷の CarbonFiberMatte での生の法線の A/B で、
+                    # TEXCOORD_0 が、まとまった綾織りの細かい対応を持ち、
+                    # TEXCOORD_1 はこの決まったシェーダーの経路ではほぼ平らだと分かった。
+                    # UV0 を上げるのは、調べ済みの利用者のカーボンの種類だけ。両方の
+                    # 候補は診断のために残し、ほかのカーボンの種類は閉じたまま。
                     candidate.update({
                         "detail_normal_three_uv_channel": 0,
                         "detail_normal_uv_resolution": "audited_fixed_shader_path_uv0",
@@ -2424,10 +2424,10 @@ def release_safe_viewer_candidate(
         glancing = _bounded(glancing_angle_strength, 0.0)
         flop_power = max(0.25, min(8.0, float(glancing_flop_power))) if glancing_flop_power is not None else 2.0
 
-        # r176: keep the clearcoat/base roughness evidence separate from the
-        # metallic-flake response.  A coverage-weighted blend gives the
-        # single-value Three.js roughness a conservative average, while the
-        # original flake/glancing controls remain available to the Viewer.
+        # r176：クリアコート・下地の粗さの手がかりを、
+        # 金属のラメの反応と分けて持つ。覆う割合で重み付けした混ぜ方で、
+        # Three.js の 1 つの値の粗さを控えめな平均にする。一方、
+        # 元のラメ・浅い角度の設定は、引き続き Viewer で使える。
         flake_mix = min(0.28, 0.28 * flake_cov)
         average_roughness = (1.0 - flake_mix) * _bounded(base_roughness, 0.36) + flake_mix * flake_rough
         flake_response = min(1.0, flake_cov * (0.55 + 0.45 * min(1.0, glitter)))

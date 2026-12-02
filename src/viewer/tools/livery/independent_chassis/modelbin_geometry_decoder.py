@@ -1,8 +1,8 @@
-"""ModelBin Mesh v1.12 / VLay v1.1 / IndB / VerB real-data primitive decoder.
+"""ModelBin の Mesh v1.12・VLay v1.1・IndB・VerB の、実データの基本の形の読み取り。
 
-Research stage; this does not apply skin, instance transforms, material/Mask policy,
-UV scaling, morph, or make a viewer-accepted GLB. It never silently strips UV channels.
-No game-derived bytes embedded in this source.
+研究の段階。スキン、インスタンスの変換、材質・Mask の決まり、
+UV の拡大縮小、変形はかけず、Viewer が受け付ける GLB も作らない。UV のチャンネルを黙って外すことはない。
+ゲームから取ったバイト列は、このソースに入れていない。
 """
 from __future__ import annotations
 from collections import Counter
@@ -159,7 +159,7 @@ def mesh_decode(raw,blob):
     usages=tuple(Usage(*r.value('iIIII')) for _ in range(nuse))
     mid,sid=r.value('ii')
     ncb=r.count(1024);r.take(4*ncb)
-    r.value('I')  # source mesh index
+    r.value('I')  # 元データのメッシュの番号
     uvs=tuple(tuple(r.value('f') for _ in range(4)) for _ in range(5))
     scale=r.value('ffff');translate=r.value('ffff')
     r.end()
@@ -220,16 +220,16 @@ def analyze_modelbin(raw):
 FORMAT_BYTES={2:16,6:12,10:8,13:8,16:8,24:4,28:4,35:4,37:4}
 
 def extract_raw_geometry(raw:bytes,mesh:Mesh,blobs:list[Blob], *, uv_channels=(0,1,2,3,4)):
-    """Decode source vertices, normals, UVs, indexed faces, retaining every UV semantic.
+    """元データの頂点・法線・UV・番号付きの面を読む。UV の意味はすべて残す。
 
-    It deliberately DOES NOT transform bones or apply UV affine: the output is a
-    research primitive, NOT a replacement for verified normal/stock scene.
+    意図して、骨の変換も UV のアフィンもかけない。出力は
+    研究用の基本の形で、確かめた通常の・純正のシーンの代わりでは *ない*。
     """
     if mesh.index_count==0:return None
     imin,imax=mesh_index_range(raw,mesh,blobs)
     n=imax-imin+1
     if n>2_000_000 or n<=0:raise DecodeError('unsafe indexed vertex count')
-    # resolve exact VertexLayout metadata ID, never assume first layout for all meshes
+    # VertexLayout のメタデータの ID を正確に引く。最初の並びをすべてのメッシュに使うと決めつけない
     layouts=[b for b in blobs if b.tag=='VLay']
     layout=next((b for b in layouts if b.meta_id==mesh.layout_id),None)
     if layout is None:
@@ -280,7 +280,7 @@ def extract_raw_geometry(raw:bytes,mesh:Mesh,blobs:list[Blob], *, uv_channels=(0
         last=addr+(n-1)*stride+FORMAT_BYTES[fmt]
         if addr<16 or last>len(buf):raise DecodeError('original vertex data exceeds source buffer')
         row_bytes=FORMAT_BYTES[fmt]
-        # numpy vectorized strided views; preserves original zero-copy buffer and minimizes Python loop overhead
+        # numpy の飛び飛びのビューで一度に扱う。元のバッファーを写さずに使い、Python のループの手間を減らす
         data_view=np.ndarray((n,row_bytes),dtype='u1',buffer=buf,offset=addr,strides=(stride,1))
         key=(sem,semidx)
         if sem=='POSITION' and fmt==13:
@@ -327,7 +327,7 @@ def extract_raw_geometry(raw:bytes,mesh:Mesh,blobs:list[Blob], *, uv_channels=(0
         else:
             raise DecodeError(f'unsupported required semantic {sem}/{semidx}/format {fmt}')
     if ('POSITION',0) not in arrays:raise DecodeError('source lacks position')
-    missing_normal=('NORMAL',0) not in arrays  # never fabricate or silently hide source absence
+    missing_normal=('NORMAL',0) not in arrays  # 元データが無いことを、作り物で埋めたり、黙って隠したりしない
     if not all(np.isfinite(v).all() for v in arrays.values()):raise DecodeError('nonfinite original vertex attributes')
     return {'vertices':n,'triangles':mesh.index_count//3,'indices':indices,'arrays':arrays,
             'index_min':imin,'index_max':imax,'lod_flags':mesh.lod,'materials':mesh.materials,

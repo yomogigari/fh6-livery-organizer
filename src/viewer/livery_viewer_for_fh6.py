@@ -2,7 +2,8 @@
 
 - 引数なし：設定画面（viewer_gui）
 - `--uri <URI>`：Organizer 連携（organizer_preview_bridge。Windows に登録する URI の起動）
-- `--lo4fh6-run=<役割> 引数…`：Viewer 自身が別のプロセスで動かす処理（lo4fh6_desktop_suite.runtime.self_command）
+- `--lo4fh6-run=<役割> 引数…`：Viewer 自身が別のプロセスで動かす処理（lo4fh6_desktop_suite.runtime.self_command）。
+  `--lo4fh6-run=vinyl-groups` は、バイナルグループを見る道具（vinyl_group_viewer）
 
 ソースから動かすときは、今までどおり各スクリプトを直接起動してもよい。
 """
@@ -35,6 +36,9 @@ def main(argv: list[str] | None = None) -> int:
     elif role == 'chassis-worker':
         import chassis_worker
         return chassis_worker.main()
+    elif role == 'vinyl-groups':
+        import vinyl_group_viewer
+        return vinyl_group_viewer.main()
     return 0
 
 

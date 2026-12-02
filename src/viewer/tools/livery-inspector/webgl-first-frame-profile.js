@@ -1,17 +1,17 @@
-// Optional first-frame WebGL CPU-call profiler. Never records shader sources,
-// textures, geometry, hardware names or GL arguments. No acceptance state changes.
+// 任意の、最初のフレームの WebGL の CPU の呼び出しの測り。シェーダーのソース・
+// テクスチャー・形・ハードウェアの名前・GL の引数は記録しない。受け入れの状態は変えない。
 const METHOD_GROUPS = Object.freeze({
   Shader: ['compileShader', 'getShaderParameter', 'linkProgram', 'getProgramParameter'],
   Buffer: ['bufferData', 'bufferSubData'],
   Texture: ['texImage2D', 'texSubImage2D', 'compressedTexImage2D', 'compressedTexSubImage2D'],
   Draw: ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced'],
   Target: ['framebufferTexture2D', 'renderbufferStorage', 'renderbufferStorageMultisample'],
-  // Additional CPU-call profiling only. No extra GL requests or GPU readbacks.
-  // Program lookup may synchronize the driver during initial material setup.
+  // CPU の呼び出しの測りを足すだけ。GL への余計な依頼や GPU の読み戻しはしない。
+  // 最初の材質の準備の間、プログラムの引きでドライバーが同期することがある。
   Program: ['createProgram', 'getProgramInfoLog', 'getShaderInfoLog',
     'getUniformLocation', 'getAttribLocation', 'getActiveUniform', 'getActiveAttrib',
     'validateProgram', 'useProgram'],
-  // Three.js uploads material, camera and per-mesh uniforms on first render.
+  // Three.js は、最初の描画で、材質・カメラ・メッシュごとの uniform を送る。
   Uniform: ['uniformMatrix2fv', 'uniformMatrix3fv', 'uniformMatrix4fv',
     'uniform1f', 'uniform2f', 'uniform3f', 'uniform4f',
     'uniform1i', 'uniform2i', 'uniform3i', 'uniform4i',
@@ -24,9 +24,9 @@ const METHOD_GROUPS = Object.freeze({
     'viewport', 'scissor'],
 });
 
-// r399: keep group totals for historical comparison, but distinguish which
-// program/shader API triggers the synchronous delay. Exact allowlist only;
-// no shader source, WebGL return values, arguments, driver names, or GL queries.
+// r399：昔と比べるために、まとまりごとの合計は保つ。そのうえで、どの
+// プログラム・シェーダーの API が同期の待ちを起こすかを分ける。決まった許可の一覧だけ。
+// シェーダーのソース・WebGL の戻り値・引数・ドライバーの名前・GL の問い合わせは扱わない。
 export const DETAILED_FIRST_FRAME_METHODS = Object.freeze([
   'createProgram', 'getProgramInfoLog', 'getShaderInfoLog',
   'getUniformLocation', 'getAttribLocation', 'getActiveUniform',
@@ -71,7 +71,7 @@ export function createFirstFrameWebglProfiler(gl, clock = () => performance.now(
         if (gl[method] !== replacement) continue;
         saved.push({method, owned, descriptor});
       } catch (_error) {
-        // Host WebGL objects can refuse own-property overrides. Skip safely.
+        // ホストの WebGL の物は、自分の項目の上書きを断ることがある。安全に飛ばす。
       }
     }
   }
@@ -84,8 +84,8 @@ export function createFirstFrameWebglProfiler(gl, clock = () => performance.now(
           if (owned) Object.defineProperty(gl, method, descriptor);
           else delete gl[method];
         } catch (_error) {
-          // Even if a driver refuses restoration, the wrapper delegates to
-          // the original method and only records anonymous numeric totals.
+          // ドライバーが元に戻すのを断っても、包みは
+          // 元のメソッドに任せ、名前の無い数の合計だけを記録する。
         }
       }
       const result = {firstFrameGlInstrumentedMethods: saved.length};
@@ -103,10 +103,10 @@ export function createFirstFrameWebglProfiler(gl, clock = () => performance.now(
   };
 }
 
-// r397: shadow-map rendering is a separate CPU-side pass inside Three.js.
-// Record its elapsed time and GL draw call count without disabling shadows,
-// reading private GPU information, or changing draw order. All probes are
-// optional: wrappers are restored even when rendering fails.
+// r397：影のマップの描画は、Three.js の中の、CPU 側の別の描き込み。
+// かかった時間と GL の描画の呼び出しの数を記録する。影は切らず、
+// 非公開の GPU の情報も読まず、描く順も変えない。どの調べも
+// 任意：描画が失敗しても、包みは元に戻す。
 export function createFirstFrameRenderPassProfiler(renderer, gl, clock = () => performance.now()) {
   const shadowMap = renderer?.shadowMap;
   const originalShadowRender = shadowMap?.render;
@@ -140,7 +140,7 @@ export function createFirstFrameRenderPassProfiler(renderer, gl, clock = () => p
       Object.defineProperty(shadowMap, 'render', {configurable: true, writable: true, value: replacement});
       shadowWrapped = shadowMap.render === replacement;
     } catch (_error) {
-      // Some runtime objects cannot be intercepted. Profile is optional.
+      // 実行時の物の中には、横取りできない物がある。測りは任意。
     }
   }
   const methods = ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced'];
@@ -167,7 +167,7 @@ export function createFirstFrameRenderPassProfiler(renderer, gl, clock = () => p
       Object.defineProperty(gl, method, {configurable: true, writable: true, value: replacement});
       if (gl[method] === replacement) savedDraws.push({method, owned, descriptor});
     } catch (_error) {
-      // Keep rendering when any GL method rejects interception.
+      // どれかの GL のメソッドが横取りを断っても、描画は続ける。
     }
   }
   return {

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Read-only FH6 Vinyls.zip modelbin geometry extractor.
+"""FH6 の Vinyls.zip の modelbin から形を取り出す（読むだけ）。
 
-This module intentionally does not depend on the bundled 1,400 JSON resources to
-parse the game data.  The bundled resources may be supplied separately only as a
-validation oracle while the research prototype is being hardened.
+このモジュールは、ゲームのデータを読むのに、同梱の 1,400 個の JSON の資源に
+意図して頼らない。同梱の資源は、研究の試作を固めている間だけ、
+確かめの見本として別に渡すことがある。
 """
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ import numpy as np
 TYPE_CODE_BASE = 0x100000
 MODEL_NAME_RE = re.compile(r"^([A-Z]{1,2})[_-](\d+)\.modelbin$", re.IGNORECASE)
 
-# Native resource family base words.  Info.Type in the historic geometry JSON is
-# TYPE_CODE_BASE + the first slot word for the family; TypeIndex identifies slot.
+# ネイティブの資源の種類ごとの基準の語。昔の形の JSON の Info.Type は、
+# TYPE_CODE_BASE ＋ その種類の最初のスロットの語。TypeIndex がスロットを表す。
 FAMILY_BASE_WORD = {
     "Primitives": 101,
     "Gradient_Shapes": 201,
@@ -65,9 +65,9 @@ FAMILY_BASE_WORD = {
     "Lower_Letters_11": 3801,
 }
 
-# Filename-family identity documented by the original game asset layout.  K/L
-# single-letter sets were present in the legacy archive but were not user-visible
-# vinyl families.  They are reported, not converted.
+# 元のゲームの資源の並びで示されている、ファイル名による種類の区別。K と L の
+# 1 文字の組は、古い書庫にはあったが、利用者に見える
+# バイナルの種類ではなかった。報告するだけで、変換はしない。
 PREFIX_FAMILY = {
     "A": "Primitives",
     "B": "Gradient_Shapes",
@@ -239,9 +239,9 @@ def _candidate_face_blocks(data: bytes) -> list[tuple[int, int, float, float]]:
             _need(data, index_at, face_count * 2, "face indices")
             raw_scale_x = _float(data, faces_at - 41, "scale x")
             raw_scale_y = _float(data, faces_at - 37, "scale y")
-            # The original Forza Vinyl Studio parser documents model scale in
-            # the practical range (0, 2).  Reject implausible marker collisions
-            # instead of allowing them to overflow float32 later.
+            # 元の Forza Vinyl Studio の読み取りの説明では、モデルの大きさは
+            # 実用上 (0, 2) の範囲。ありえない目印の一致は、後で float32 が
+            # あふれるのを許さず、ここで断る。
             if not (math.isfinite(raw_scale_x) and math.isfinite(raw_scale_y)):
                 continue
             if not (0.0 < raw_scale_x < 2.0 and 0.0 < raw_scale_y < 2.0):
@@ -306,8 +306,8 @@ def _select_modelbin_layout(data: bytes) -> tuple[int, int, float, float, int, i
             for uv_at, uv_count in uvs:
                 if uv_count != vertex_count:
                     continue
-                # Prefer the natural FH5/FH6 vinyl layout ordering and nearby
-                # blocks, while still accepting format padding differences.
+                # FH5・FH6 のバイナルの自然な並びの順と、近くのブロックを優先する。
+                # それでも、形式の詰め物の違いは受け付ける。
                 ordered_penalty = 0 if faces_at < vertices_at < uv_at else 1
                 span = max(faces_at, vertices_at, uv_at) - min(faces_at, vertices_at, uv_at)
                 marker_sum = faces_at + vertices_at + uv_at
@@ -371,20 +371,20 @@ def _read_burg_name_bbox(data: bytes, offset: int) -> tuple[tuple[float, float, 
 
 
 def parse_fh6_burg_geometry(data: bytes, identity: ResourceIdentity) -> dict[str, Any]:
-    """Decode a vinyl mesh from FH6's native burG container.
+    """FH6 のネイティブの burG の入れ物から、バイナルのメッシュを読み解く。
 
-    This path consumes only the user's local ``media/livery/Vinyls.zip``
-    modelbin bytes.  Historic JSON resources are not an input.
+    この経路が使うのは、利用者の手元の ``media/livery/Vinyls.zip`` の
+    modelbin のバイト列だけ。昔の JSON の資源は入力にしない。
 
-    The two VerB chunks observed across the FH6 vinyl corpus are:
-    - VerB[0], stride 8: quantized POSITION (x, y, z, w as int16)
-    - VerB[1], stride 36: attributes; COLOR alpha is byte 35
+    FH6 のバイナルの全部で見つかった VerB の塊は、次の 2 つ：
+    - VerB[0]、幅 8：量子化した POSITION（x, y, z, w を int16 で）
+    - VerB[1]、幅 36：属性。COLOR の alpha は 35 バイト目
 
-    IndB stores uint16 triangle indices after its 16-byte header.  To preserve
-    the historic preview coordinate convention, X/Y are reconstructed from the
-    raw int16 position and the Mesh bounding-box span.  This is algebraically
-    equivalent to the older ``raw / 510 * scale * 4`` convention when the old
-    model scale is half the bounding-box span.
+    IndB は、16 バイトの頭の後に、uint16 の三角形の番号を持つ。昔の
+    プレビューの座標の決まりを保つため、X・Y は、生の int16 の位置と
+    Mesh の外枠の幅から組み立て直す。モデルの大きさが外枠の幅の半分なら、
+    これは古い ``raw / 510 * scale * 4`` の決まりと、式の上で
+    同じになる。
     """
     if identity.status != "mapped" or not identity.family or not identity.resource_index:
         raise ModelbinGeometryError(f"cannot parse unmapped resource identity: {identity}")
@@ -439,8 +439,8 @@ def parse_fh6_burg_geometry(data: bytes, identity: ResourceIdentity) -> dict[str
     if indices and max(indices) >= vertex_count:
         raise ModelbinGeometryError(f"IndB references vertex {max(indices)} but VerB has {vertex_count}")
 
-    # Match the established flat-preview coordinate convention, including
-    # the Y inversion used by the historic extractor.
+    # 今までの平らなプレビューの座標の決まりに合わせる。昔の取り出しの道具が
+    # 使っていた Y の反転も含む。
     # 全頂点をまとめて numpy で求める（2026-11-19）。式・演算の順・float32 への丸め（_f32 と同じ C の丸め）は
     # 以前の 1 頂点ずつの x = _f32(_f32(raw_x * span_x) / 255.0)、y = _f32(-_f32(raw_y * span_y) / 255.0) と同じ。
     if vertex_count:
@@ -561,12 +561,12 @@ def triangle_geometry_equivalent(
     *,
     tolerance: float = 1e-4,
 ) -> tuple[bool, float | None]:
-    """Compare rendered triangle soup independent of vertex/index ordering.
+    """描いた三角形の集まりを、頂点・番号の並びに関係なく比べる。
 
-    FH6 can repack or reorder otherwise identical vertices and triangles.  The
-    historic FH5-derived JSON therefore is not a reliable byte/order oracle.
-    This comparison keeps per-corner alpha authoritative but ignores vertex
-    numbering, triangle ordering, and winding.
+    FH6 は、中身が同じ頂点や三角形を、詰め直したり並べ替えたりすることがある。
+    そのため、FH5 から作った昔の JSON は、バイトや並びの確かな見本にならない。
+    この比べでは、角ごとの alpha は正とするが、頂点の番号・
+    三角形の並び・回る向きは見ない。
     """
     actual_triangles = _triangle_records(payload)
     expected_triangles = _triangle_records(reference)
@@ -600,9 +600,9 @@ def triangle_geometry_equivalent(
                 candidates.extend(buckets.get((bx + dx, by + dy, alpha_key), ()))
         work.append((len(candidates), triangle, candidates))
 
-    # Match constrained triangles first; this avoids duplicate/coincident
-    # vertices making a greedy assignment choose a visually equivalent but
-    # multiplicity-wrong triangle too early.
+    # 制約のある三角形から先に合わせる。こうすると、重なった・同じ位置の
+    # 頂点のせいで、欲張りの割り当てが、見た目は同じでも
+    # 数の合わない三角形を早く選びすぎるのを避けられる。
     work.sort(key=lambda item: item[0])
     unused = set(range(len(expected_triangles)))
     maximum_delta = 0.0

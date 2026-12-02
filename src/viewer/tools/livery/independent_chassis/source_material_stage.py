@@ -1,7 +1,7 @@
-"""Exact FH6 source material ID -> MatI Bundle, without invented shader/PBR color.
+"""FH6 の元の材質の ID → MatI の組。シェーダー・PBR の色は作らない。
 
-Material visual equivalence is not claimed; this stage preserves original source
-payload SHA and material identity until shader/texture binding is verified.
+材質の見た目が同じだとは言わない。この段は、シェーダー・テクスチャーの結び付けを
+確かめるまで、元の中身の SHA と材質の識別を保つ。
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -45,8 +45,8 @@ def original_materials(raw:bytes,blobs:list[Blob])->dict[int,MaterialRef]:
 def resolve_mesh_material(mesh:Mesh,materials:dict[int,MaterialRef])->MaterialRef|None:
     if len(mesh.material_groups)<1:
         raise DecodeError('source Mesh has no MaterialGroup')
-    # 参照製品 MeshBlob v1.9+ uses element [1]. Reject unsupported group heterogeneity
-    # until per-submesh material mapping is established.
+    # 参照製品の MeshBlob v1.9 以降は要素 [1] を使う。グループの中身が混ざっているときは、
+    # サブメッシュごとの材質の対応が決まるまで断る。
     source_ids=set()
     for group in mesh.material_groups:
         if len(group)!=4:raise DecodeError('unexpected material group width')
@@ -60,6 +60,6 @@ def resolve_mesh_material(mesh:Mesh,materials:dict[int,MaterialRef])->MaterialRe
         raise DecodeError('unresolved negative source material ID on visible surface')
     if material_id not in materials:
         raise DecodeError('visible mesh source MatI reference absent')
-    # Some ProxyLOD material records are empty. Preserve their missing shader
-    # evidence instead of inventing a PBR value or silently dropping the mesh.
+    # ProxyLOD の材質の記録には、空の物がある。シェーダーが無いという
+    # 手がかりはそのまま残し、PBR の値を作ったり、メッシュを黙って落としたりしない。
     return materials[material_id]

@@ -1,10 +1,10 @@
-"""FH6 original-source Skin/Morph record binding; NO guessed runtime pose.
+"""FH6 の元データの Skin・Morph の記録の結び付け。実行時の姿勢は推測しない。
 
-A ModelBin Mesh's source identifiers, exact index span, original half floats,
-stride and skeleton range must all agree before exposing a binding. Nothing
-in this module computes game-runtime joint pose, morph coefficients, or shader.
-This is first-party code inspired by verified wire formats and the project's
-existing original-skin-half-decoder research. Original game bytes not bundled.
+ModelBin の Mesh の元の識別子、正確な番号の範囲、元の半精度の浮動小数、
+幅、骨格の範囲が、すべて合ってから結び付けを出す。
+このモジュールは、ゲームの実行時の関節の姿勢・変形の係数・シェーダーを計算しない。
+確かめた並びの形と、このプロジェクトの今までの
+original-skin-half-decoder の研究をもとにした自前のコード。元のゲームのバイトは同梱しない。
 """
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ class SkinBinding:
     vertex_count: int
     skeleton_bone_count: int
     buffer_sha256: str
-    bone_indices: np.ndarray  # shape (vertex_count, 1|2); as-authored source IDs
-    weights: np.ndarray  # shape (vertex_count, 1|2); original normalized half floats
+    bone_indices: np.ndarray  # 形 (vertex_count, 1|2)。元のままの識別子
+    weights: np.ndarray  # 形 (vertex_count, 1|2)。元の、正規化した半精度の浮動小数
 
 
 @dataclass(frozen=True)
@@ -32,11 +32,11 @@ class MorphBinding:
     vertex_count: int
     target_count: int
     buffer_sha256: str
-    position_deltas: np.ndarray   # shape (n, targets, 3), as-authored source local deltas
-    normal_deltas: np.ndarray     # shape (n, targets, 3), as-authored source local deltas
+    position_deltas: np.ndarray   # 形 (n, targets, 3)。元のままの、ローカルの差
+    normal_deltas: np.ndarray     # 形 (n, targets, 3)。元のままの、ローカルの差
     position_weight_indices: np.ndarray
     normal_weight_indices: np.ndarray
-    is_damage: bool  # true means native damage shader / coefficient path, not ordinary fitment
+    is_damage: bool  # true はネイティブの損傷のシェーダー・係数の経路で、ふつうの取り付けではない
 
 
 def _identified_buffer(raw: bytes, mesh: Mesh, blobs: list[Blob], *, kind: str):
@@ -63,7 +63,7 @@ def _identified_buffer(raw: bytes, mesh: Mesh, blobs: list[Blob], *, kind: str):
     payload=data(raw,b)
     if len(payload)<16:
         raise DecodeError(f'original {kind} header truncated')
-    # ForzaTools BufferHeader v1.1; format and subelement counts are authoritative.
+    # ForzaTools の BufferHeader v1.1。形式と小さな要素の数を正とする。
     import struct
     num,bytes_count,stride,sub,unused,fmt=struct.unpack_from('<iiHBBi',payload)
     if (num<1 or num>3_000_000 or bytes_count<1 or bytes_count>128*1024*1024
@@ -78,7 +78,7 @@ def _identified_buffer(raw: bytes, mesh: Mesh, blobs: list[Blob], *, kind: str):
 
 
 def decode_original_skin(raw: bytes,mesh: Mesh,blobs: list[Blob],*,bone_count:int)->SkinBinding|None:
-    """Read indexed original Skin half weight/Bone IDs, without applying bind pose."""
+    """番号付きの元の Skin の半精度の重み・Bone の ID を読む。バインドポーズはかけない。"""
     if not 1<=bone_count<=2048:
         raise DecodeError('source skin skeleton has invalid bone count')
     source=_identified_buffer(raw,mesh,blobs,kind='Skin')
@@ -102,10 +102,10 @@ def decode_original_skin(raw: bytes,mesh: Mesh,blobs: list[Blob],*,bone_count:in
 
 
 def decode_original_morph(raw: bytes,mesh: Mesh,blobs: list[Blob])->MorphBinding|None:
-    """Preserve source position/normal half deltas and native weight-index slots.
+    """元の位置・法線の半精度の差と、ネイティブの重みの番号のスロットを残す。
 
-    These records cannot be evaluated without validated game coefficients and
-    a classified damage-vs-fitment source. Never assume a coefficient of 0.
+    これらの記録は、確かめたゲームの係数と、損傷か取り付けかを分けた
+    元データが無いと計算できない。係数を 0 と決めつけない。
     """
     source=_identified_buffer(raw,mesh,blobs,kind='MBuf')
     if source is None:

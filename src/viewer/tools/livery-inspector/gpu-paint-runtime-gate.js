@@ -1,4 +1,4 @@
-/* rM036 first-party strict GPU-only paint contract. No GPU to CPU paint fallback. */
+/* rM036 の、自前の厳しい GPU だけのペイントの取り決め。GPU から CPU のペイントへの代わりは無い。 */
 export const GPU_PAINT_CONTRACT = 'lo4fh6.gpu_only_paint.v1';
 export class GpuPaintUnavailableError extends Error {
   constructor(reason) {

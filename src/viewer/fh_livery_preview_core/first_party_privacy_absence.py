@@ -1,8 +1,8 @@
-"""Independent fail-closed *absence-only* FH6 protected-group detection.
+"""FH6 の保護されたグループが *無い* ことだけを調べる、独立した検出（不確かなら閉じる）。
 
-This is not an implementation of the protected-group wrapper grammar. A true
-protected group or any uncertain grammar returns None, causing the caller to
-use the previously working r485 inspection. No guessed privacy=false result.
+これは、保護されたグループの包みの文法を実装した物ではない。本当に
+保護されたグループがあるか、文法が不確かなら None を返す。そのとき呼び出し元は、
+前から動いている r485 の調べを使う。推測で privacy=false を返すことはない。
 """
 from __future__ import annotations
 import struct
@@ -29,11 +29,11 @@ def _lead_outside_intervals(body: bytes, intervals: list[tuple[int, int]]) -> bo
 
 
 def inspect_absent_protected_groups(payload: bytes, *, parsed: ParsedLivery | None = None) -> dict | None:
-    """Prove that no group-wrapper header signatures remain outside leaf records.
+    """葉の記録の外に、グループの包みの頭の印が残っていないことを示す。
 
-    This proof only establishes *absence*. Source ownership is the source header
-    u32 field; no external decoder, license-controlled code, or car-specific rule.
-    The structural parser must consume all eleven sections first.
+    これで示せるのは *無い* ことだけ。元データの持ち主は、元データの頭の
+    u32 の項目。外の読み取り器・ライセンスで縛られたコード・車ごとの決まりは使わない。
+    先に、構造の読み取りで 11 の部位をすべて読み終えていること。
     """
     if type(payload) is not bytes or len(payload) < 20 or payload[:4] != b'vlrc':
         return None
@@ -46,19 +46,19 @@ def inspect_absent_protected_groups(payload: bytes, *, parsed: ParsedLivery | No
         if len(shapes) != sum(env.section_counts):
             return None
         intervals = [(shape.source_offset, shape.source_offset + shape.byte_length) for shape in shapes]
-        # Every group header, including its metadata and child bitmap, has
-        # already been consumed by the independent structural grammar. A
-        # protected wrapper lead on a *new* node boundary cannot be inside
-        # one of these validated headers. Unparsed body bytes remain suspect.
+        # グループの頭は、メタデータと子のビットマップも含めて、すべて
+        # 独立した構造の文法で読み終えている。*新しい* 節の境目にある
+        # 保護された包みの先頭は、これらの確かめた頭の中にはありえない。
+        # 読んでいない本体のバイトは、引き続き疑う。
         intervals += [(g.start, g.start + g.byte_length)
                       for section in tree.sections for g in section.groups]
         intervals.sort()
         if any(a < 0 or b > len(env.body) or (i and a < intervals[i-1][1]) for i,(a,b) in enumerate(intervals)):
             return None
-        # The FH6 protected wrapper family uses a lead byte whose non-0x50
-        # bits equal 0x21. Such a byte *inside a validated complete drawable*
-        # is numeric/artwork data, not a group boundary. Anything elsewhere
-        # requires the old verifier rather than inferring a negative.
+        # FH6 の保護された包みの種類は、先頭のバイトの 0x50 以外の
+        # ビットが 0x21 になる。*確かめた完全な描ける物の中* のそのようなバイトは、
+        # 数値や絵のデータで、グループの境目ではない。それ以外の場所にあるときは、
+        # 無いと決めつけず、古い確かめを使う。
         if _lead_outside_intervals(env.body, intervals):
             return None
         return {

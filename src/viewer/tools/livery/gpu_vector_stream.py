@@ -101,7 +101,7 @@ def _shape_record(shape: dict[str, Any], section_index: int) -> bytes | None:
     if bool(shape.get("is_raster_logo")):
         flags |= 0x02
     raster_id = int(shape.get("raster_id") or 0) if flags & 0x02 else 0
-    # 40 bytes/placement: section, flags, shape id, raster id, affine source params, RGBA.
+    # 配置 1 つで 40 バイト：部位、印、形の ID、画像の ID、アフィンの元の値、RGBA。
     return struct.pack(
         "<BBHI6f4B4x",
         section_index, flags, _shape_word(shape), raster_id,

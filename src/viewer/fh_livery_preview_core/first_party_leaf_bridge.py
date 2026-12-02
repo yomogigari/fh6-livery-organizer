@@ -1,11 +1,11 @@
-"""rM003: independent FH6 group/leaf authority for the r485 canonical surface path.
+"""rM003：r485 の正規の面の経路のための、独立した FH6 のグループ・葉の正とする情報。
 
-The project-owned r32/rL structural parser validates every ordered drawable leaf
-before its word, color and offset are used. r485 retains ALL transforms, mask
-inheritance, raster rendering, shader, camera and GUI. Unknown dialects and any
-mismatch fall back to r485 byte-for-byte layer values, not guessed semantics.
+このプロジェクトの r32・rL の構造の読み取りで、並んだ描ける葉をすべて確かめてから、
+語・色・オフセットを使う。変換・マスクの受け継ぎ・画像の描き方・シェーダー・
+カメラ・画面は、すべて r485 のまま。知らない形のときや、
+少しでも合わないときは、推測した意味でなく、r485 の層の値をバイトのまま使う。
 
-No source bytes, original artwork or private offsets are written to a log.
+元のバイト列・元の絵・非公開のオフセットは、記録に書かない。
 """
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ from .source_leaf_records import reference_word_alias
 
 
 def bind_native_leaf_identity(payload: bytes, layers: list[dict]) -> tuple[list[dict], dict]:
-    """Use first-party source leaf fields ONLY after full ordered parity with r485.
+    """自前の元データの葉の項目は、r485 と並びまで完全に一致したときだけ使う。
 
-    Return (layers, aggregate_report). The input list and its members are never
-    modified. The r485 layer array remains the source of all transforms/masks.
+    (layers, aggregate_report) を返す。入力の並びとその中身は
+    変えない。変換・マスクは、すべて r485 の層の並びから取る。
     """
     fallback = {'mode': 'r485_fallback', 'identity_source': 'r485',
                 'transform_source': 'r485', 'mask_source': 'r485',
@@ -30,8 +30,8 @@ def bind_native_leaf_identity(payload: bytes, layers: list[dict]) -> tuple[list[
         if len(own) != len(layers):
             return layers, {**fallback, 'reason': 'leaf_count_mismatch',
                             'r485_leaves': len(layers), 'native_leaves': len(own)}
-        # Validate the entire sequence before changing ANY value. Avoid set-only
-        # checks: duplicate offsets or swapped layer order would corrupt masks.
+        # どの値を変える前にも、並び全体を確かめる。集合だけの確かめは
+        # 避ける。オフセットの重複や層の順の入れ替わりで、マスクが壊れるため。
         for shape, layer in zip(own, layers):
             if (shape.section != layer.get('section')
                     or shape.source_offset != layer.get('source_offset')
@@ -39,8 +39,8 @@ def bind_native_leaf_identity(payload: bytes, layers: list[dict]) -> tuple[list[
                     or list(shape.color_rgba) != layer.get('color_rgba')):
                 return layers, {**fallback, 'reason': 'ordered_leaf_identity_mismatch',
                                 'r485_leaves': len(layers), 'native_leaves': len(own)}
-        # rL graphics dispatch distinguishes high-bit original raster IDs from
-        # Vinyls.zip vectors. No rectangle/unknown-ID substitution is permitted.
+        # rL の絵の振り分けでは、上位ビットの立った元の画像の ID と、
+        # Vinyls.zip のベクターを区別する。四角形や、知らない ID の代用はしない。
         dispatch = classify_original_graphics(payload, parsed)
         raster_count = sum(bool(layer.get('is_raster_logo')) for layer in layers)
         if raster_count != dispatch['rasterLeaves']:
@@ -65,7 +65,7 @@ def bind_native_leaf_identity(payload: bytes, layers: list[dict]) -> tuple[list[
             'native_transform_parity_verified': False,
             'xbox_parity_verified': False,
         }
-    except Exception as error:  # fail-safe: never break the known-good r485 path
+    except Exception as error:  # 失敗しても安全に：うまく動いている r485 の経路は決して壊さない
         return layers, {**fallback, 'reason': 'native_decoder_rejected',
                         'error_type': type(error).__name__,
                         'r485_leaves': len(layers)}

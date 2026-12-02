@@ -1,9 +1,9 @@
-"""Source-authored Bind candidate and deformation buffer signatures for research GLB.
+"""研究用 GLB のための、元データの Bind の候補と、変形のバッファーの印。
 
-ModelBin skeleton matrices can represent competing candidates; this validates
-a caller's *explicit* choice against source bytes, but does not infer which
-candidate FH6 uses during gameplay. Never populate a missing runtime pose or
-Morph weight with identity/zero.
+ModelBin の骨格の行列は、競う候補を表すことがある。ここでは、呼び出し元が
+*はっきり* 選んだ物を元のバイトと照らして確かめるが、FH6 がゲーム中に
+どの候補を使うかは推測しない。無い実行時の姿勢や
+Morph の重みを、単位行列や 0 で埋めない。
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ _BIND_CANDIDATES = {"modelbin-stored", "modelbin-parent-composed"}
 
 def validate_original_deformation_input(raw_modelbin: bytes, mesh_offset: int,
                                         bones: list, skin, morph, runtime: dict) -> dict:
-    """Require source-identity matched runtime inputs before any vertex mutation."""
+    """頂点を変える前に、元の識別に合った実行時の入力を求める。"""
     if (not isinstance(runtime, dict) or type(mesh_offset) is not int
             or mesh_offset < 0 or (skin is None and morph is None)):
         raise SourcePoseInputError("invalid source deformation mesh identity")
@@ -64,7 +64,7 @@ def validate_original_deformation_input(raw_modelbin: bytes, mesh_offset: int,
         current = np.asarray(runtime.get("source_pose_world"), dtype=np.float64)
         if current.shape != expected.shape or not np.isfinite(current).all():
             raise SourcePoseInputError("source current Pose must be explicitly supplied")
-        # Current pose's in-game semantics cannot be attested from ModelBin alone.
+        # 今の姿勢がゲームの中で何を意味するかは、ModelBin だけでは確かめられない。
     return {
         "original_modelbin_sha256": sha256(raw_modelbin).hexdigest(),
         "original_skin_buffer_sha256": skin.buffer_sha256 if skin else None,

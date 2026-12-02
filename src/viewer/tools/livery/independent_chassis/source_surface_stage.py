@@ -88,10 +88,10 @@ def read_source_masks(z: zipfile.ZipFile) -> NativeMask:
 
 
 def source_uv_affine(decoded: dict, mesh: Mesh) -> dict[int,np.ndarray]:
-    """Unflipped native UV * source scale + source offset, retaining channel 4.
+    """反転していないネイティブの UV × 元の大きさ ＋ 元のずれ。チャンネル 4 も残す。
 
-    Each transform Vector4 is (offsetU,scaleU,offsetV,scaleV) in native wire order.
-    Caller must separately decide shader sampling orientation; NEVER double-flip V.
+    それぞれの変換の Vector4 は、ネイティブの並びの順で (offsetU,scaleU,offsetV,scaleV)。
+    シェーダーで読む向きは、呼び出し元が別に決めること。V を *二重に反転しない*。
     """
     if decoded.get('space_proof') != 'SOURCE_VERTEX_ONLY_NOT_BONE_INSTANCED':
         raise DecodeError('UV data has no verified original primitive origin')

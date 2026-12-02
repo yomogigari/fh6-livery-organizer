@@ -353,7 +353,10 @@ function renderGpuTilePlan(renderer, plan, job, planBuildMs, section, runtimeMan
 // 画像を待っているだけのとき（段に分けた表示の第 0 段など）に長く待たないよう、見るのは FENCE_WAIT_LIMIT_MS まで。
 // 過ぎたら以前と同じくその場で確かめる。確かめる中身（作り始めから確かめる時までに GL のエラーが無いこと）は以前と
 // 同じか、それより広い。
-const FENCE_WAIT_LIMIT_MS = 16;
+// 上限は 250 ms（2026-11-30。以前は 16 ms。2 回目に開く車では GPU が片付くまで 100 ms 前後かかり、16 ms を過ぎた後の
+// getError で、ページの糸が GLB の解析・部品の画像の変換をせずに止まっていた。見る間隔は setTimeout の 0 なので、
+// ページの糸が暇なときに遅れるのは数 ms まで）。
+const FENCE_WAIT_LIMIT_MS = 250;
 async function confirmSharedAtlas(gl, fence) {
   try {
     const started = performance.now();

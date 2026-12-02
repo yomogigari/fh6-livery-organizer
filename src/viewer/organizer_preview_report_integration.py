@@ -114,11 +114,11 @@ def build_report_preview_manifest(
     wheel_source: str = DEFAULT_WHEEL_SOURCE,
     resolve_saved_database: bool = True,
 ) -> tuple[Path, dict[str, str]]:
-    """Write one preview manifest and return launch URIs indexed by Organizer UI key.
+    """プレビューの目録を 1 つ書き、Organizer の画面のキーごとの起動の URI を返す。
 
-    ``fh6_instances`` is the same current-instance payload the Organizer report
-    already builds for Navigator Bridge.  When present, its current slot label is
-    copied into the preview request without re-deriving FH6 ordering.
+    ``fh6_instances`` は、Organizer の報告が Navigator Bridge のために
+    作っている、今のインスタンスのデータと同じ物。あれば、今のスロットの表示を、
+    FH6 の並びを求め直さずに、プレビューの依頼へ写す。
     """
 
     report = Path(report_path).resolve()

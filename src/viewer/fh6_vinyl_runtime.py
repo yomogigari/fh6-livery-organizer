@@ -84,11 +84,11 @@ def _runtime_content_root(game_folder: Path) -> Path:
 
 
 def selected_shape_words_from_design(design: dict[str, Any]) -> list[int]:
-    """Return vector Vinyl shape words referenced by a canonical surface design.
+    """正規の面のデザインが使う、ベクターのバイナルの形の語を返す。
 
-    Raster logos resolve through Decals.zip and do not require Vinyl geometry.
-    Transparent vector placements are retained because later composition/mask
-    logic owns their effective coverage semantics.
+    画像のロゴは Decals.zip から引くので、バイナルの形は要らない。
+    透明なベクターの配置も残す。実際にどこを覆うかは、後の合成・マスクの
+    処理が決めるため。
     """
     from fh_livery_preview_core.livery_preview import shape_is_raster, shape_word
 
@@ -110,11 +110,11 @@ def extract_selected_vinyl_geometry_for_design(
     output_root: Path,
     design: dict[str, Any],
 ) -> tuple[Path, dict[str, Any]]:
-    """Extract only Vinyl geometry referenced by one canonical design.
+    """1 つの正規のデザインが使うバイナルの形だけを取り出す。
 
-    This is the normal fresh CPU-paint preparation path from r373 onward.  The
-    extracted files are transient working data owned by the caller; no shared
-    1,400-resource geometry cache is created.
+    r373 からの、CPU でペイントを新しく準備するときのふつうの経路。
+    取り出したファイルは、呼び出し元が持つ一時の作業データ。1,400 個の資源の
+    形を共有するキャッシュは作らない。
     """
     content_root = _runtime_content_root(game_folder)
     zip_path = content_root / "media" / "livery" / "Vinyls.zip"

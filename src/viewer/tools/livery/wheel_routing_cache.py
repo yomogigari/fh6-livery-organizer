@@ -53,7 +53,7 @@ def _library_row_order_key(row: tuple) -> list[str]:
 
 
 def cache_key(*, content_root: Path, vehicle_archive: Path, mesh_path: Path) -> str | None:
-    """Hash private installation location and all relevant installed zip metadata."""
+    """非公開の入れた場所と、関係するすべての入れた zip のメタデータをハッシュにする。"""
     content_root = Path(content_root).resolve()
     vehicle_archive = Path(vehicle_archive).resolve()
     mesh_path = Path(mesh_path).resolve()
@@ -62,8 +62,8 @@ def cache_key(*, content_root: Path, vehicle_archive: Path, mesh_path: Path) -> 
     if vehicle_stamp is None or mesh_stamp is None:
         return None
     library_root = content_root / "media" / "cars" / "_library"
-    # Referenced material/shader/texture archives may change independently of
-    # the car archive. Use metadata only; never read or persist the asset bytes.
+    # 参照する材質・シェーダー・テクスチャーの書庫は、車の書庫とは別に
+    # 変わることがある。メタデータだけを使い、資源のバイトは読まず、残さない。
     # 一覧は os.scandir の項目の情報で作る（rglob＋ファイルごとの stat と同じ値。vehicle_analysis_cache）。
     archives: list[tuple[str, tuple[int, int] | None]] = []
     try:
@@ -114,7 +114,7 @@ def cached_wheel_paint_routing(
     mesh_path: Path,
     build: Callable[[], dict],
 ) -> tuple[dict, bool]:
-    """Return (report, hit); failure to use the cache never suppresses building."""
+    """(report, hit) を返す。キャッシュが使えなくても、作るのは止めない。"""
     key = cache_key(
         content_root=content_root, vehicle_archive=vehicle_archive, mesh_path=mesh_path
     )
@@ -148,7 +148,7 @@ def cached_wheel_paint_routing(
                 handle.write("\n")
             os.replace(temp_path, path)
         except (OSError, TypeError, ValueError):
-            # Cache writing is an optimization, not a requirement for rendering.
+            # キャッシュを書くのは速くするためで、描くのに要る物ではない。
             pass
         finally:
             if temp_path is not None:

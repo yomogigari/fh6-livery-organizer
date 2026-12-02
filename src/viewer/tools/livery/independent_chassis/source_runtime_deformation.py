@@ -59,8 +59,8 @@ def apply_verified_source_deformation(positions,normals,*,skin=None,morph=None,
         w=np.asarray(original_morph_slot_weights,dtype=np.float64)
         if w.shape!=(32,) or not np.isfinite(w).all():
             raise SourceRuntimeDeformationError('Morphの原本係数32-slotが不正です')
-        # 参照製品 Studio NativeMorphs.cs car_tires_pg: slots > 1 multiply by
-        # an explicitly supplied higherSlotModulation. No default is inferred.
+        # 参照製品 Studio の NativeMorphs.cs の car_tires_pg：スロット 1 より上は、
+        # はっきり渡した higherSlotModulation をかける。既定の値は推測しない。
         if original_morph_slot_semantics == 'verified_effective_slots':
             if original_morph_higher_slot_modulation is not None:
                 raise SourceRuntimeDeformationError('実効slot係数に二重modulationを適用できません')

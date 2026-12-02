@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """原本Tire MatI文字Texture2枚から、明示的なUV0研究A/B GLBを作る。
 
-Game original SWATCh images are never distributed by this script, and the source
-viewer / successful Wheel+Tire GLB is never overwritten. The resulting UV0 PBR
-preview does NOT represent the FH6 multilayer shader or Xbox parity.
+ゲームの元の SWATCh の画像は、このスクリプトでは決して配らない。元の
+Viewer・うまくいった Wheel+Tire の GLB も決して上書きしない。できる UV0 の PBR の
+プレビューは、FH6 の多層のシェーダーや Xbox との一致を表す物では *ない*。
 """
 from __future__ import annotations
 from .png_settings import PNG_COMPRESS_LEVEL

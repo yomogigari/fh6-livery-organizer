@@ -1,7 +1,7 @@
-"""First-party source skeleton and explicit rigid pose stage.
+"""自前の、元データの骨格と、明示した固い姿勢の段。
 
-Known ModelBin Skeleton v1.0+; no approximations of Carbin part selection or
-MaterialBin interpretation. Geometry appearance tests remain mandatory.
+既知の ModelBin の Skeleton v1.0 以降。Carbin の部品の選び方や、
+MaterialBin の解釈を近似しない。形の見た目の試験は、引き続き必須。
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -33,13 +33,13 @@ def read_bones(raw: bytes,blob: Blob):
             raise DecodeError('invalid bone transform/name')
         bones.append(Bone(name,parent,first,next_bone,matrix))
     if r.pos<len(r.data):
-        # FH6 source contains attributes; preserve information, don't assume undocumented sidecar values.
+        # FH6 の元データには属性がある。情報は残し、説明の無い付け足しの値を決めつけない。
         if len(r.data)-r.pos<4:
             raise DecodeError('incomplete source bone sidecar')
         length=r.value('I')
         if length>len(r.data)-r.pos:raise DecodeError('source skeleton sidecar length invalid')
         r.take(length)
-        # Original source may carry alignment; never claim all unknown trailing bytes are parsed.
+        # 元データには詰め物が入ることがある。知らない末尾のバイトを全部読めたとは言わない。
         if r.pos<len(r.data) and any(r.data[r.pos:]):
             raise DecodeError('unknown nonzero source skeleton trailing bytes')
     return bones
@@ -67,15 +67,15 @@ def world_bone_matrices(bones: list[Bone]):
 def original_modelbin_attachment_matrix(source_bones: list[Bone],
                                     source_world_bones: list[np.ndarray],
                                     bone_name: str, bone_id: int) -> np.ndarray | None:
-    """参照製品 FindBoneWorld applies a *ModelBin* skeleton to a Carbin instance.
+    """参照製品の FindBoneWorld は、*ModelBin* の骨格を Carbin のインスタンスにかける。
 
-    This is NOT the separate Carbin Scene Skeleton. 参照製品 resolves the local
-    ModelBin bone by case-insensitive name first, then falls back to bone Id;
-    here the Id fallback is used only when the Carbin bone name is empty
+    これは、別にある Carbin の Scene の骨格では *ない*。参照製品は、ローカルの
+    ModelBin の骨を、まず大文字・小文字を区別しない名前で引き、無ければ骨の Id で引く。
+    ここでは、Id で引くのは Carbin の骨の名前が空のときだけ
     (骨名がModelBinに無い場合は番号で代用しない。下記コメント参照).
-    missing source attachment means the original instance matrix is kept.
-    The returned matrix is post-multiplied after the Carbin authored transform
-    (row-vector order). No car-specific offset or double Scene transform.
+    元データの取り付けが無ければ、元のインスタンスの行列をそのまま使う。
+    返す行列は、Carbin に書かれた変換の後ろからかける
+    （行ベクトルの順）。車ごとのずれや、Scene の変換の二重がけは無い。
     """
     if (not isinstance(source_bones,list) or not isinstance(source_world_bones,list)
             or not source_bones or len(source_bones)!=len(source_world_bones)
@@ -272,13 +272,13 @@ def presentation_control_arm_matrices(records, part_type_of, bones_of) -> dict:
 
 def transform_source_geometry(decoded, *, bone_matrix: np.ndarray, instance_matrix: np.ndarray,
                               source_position_scale: tuple[float, float, float, float]):
-    """Apply source scale-correct normals, rigid bone & Carbin instance.
+    """元データの大きさを正しく扱った法線、固い骨、Carbin のインスタンスをかける。
 
-    参照製品 ModelImporter.ReadNormal decodes the packed normal into raw
-    model space; 参照製品 Program.TransformNormals applies inverse source Mesh
-    PositionScale per nonzero component *before* the rigid inverse transpose.
-    PositionScale is the original Mesh source value, not a vehicle-specific fix.
-    This stage remains RESEARCH ONLY until GPU/Windows/Xbox acceptance.
+    参照製品の ModelImporter.ReadNormal は、詰めた法線を生の
+    モデルの空間に読み解く。参照製品の Program.TransformNormals は、元の Mesh の
+    PositionScale の 0 でない成分ごとの逆数を、固い変換の逆転置の *前に* かける。
+    PositionScale は元の Mesh の値で、車ごとの直しではない。
+    この段は、GPU・Windows・Xbox で認めるまで研究だけ。
     """
     if decoded['space_proof']!='SOURCE_VERTEX_ONLY_NOT_BONE_INSTANCED':
         raise DecodeError('only original-source raw geometry accepted')
@@ -292,10 +292,10 @@ def transform_source_geometry(decoded, *, bone_matrix: np.ndarray, instance_matr
         raise DecodeError('missing or invalid original ModelBin PositionScale') from exc
     if scale.shape!=(4,) or not np.isfinite(scale).all():
         raise DecodeError('missing or invalid original ModelBin PositionScale')
-    # The source importer normal is still in *unscaled* packed mesh space.
-    # The POSITION buffer was expanded using mesh.scale in extract_raw_geometry.
-    # Keep the reference converter's tolerance for zero PositionScale axes;
-    # values near zero mean no division, never fabricate an arbitrary normal.
+    # 元の読み込みの法線は、まだ *大きさをかけていない* 詰めたメッシュの空間にある。
+    # POSITION のバッファーは、extract_raw_geometry で mesh.scale を使って広げた。
+    # 見本の変換の道具と同じく、PositionScale の軸が 0 のときの許容を保つ。
+    # 0 に近い値では割らない。勝手な法線は作らない。
     normals=normals.copy()
     for axis in range(3):
         if abs(scale[axis]) > 1.e-6:
@@ -314,19 +314,19 @@ def transform_source_geometry(decoded, *, bone_matrix: np.ndarray, instance_matr
     transformed=hom@composite
     if np.any(np.abs(transformed[:,3])<1.e-12):raise DecodeError('invalid projective source pose')
     xyz=transformed[:,:3]/transformed[:,3:4]
-    # C# System.Numerics uses an inverse transpose for normals, then flips handedness.
-    # Normal is row-vector; inverse transpose of combined 3x3 is the corresponding row matrix.
+    # C# の System.Numerics は、法線に逆転置を使い、その後に左右を反転する。
+    # 法線は行ベクトル。合わせた 3x3 の逆転置が、対応する行の行列になる。
     normal_matrix=np.linalg.inv(composite[:3,:3]).T
     final_normals=normals@normal_matrix
     lengths=np.linalg.norm(final_normals,axis=1)
-    # 参照製品 TransformNormals: degenerate or too-small normals become UnitY.
-    # Missing source NORMAL, in contrast, remains a hard error upstream.
+    # 参照製品の TransformNormals：潰れた・小さすぎる法線は UnitY にする。
+    # 一方、元データの NORMAL が無いのは、前の段で強いエラーのまま。
     valid=lengths>1.e-3
     final_normals[valid]/=lengths[valid,None]
     final_normals[~valid]=[0.,1.,0.]
     xyz[:,0]*=-1
     final_normals[:,0]*=-1
-    # Reflection is baked into model origin; preserve explicit winding decision.
+    # 反転はモデルの原点に入っている。決めた回る向きはそのまま保つ。
     reflected_composite=composite@np.diag((-1.,1.,1.,1.))
     winding_flip=np.linalg.det(reflected_composite[:3,:3])<0
     if not (np.isfinite(xyz).all() and np.isfinite(final_normals).all()):

@@ -30,11 +30,11 @@ def _bgra(data: bytes) -> dict[str, Any]:
 
 
 def probe_livery_yrvl_variant(path: Path) -> tuple[dict[str, Any], bytes]:
-    """Return a read-only structural probe of the post-gyvl yrvl tail.
+    """gyvl の後ろの yrvl の末尾の構造を、読むだけで調べた結果を返す。
 
-    This does not guess an unknown material-table layout.  It exports the exact
-    tail bytes and stable offsets so a new FH6 variant can be studied without
-    sharing the complete C_livery payload.
+    知らない材質の表の並びは推測しない。末尾のバイトそのものと、
+    変わらないオフセットを書き出す。こうして、新しい FH6 の形を、C_livery の中身を
+    丸ごと渡さずに調べられる。
     """
     payload = decompress_c_livery(path)
     if len(payload) < 8 or payload[:4] != b"vlrc":
@@ -86,13 +86,13 @@ def probe_livery_yrvl_variant(path: Path) -> tuple[dict[str, Any], bytes]:
     return probe, tail
 
 def parse_livery_yrvl_diagnostics(path: Path) -> dict[str, Any]:
-    """Structurally decode the FH6 C_livery yrvl regions used in this research.
+    """この研究で使う、FH6 の C_livery の yrvl の部分を、構造に沿って読み解く。
 
-    The descriptor-table envelope is structurally stable across the current
-    fixtures.  Public reverse-engineering documentation now confirms the 27-byte
-    paint-record field layout (material identifier, enabled colors, manufacturer
-    selector, finish code).  Exact finish-code names are still kept raw here
-    unless independently verified.
+    記述の表の外側の形は、今の試験のデータでは
+    構造が安定している。公開されている解析の説明で、27 バイトの
+    ペイントの記録の項目の並び（材質の識別子、使う色、メーカーの
+    色の選択、仕上げのコード）が確かめられた。仕上げのコードの正確な名前は、
+    別に確かめるまで、ここでは生の値のまま持つ。
     """
     payload = decompress_c_livery(path)
     if len(payload) < 8 or payload[:4] != b"vlrc":
@@ -171,7 +171,7 @@ def parse_livery_yrvl_diagnostics(path: Path) -> dict[str, Any]:
                 "manufacturer_color_selector_raw": int.from_bytes(raw[19:23], "little"),
                 "manufacturer_color_selector_hex": raw[19:23].hex(),
                 "finish_code_raw": finish_code,
-                # Compatibility aliases retained for existing research reports.
+                # 今までの研究の報告のために残した、互換の別名。
                 "record_id_hex": raw[0:8].hex(),
                 "record_type_raw": raw[8],
                 "material_code_raw": finish_code,
@@ -214,9 +214,9 @@ def parse_livery_yrvl_diagnostics(path: Path) -> dict[str, Any]:
         raise ParseError(f"unexpected {len(trailing)} bytes after final yrvl trailer")
     trailer_value = final_trailer[4:8]
     trailer_value_u32 = int.from_bytes(trailer_value, "little")
-    # Keep this as a diagnostic view only.  The exact gameplay meaning of the
-    # final four bytes is not yet proven, so the parser must not infer material
-    # semantics from the float interpretation.
+    # これは診断の見方としてだけ使う。最後の 4 バイトの、ゲームでの
+    # 正確な意味はまだ示せていない。そのため、読み取りでは、浮動小数として
+    # 読んだ値から材質の意味を推測してはいけない。
     import struct
     trailer_value_f32 = struct.unpack("<f", trailer_value)[0]
 
@@ -255,7 +255,7 @@ def parse_livery_yrvl_diagnostics(path: Path) -> dict[str, Any]:
             "finish_code_histogram": {str(key): value for key, value in sorted(finish_code_histogram.items())},
             "primary_color_histogram": dict(sorted(primary_color_histogram.items())),
             "secondary_color_histogram": dict(sorted(secondary_color_histogram.items())),
-            # Compatibility alias for r16-r19 diagnostics/readers.
+            # r16〜r19 の診断・読み取りのための互換の別名。
             "material_code_histogram": {str(key): value for key, value in sorted(finish_code_histogram.items())},
             "semantics_status": (
                 "paint-record field layout confirmed; finish-code numeric-to-name mapping remains raw unless independently verified"

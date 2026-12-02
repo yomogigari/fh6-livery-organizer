@@ -154,10 +154,10 @@ export async function reconcileLoadedSourceWheelMaterials(gltf) {
   for(const child of sceneMeshes) {
     const association=parser.associations.get(child);
     let meshIndex=association?.meshes;
-    // Some GLTFLoader builds retain only the node association for a single-primitive mesh.
+    // GLTFLoader の版によっては、基本の形が 1 つのメッシュで、ノードとの結び付きだけを残す。
     if(!isIndex(meshIndex,meshes) && isIndex(association?.nodes,nodes)) meshIndex=nodes[association.nodes].mesh;
-    // Without a primitive association, index zero is only safe for a single-primitive mesh.
-    // Multi-primitive wheels must not silently borrow the first material.
+    // 基本の形との結び付きが無いとき、番号 0 が安全なのは、基本の形が 1 つのメッシュだけ。
+    // 基本の形が複数のホイールは、最初の材質を黙って借りてはいけない。
     const primitiveIndex=association?.primitives ?? (isIndex(meshIndex,meshes) && meshes[meshIndex].primitives?.length===1 ? 0 : -1);
     if (!isIndex(meshIndex,meshes) || !Number.isSafeInteger(primitiveIndex)) {
       if(child.userData?.lo4_part_type==='WheelStyle' && hasMap(child.material)) report.unmappedSceneMeshes++;
@@ -165,8 +165,8 @@ export async function reconcileLoadedSourceWheelMaterials(gltf) {
     }
     const match=target.get(`${meshIndex}:${primitiveIndex}`);
     if(!match) continue;
-    // A signed source primitive can only be accounted for once. Duplicated scene
-    // associations are not evidence of two independently retained GLB primitives.
+    // 署名した元の基本の形は、1 回だけ数えられる。シーンの結び付きが重なっていても、
+    // 独立して残った GLB の基本の形が 2 つある手がかりにはならない。
     const primitiveKey=`${meshIndex}:${primitiveIndex}`;
     const ownerAssociation=owningWheelNodeAssociation(child,association,parser);
     const nodeIndex=ownerAssociation?.nodes;
@@ -197,11 +197,11 @@ export async function reconcileLoadedSourceWheelMaterials(gltf) {
     if(!isIndex(baseTexture?.index,Array.isArray(json.textures)?json.textures:[])) {
       report.invalidSource++;continue;
     }
-    // glTF texCoord defaults to UV0. Never claim a signed source texture
-    // was retained when its actual UV channel is absent from the geometry.
-    // KHR_texture_transform.texCoord overrides the top-level texCoord per glTF 2.0.
-    // GLTFLoader uses the override when binding the texture. Check that exact UV
-    // channel, not an unrelated UV0 which happens to exist on the wheel mesh.
+    // glTF の texCoord の既定は UV0。署名した元のテクスチャーが、実際の UV のチャンネルが
+    // 形に無いのに残ったとは決して言わない。
+    // glTF 2.0 では、KHR_texture_transform.texCoord が、一番上の texCoord を上書きする。
+    // GLTFLoader は、テクスチャーを結び付けるときにその上書きを使う。確かめるのは、その UV の
+    // チャンネルそのもの。ホイールのメッシュにたまたまある、関係の無い UV0 ではない。
     const texCoord=sourceWheelTextureChannel(baseTexture);
     if(texCoord===null) {report.invalidSource++;continue;}
     // Three.js r185の実UV属性名を受信バイト検査・製品描画と共通化する。
@@ -219,10 +219,10 @@ export async function reconcileLoadedSourceWheelMaterials(gltf) {
     if (aliases === null) { report.invalidSource++;continue; }
     let material=child.material;
     if(Array.isArray(material)) {report.invalidSource++;continue;}
-    // Always check the GLTFLoader material for *this exact* primitive's signed GLB
-    // material ID. An unrelated map on the mesh must never become a false PASS.
-    // GLTFLoader may reject an unavailable source texture or material dependency.
-    // Report the missing original map rather than aborting the entire vehicle load.
+    // GLTFLoader の材質は、いつも *この* 基本の形の、署名した GLB の
+    // 材質の ID で確かめる。メッシュにある関係の無いマップを、誤った PASS にしてはいけない。
+    // GLTFLoader は、使えない元のテクスチャーや材質の依存を断ることがある。
+    // 車の読み込みを丸ごと止めず、無い元のマップとして報告する。
     let loaded;
     try { loaded=await parser.getDependency('material',match.id); }
     catch (_error) { report.missingMap++;continue; }

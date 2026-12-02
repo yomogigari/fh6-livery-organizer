@@ -4075,7 +4075,7 @@ def _sanitize_gpu_adapter_report(payload: dict[str, Any]) -> dict[str, Any]:
                             "rgb_large_by_alpha_transition": {k: by_tr[k] for k in transitions},
                             "rgb_large_with_alpha_mismatch_by_abs_delta": {k: by_dl[k] for k in deltas},
                         }
-                        # r442: strict whitelist of RGB-large premultiplied
+                        # r442：alpha をかけ済みの RGB の大きい差の、厳しい許可の一覧
                         # 診断専用。原本画素の内容は外部へ転送しない。
                         pm = overlap.get("rgb_premult_diagnostic")
                         pm_groups = ("partial_equal_alpha", "partial_changed_alpha",

@@ -49,7 +49,7 @@ def read_leaf_record(body: bytes, offset: int) -> LeafRecord:
         raise LeafRecordError('drawing body exceeds size budget')
     if offset >= len(body):
         raise LeafRecordError('leaf offset outside drawing body')
-    # 31-byte bare leaf or 32-byte control-byte + leaf.
+    # 31 バイトの葉だけ、または 32 バイトの制御バイト ＋ 葉。
     if body[offset] == DRAWABLE_TAG:
         head = offset + 1
         size = 31
@@ -63,7 +63,7 @@ def read_leaf_record(body: bytes, offset: int) -> LeafRecord:
     if offset + size > len(body):
         raise LeafRecordError('truncated leaf record')
     word = _WORD.unpack_from(body, head)[0]
-    # A zero shape word cannot be a drawable; no vendor-specific identity table is consulted.
+    # 形の語が 0 なら描ける物にはならない。他社に固有の対応表は見ない。
     if word == 0:
         raise LeafRecordError('zero shape word')
     rotation, x, y, sx, sy, skew = _TRANSFORM.unpack_from(body, head + 2)

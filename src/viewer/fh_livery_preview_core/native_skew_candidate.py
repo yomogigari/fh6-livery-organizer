@@ -22,11 +22,11 @@ MAX_ABS_TRANSFORM = 1.0e12
 
 
 def shape_shear_candidate(shape: ShapeField, *, rotation_sign: int, source_bound_research: bool = False) -> Affine:
-    """Hypothesis: translate, rotate, horizontal shear, then scale.
+    """仮説：平行移動、回転、横の傾け、大きさの順。
 
-    The local X axis is rotated (scale_x,0). The Y axis is rotated
-    (skew * scale_y, scale_y). Negative scales and mirrors stay signed.
-    This is *not* a release-approved geometry transform.
+    ローカルの X 軸は (scale_x,0) を回した物。Y 軸は
+    (skew * scale_y, scale_y) を回した物。負の大きさや鏡は符号を保つ。
+    これは、公開に認められた形の変換では *ない*。
     """
     if type(rotation_sign) is not int or rotation_sign not in (-1, 1):
         raise SkewCandidateError('explicit rotation sign required')

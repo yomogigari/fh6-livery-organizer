@@ -1,12 +1,12 @@
 import {measureAtlasPngReadback} from './gpu-atlas-png-readback-probe.js';
-// r410: opt-in, non-persistent, lossless size probe. Only numeric results escape.
-// This never serializes paint pixels to bridge/storage: the PNG Blob stays in JS.
+// r410：明示したときだけの、残さない、劣化の無い大きさの調べ。外へ出すのは数の結果だけ。
+// ペイントのピクセルを、橋渡しや保存へ書き出すことは決して無い。PNG の Blob は JS に留める。
 export async function measureLosslessAtlasPng(canvas, options = {}) {
   const clock = options.clock || (() => performance.now());
   const width = Number(canvas?.width);
   const height = Number(canvas?.height);
-  // r412: quality=4 render-contract atlases may exceed 16M pixels.
-  // Limit diagnostic memory and dimensions; never change the rendering atlas.
+  // r412：quality=4 の描画の取り決めのアトラスは、1600 万ピクセルを超えることがある。
+  // 診断のメモリーと大きさを制限する。描画のアトラスは決して変えない。
   const maxPixels = options.maxPixels ?? 64 * 1024 * 1024;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
       width < 1 || height < 1 || width > 8192 || height > 8192 ||
@@ -25,7 +25,7 @@ export async function measureLosslessAtlasPng(canvas, options = {}) {
   } catch (_) {
     return {ok: false, width, height, pngBytes: 0, rawRgbaBytes: width * height * 4, encodeMs: Math.max(0, Math.round(clock() - start)), failureCode: 3};
   }
-  // A browser may silently substitute another format; refuse non-PNG blobs.
+  // ブラウザーは、黙って別の形式に変えることがある。PNG でない Blob は断る。
   const ok = blob?.type === 'image/png' && Number.isSafeInteger(blob?.size) && blob.size > 0;
   const roundTrip = ok && options.measureReadback
     ? await measureAtlasPngReadback(canvas, blob, options.readbackOptions || {}) : null;

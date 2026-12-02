@@ -58,7 +58,7 @@ def pixelwise_mask_alpha_overlap(mask: np.ndarray, alpha: np.ndarray,
     x=(xx[keep]+.5-mw*src[0])/(mw*(src[2]-src[0]))
     y=(yy[keep]+.5-mh*src[1])/(mh*(src[3]-src[1]))
     if reverse_paint_v:y=1.-y
-    # Nearest texel selection of original PNG samples in the declared paint tile.
+    # 宣言した塗装のタイルの中で、元の PNG の見本を一番近いテクセルで選ぶ。
     px=np.clip(np.floor((tile[0]+x*(tile[2]-tile[0]))*aw).astype(np.intp),0,aw-1)
     py=np.clip(np.floor((tile[1]+y*(tile[3]-tile[1]))*ah).astype(np.intp),0,ah-1)
     overlap=int(np.count_nonzero(a[py,px]>0))

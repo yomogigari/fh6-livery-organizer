@@ -1,8 +1,8 @@
 /*
- * LO4FH6 first-party GPU-only atlas compositor (research candidate).
- * Consumes WebGL2 framebuffer textures from GpuLiveryOffscreenRenderer.
- * No readPixels, Canvas2D drawImage, or CPU rasterization is performed.
- * IMPORTANT: affine texture filtering needs real-image/Xbox approval.
+ * LO4FH6 自前の、GPU だけのアトラスの合成（研究の候補）。
+ * GpuLiveryOffscreenRenderer の WebGL2 のフレームバッファーのテクスチャーを受け取る。
+ * readPixels・Canvas2D の drawImage・CPU での描き込みはしない。
+ * 大事：アフィンのテクスチャーの絞り込みは、実際の画像・Xbox での承認が要る。
  */
 const VERT = `#version 300 es
 precision highp float;
@@ -33,13 +33,13 @@ uniform vec4 uClearRects[32];
 out vec4 outPaint;
 void main() {
   vec2 atlas = vec2(gl_FragCoord.x, uAtlasSize.y - gl_FragCoord.y);
-  // Exact border extrusion: corners outside both axes remain transparent.
+  // 縁の正確な押し出し：両方の軸の外にある角は透明のまま。
   bool outsideX = atlas.x < uTileBox.x || atlas.x >= uTileBox.x + uTileBox.z;
   bool outsideY = atlas.y < uTileBox.y || atlas.y >= uTileBox.y + uTileBox.w;
   if (outsideX && outsideY) { outPaint = vec4(0.0); return; }
   vec2 p = clamp(atlas - uTileBox.xy, vec2(0.5), uTileBox.zw - vec2(0.5));
   vec2 source = (uOutputToInput * vec3(p, 1.0)).xy;
-  // Source clearing takes precedence over texture sampling, exactly one stage.
+  // 元を消すのは、テクスチャーを読むより先。段はちょうど 1 つ。
   bool inClearRect = false;
   for (int i = 0; i < 32; ++i) {
     if (i >= uClearCount) break;

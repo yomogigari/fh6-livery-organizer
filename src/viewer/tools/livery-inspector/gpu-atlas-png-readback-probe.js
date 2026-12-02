@@ -1,6 +1,6 @@
-// r415: opt-in in-memory PNG decode and full-canvas RGBA parity diagnostic.
-// The Blob, ImageBitmap and pixel arrays remain local; only numeric results escape.
-// No persistent browser storage, network access, filesystem or paint mutations.
+// r415：明示したときだけの、メモリーの中での PNG の読み解きと、キャンバス全体の RGBA の一致の診断。
+// Blob・ImageBitmap・ピクセルの並びは手元に留め、外へ出すのは数の結果だけ。
+// ブラウザーの保存・ネットワーク・ファイル・ペイントの変更は一切しない。
 export async function measureAtlasPngReadback(canvas, blob, options = {}) {
   const clock = options.clock || (() => performance.now());
   const decode = options.decode || (value => createImageBitmap(value));
@@ -33,7 +33,7 @@ export async function measureAtlasPngReadback(canvas, blob, options = {}) {
     targetContext.clearRect(0,0,width,height);
     targetContext.drawImage(imageBitmap,0,0);
     drawMs = Math.max(0, Math.round(clock()-start));
-    // Strip reads bound additional JS pixel-array memory to 2 * 32 rows.
+    // 帯ごとに読むことで、JS のピクセルの並びの追加のメモリーを 2 * 32 行までにする。
     start = clock();
     let mismatchedComponents = 0, maxAbsoluteError = 0, comparedComponents = 0;
     for (let y=0;y<height;y+=32) {

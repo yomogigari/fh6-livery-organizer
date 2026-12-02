@@ -1,5 +1,5 @@
-// r413: read-only lossless PNG tile payload sizing. No image blobs escape this module.
-// A tile is omitted only if every RGBA component is zero; no alpha-only shortcuts.
+// r413：読むだけの、劣化の無い PNG のタイルの中身の大きさの調べ。画像の Blob はこのモジュールの外へ出ない。
+// タイルを省くのは、RGBA のすべての成分が 0 のときだけ。alpha だけの近道は使わない。
 export async function measureSparseAtlasTiles(canvas, options = {}) {
   const clock = options.clock || (() => performance.now());
   const tileSize = options.tileSize ?? 1024;

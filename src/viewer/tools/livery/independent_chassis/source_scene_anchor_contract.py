@@ -1,8 +1,8 @@
-"""Original Carbin/Scene Skeleton anchor identity audit; NEVER add its World Bone twice.
+"""元の Carbin・Scene の骨格の基準の識別の確かめ。World Bone を *二重にかけない*。
 
-The previously tested extra Scene Skeleton multiplication displaced original
-suspension parts in Jaguar and Vivio. This module verifies source references
-only; all authored ModelBin rigid bone + Carbin instance transforms remain as-is.
+以前に試した、Scene の骨格を余分にかける方法では、Jaguar と Vivio の
+サスペンションの部品がずれた。このモジュールは、元データの参照を確かめる
+だけ。ModelBin の固い骨と Carbin のインスタンスの変換は、すべてそのまま。
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ class SourceSceneAnchorError(ValueError):
 
 
 def original_anchor_identity(instance, scene_bones) -> int | None:
-    """Verify exact source ID/name without applying Scene World Bone geometry."""
+    """Scene の World Bone の形はかけずに、元の ID・名前が正確に合うかを確かめる。"""
     bone_id = getattr(instance, "bone_id", None)
     bone_name = getattr(instance, "bone", None)
     snap = getattr(instance, "snap_to_parent", None)
@@ -53,7 +53,7 @@ def original_anchor_identity(instance, scene_bones) -> int | None:
 
 
 def audit_original_scene_anchors(archive: Path | str) -> dict:
-    """Full-source identity evidence, without changing GLB bytes or wheel pose."""
+    """元データ全体の識別の手がかり。GLB のバイトもホイールの姿勢も変えない。"""
     with zipfile.ZipFile(archive) as z:
         paths = {}
         for info in z.infolist():
@@ -81,7 +81,7 @@ def audit_original_scene_anchors(archive: Path | str) -> dict:
         if len(skels) != 1:
             raise SourceSceneAnchorError("original Scene Skeleton is not unique")
         bones = read_bones(skeleton_raw, skels[0])
-        # Validate hierarchy; do not multiply these matrices into the rendered car.
+        # 階層を確かめる。これらの行列は、描く車にはかけない。
         world_bone_matrices(bones)
         lod = _highest_detail_lod(scene["lod"])
         selected = 0

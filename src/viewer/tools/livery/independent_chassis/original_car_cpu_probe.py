@@ -135,7 +135,7 @@ def main(argv:list[str]|None=None)->int:
         sys.stdout.write(body)
         return 0
     except (OSError,ValueError,zipfile.BadZipFile,DecodeError) as exc:
-        # ASCII-safe stderr on CP932 consoles, without leaking personal/full paths.
+        # CP932 のコンソールでも ASCII で安全な stderr。個人のパスや完全なパスは出さない。
         sys.stderr.write('Independent source probe failed: '+str(exc).encode('ascii','backslashreplace').decode('ascii')+'\n')
         return 2
 

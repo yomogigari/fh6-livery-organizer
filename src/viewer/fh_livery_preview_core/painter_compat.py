@@ -17,11 +17,11 @@ def bundled_vinyl_resource_root() -> Path:
 
 
 def configure_vinyl_resource_root(path: Path | str | None) -> Path:
-    """Select the vinyl geometry root used by all preview renderers in-process.
+    """同じプロセスの中のすべてのプレビューの描き手が使う、バイナルの形の根を選ぶ。
 
-    The research viewer points this at geometry reconstructed from the user's
-    own FH6 ``media/livery/Vinyls.zip``. Passing ``None`` clears the configured
-    root. The historical 1,400-resource bundle is intentionally not distributed.
+    研究用の Viewer では、利用者の手元の FH6 の ``media/livery/Vinyls.zip`` から
+    組み立て直した形を指す。``None`` を渡すと、設定した根を
+    外す。昔の 1,400 個の資源の組は、意図して配らない。
     """
     global _CONFIGURED_VINYL_RESOURCE_ROOT
     if path is None:
@@ -35,10 +35,10 @@ def configure_vinyl_resource_root(path: Path | str | None) -> Path:
 
 
 def default_vinyl_resource_root() -> Path:
-    # The legacy path is retained as a deterministic empty sentinel for low-level
-    # diagnostics/tests that intentionally exercise fallback geometry. The
-    # game-facing entry point verifies that a real local FH6 resource root exists
-    # before rendering, so this is not a redistribution/runtime fallback.
+    # 古い経路は、決まった空の目印として残す。低い段の
+    # 診断や、意図して代わりの形を使う試験のため。
+    # ゲーム向けの入口は、描く前に、手元に FH6 の資源の根が本当にあるかを
+    # 確かめる。そのため、これは再配布や実行時の代わりの手段ではない。
     return _CONFIGURED_VINYL_RESOURCE_ROOT or bundled_vinyl_resource_root()
 
 

@@ -43,10 +43,10 @@ def _pgs_root_from_source(path: Path) -> Path | None:
 
 
 def _rediscover_c_livery(pgs_root: Path, livery_dir_name: str) -> Path | None:
-    """Find a moved GameSave C_livery by stable Livery_* directory name.
+    """動いた GameSave の C_livery を、変わらない Livery_* のフォルダー名で探す。
 
-    Xbox GameSave container-number directories can rotate.  Search only under
-    the inferred pgs root and accept an exact Livery_* directory-name match.
+    Xbox の GameSave の、コンテナー番号のフォルダーは入れ替わることがある。探すのは
+    推定した pgs の根の下だけにし、Livery_* のフォルダー名が完全に一致する物だけを受け付ける。
     """
     matches: list[Path] = []
     try:
@@ -56,7 +56,7 @@ def _rediscover_c_livery(pgs_root: Path, livery_dir_name: str) -> Path | None:
                 candidate = Path(dirpath) / name / "C_livery"
                 if _readable_file(candidate):
                     matches.append(candidate)
-            # No need to recurse into a matched Livery_* directory.
+            # 一致した Livery_* のフォルダーの中までは、たどらなくてよい。
             if hit_names:
                 dirnames[:] = [name for name in dirnames if name.casefold() != livery_dir_name.casefold()]
     except OSError:

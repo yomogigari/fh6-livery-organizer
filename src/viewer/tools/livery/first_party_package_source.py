@@ -1,9 +1,9 @@
-"""Independent FH6 livery package input adapter.
+"""独立した、FH6 のペイントの組の入力の受け口。
 
-The original game data is parsed by the first-party source envelope and tree.
-The historic package schema names are preserved only for backward-compatible
-serialization; no 参照製品 code or module is imported. Unknown source grammar,
-privacy wrappers and unsupported identity metadata are rejected.
+元のゲームのデータは、自前の元データの外枠と木の読み取りで読む。
+昔の組の項目名は、前と互換のある
+書き出しのためだけに残す。参照製品のコードやモジュールは読み込まない。知らない元データの文法、
+プライバシーの包み、扱えない識別のメタデータは断る。
 """
 from __future__ import annotations
 
@@ -45,10 +45,10 @@ def clivery_to_layers(payload: bytes):
 
 
 def layers_to_lo4_json_layers(layers: Iterable[dict[str, Any]], game: str | None = 'fh6'):
-    """Legacy JSON package shape contract assembled without third-party code.
+    """第三者のコードを使わずに組み立てた、古い JSON の組の形の取り決め。
 
-    The resource family/name is taken only from the SHA-pinned installed
-    numerical catalog. Unknown identities remain unannotated; no shape changes.
+    資源の種類・名前は、SHA で固定した、入れた数値の
+    目録からだけ取る。知らない識別は注記しないまま残し、形は変えない。
     """
     if game is not None and str(game).lower() != 'fh6':
         raise ValueError('only independently verified FH6 source identities are supported')

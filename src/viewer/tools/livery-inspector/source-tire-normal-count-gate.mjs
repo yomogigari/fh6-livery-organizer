@@ -1,7 +1,7 @@
-/** Source-signed Tire Normal mesh count, not a fixed 4×3 approximation.
- * Earlier source GLBs use 12 normal meshes; new GLBs carry the original source
- * per-corner role count. Material signatures and original geometry are checked
- * by the Python source adapter before this independent GPU audit.
+/** 元データで署名したタイヤの Normal のメッシュの数。決まった 4×3 の近似ではない。
+ * 前の元データの GLB は 12 の法線のメッシュを使う。新しい GLB は、元の
+ * 角ごとの役割の数を持つ。材質の印と元の形は、
+ * この独立した GPU の調べの前に、Python の元データの受け口で確かめる。
  */
 const SOURCE_WHEELS = ['front_left', 'front_right', 'rear_left', 'rear_right'];
 // 6 輪の車の中央の車輪（骨 LM・RM）。

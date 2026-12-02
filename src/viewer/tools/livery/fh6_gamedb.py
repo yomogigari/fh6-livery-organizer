@@ -1,9 +1,9 @@
-"""Read FH6 GameDB values needed for game-derived vehicle assembly truth.
+"""車の組み立ての正しい値のために、FH6 の GameDB から要る値を読む。
 
-This module intentionally stays read-only and narrowly scoped.  It does not
-attempt to reproduce upgrade/save-state selection.  It exposes exact local
-GameDB dimensions for one Car ID / CarBodyID so callers can stop using neutral
-wheel/tire sizing once the user supplies a decrypted GameDB SQLite snapshot.
+このモジュールは、意図して読むだけで、範囲も狭くしている。アップグレードや
+セーブの状態の選び方は再現しない。1 つの Car ID・CarBodyID について、手元の
+GameDB の正確な寸法を出す。利用者が復号した GameDB の SQLite を渡せば、呼び出し元は
+仮のホイール・タイヤの大きさを使わずに済む。
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _finite(value: Any, label: str) -> float:
 
 
 def read_stock_wheel_rows(database: Path | str, car_id: int) -> list[dict[str, Any]]:
-    """Return exact stock tire/body rows for ``car_id`` from decrypted FH6 GameDB.
+    """復号した FH6 の GameDB から、``car_id`` の純正のタイヤ・車体の行をそのまま返す。
 
     同じプロセスの中で、同じ GameDB のファイル（場所・機器と番号・大きさ・更新日時）と同じ車の結果は覚えて
     写しを返す（2026-11-20。準備のたびに GameDB を開いて結合の問い合わせをしていた。1 回 約 12 ms）。
@@ -146,11 +146,11 @@ def _read_stock_wheel_rows_uncached(path: Path, car_id: int) -> list[dict[str, A
 
 
 def assembly_from_row(row: dict[str, Any]) -> dict[str, Any]:
-    """Build exact wheel centers and tire/rim dimensions from one GameDB row.
+    """GameDB の 1 行から、ホイールの正確な中心と、タイヤ・リムの寸法を作る。
 
-    The center equations follow values independently recovered from the local
-    FH6 GameDB and are stored explicitly in the returned contract.  WheelStyle
-    mesh morphing is intentionally *not* performed here.
+    中心の式は、手元の FH6 の GameDB から独自に求めた値に従い、
+    返す取り決めの中にもはっきり書く。WheelStyle の
+    メッシュの変形は、ここでは意図して *行わない*。
     """
 
     front_width = _finite(row["front_tire_width_mm"], "front tire width")
@@ -205,8 +205,8 @@ def assembly_from_row(row: dict[str, Any]) -> dict[str, Any]:
         "tire_model_name": str(row["tire_model_name"]),
         "wheel_centers": centers,
         "wheel_dimensions": wheel_dimensions,
-        # Compatibility values for older readers.  New Viewer code must prefer
-        # per-wheel values above because FH6 commonly has staggered sizes.
+        # 古い読み手のための互換の値。新しい Viewer のコードは、
+        # 上のホイールごとの値を優先すること。FH6 では前後で大きさが違うことがよくあるため。
         "tire_radius": max(front["tire_radius"], rear["tire_radius"]),
         "tire_width": max(front["tire_width"], rear["tire_width"]),
         "rim_radius": max(front["rim_radius"], rear["rim_radius"]),
@@ -221,6 +221,6 @@ def assembly_from_row(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def assembly_variants(database: Path | str, car_id: int) -> dict[str, dict[str, Any]]:
-    """Return ``CarBodyID`` keyed exact assembly records for a car."""
+    """車について、``CarBodyID`` をキーにした正確な組み立ての記録を返す。"""
 
     return {str(int(row["car_body_id"])): assembly_from_row(row) for row in read_stock_wheel_rows(database, car_id)}

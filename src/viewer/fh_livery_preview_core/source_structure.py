@@ -57,7 +57,7 @@ def read_section_envelope(payload: bytes) -> SectionEnvelope:
     if trailer + 4 + COUNTER_BYTES > len(payload):
         raise StructureError('truncated section counters')
     counts = tuple(unpack_from('<' + 'I' * len(SECTION_LABELS), payload, trailer + 4))
-    # A record requires at least one byte, and cannot outnumber the entire stream.
+    # 記録は少なくとも 1 バイト要り、データ全体より多くはならない。
     if sum(counts) > len(payload):
         raise StructureError('impossible section placement counts')
     return SectionEnvelope(payload[begin:trailer], counts, gyvl, begin, trailer, True)

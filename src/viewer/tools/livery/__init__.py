@@ -1,1 +1,1 @@
-# 参照製品 read-only preview subset.
+# 参照製品の、読むだけのプレビューの一部。

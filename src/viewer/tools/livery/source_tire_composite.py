@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Source-verified Tire compound *research*, never Xbox-verified FH6 shader.
+"""元データで確かめたタイヤの合成の *研究*。Xbox で確かめた FH6 のシェーダーでは決してない。
 
-Reads signed FH6 ModelBin MatI / car_tires_pg XML / installed Swatch.
-Embeds original RGBA of UniqueMasks/blur/CH3AO/text into isolated Tire-GLB.
-Three glTF PBR's AO R and roughness G are visualization hypotheses only.
-No source ModelBin, Wheel, FEOW, GUI, GLB geometry, GameSave is changed.
+署名した FH6 の ModelBin の MatI・car_tires_pg の XML・入れたスウォッチを読む。
+UniqueMasks・blur・CH3AO・文字の元の RGBA を、切り離したタイヤの GLB に入れる。
+Three の glTF の PBR の、AO の R と粗さの G は、見せ方の仮説にすぎない。
+元の ModelBin・Wheel・FEOW・画面・GLB の形・GameSave は変えない。
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from .source_tire_texture_bridge import _texture_member
 
 MESH_ROLE = ('sidewall', 'tread', 'scaling_text')
 WHEELS = ('front_left', 'front_right', 'rear_left', 'rear_right')
-EXTRA = 'UnqiueMasks_Tires_PGTexture'  # FH6 original misspelling
+EXTRA = 'UnqiueMasks_Tires_PGTexture'  # FH6 の元のつづりの誤り
 BLUR_EXTRA = 'UnqiueMasksBlur_Tires_PGTexture'
 BLUR_NORMAL = 'UniqueNormBlur_Tires_PGTexture'
 AO = 'CH3AOTextureTexture'
@@ -69,7 +69,7 @@ def original_shader_xml(shader_library: Path) -> tuple[bytes, str]:
     with z:
         xml=z.read('car_tires_pg.shaderbin.xml')
         sha=digest(z.read('car_tires_pg.shaderbin'))
-    shader_xml_ids(xml)  # every declared ID must be unique
+    shader_xml_ids(xml)  # 宣言した ID は、どれも重ならないこと
     return xml,sha
 
 def source_matis(tire_zip: Path) -> dict[str,dict[int,tuple[str,bytes]]]:
@@ -240,8 +240,8 @@ def raw_swatches(textures_zip:Path, refs:set[str], *, passthrough:bool=False) ->
         raise SourceTireCompositeError('installed original Textures.zip missing')
     result={}
     with _open_zip(textures_zip) as z:
-        # Installed Textures.zip may contain tens of thousands of unrelated originals.
-        # Reading selected members validates their ZIP CRC; do not decompress all game assets.
+        # 入れた Textures.zip には、関係の無い元の物が何万も入っていることがある。
+        # 選んだ項目を読むと、その ZIP の CRC を確かめる。ゲームの資源を全部は展開しない。
         # 名前の索引は ZIP ごとに 1 回だけ作る（以前は呼ぶたびに数万項目を見ていた。2026-11-21）
         for ref in sorted(refs):
             matches=zip_infos_ending_with(z, ref)
@@ -431,10 +431,10 @@ def source_tire_dual_namespace_identity(ex: dict) -> tuple:
 def build_original_tire_compound_research(source_glb: bytes, model_zip: Path,
                                           materials_zip: Path, shader_library: Path,
                                           textures_zip: Path) -> tuple[bytes,dict]:
-    """Adds 4-wheel-source signed native RGBA textures to already validated Normal GLB.
+    """確かめ済みの Normal の GLB に、4 つのホイールの元データの、署名したネイティブの RGBA のテクスチャーを足す。
 
-    Extra R as AO / G as roughness is *hypothesis* for visual comparison, not FH6 Shader.
-    Text texture is kept in metadata only when TextSwitch=0; don't draw it.
+    追加の R を AO、G を粗さにするのは、見比べのための *仮説* で、FH6 のシェーダーではない。
+    文字のテクスチャーは、TextSwitch=0 のときはメタデータにだけ残し、描かない。
 
     自前の部品（native_glb、部品の版 6、2026-11-22）が使えれば、車体の GLB の文書を部品に持たせ、タイヤの部分だけを
     Python で扱う（出来上がりのバイト列は同じ。作った GLB と元の比べも部品が同じ判定で行う）。部品が扱わない形・
@@ -567,8 +567,8 @@ def _edit_original_tire_compound(doc: dict, binary: bytearray, model_zip: Path, 
             counts['sidewall_text_normal_only']+=1
             continue
         candidate=tex(EXTRA)
-        # Native Shader's parameter name is UniqueMasks, NOT AO/Roughness.
-        # These two PBR slots are explicitly visualization candidates and never product-default.
+        # ネイティブの Shader の項目名は UniqueMasks で、AO・Roughness では *ない*。
+        # この 2 つの PBR のスロットは、はっきり見せ方の候補で、製品の既定には決してしない。
         mat['occlusionTexture']={**copy.deepcopy(candidate),'strength':1.0}
         mat.setdefault('pbrMetallicRoughness',{})['metallicRoughnessTexture']=copy.deepcopy(candidate)
         mat['pbrMetallicRoughness']['metallicFactor']=0

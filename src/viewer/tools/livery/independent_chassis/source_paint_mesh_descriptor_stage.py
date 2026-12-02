@@ -1,8 +1,8 @@
-"""FH6 source-bound per-mesh original Livery finish contract (research only).
+"""FH6 の元データに沿った、メッシュごとの元の Livery の仕上げの取り決め（研究だけ）。
 
-Uses existing 参照製品-r485 GLB material binding (16 hexadecimal bytes as a numeric
-big-endian label) and the first-party Yrvl 27-byte descriptor parser, without
-inventing a shader/final color or putting any game bytes into the repository.
+今ある 参照製品-r485 の GLB の材質の結び付け（16 進の 16 バイトを、数値の
+big-endian のラベルとして使う）と、自前の Yrvl の 27 バイトの記述の読み取りを使う。
+シェーダーや最後の色は作らず、ゲームのバイトもリポジトリーに入れない。
 """
 from __future__ import annotations
 from collections import Counter
@@ -35,7 +35,7 @@ _PAGE_RECORD_COLOR_BINDINGS = frozenset(('9582FD1BA2FFF9A4', '471A5FA481625396')
 _COLOR = re.compile(r'#[0-9a-fA-F]{8}\Z')
 
 def binding_hash_to_yrvl_id(binding_hash: str) -> str | None:
-    """Convert original Carbin uint64 / r485 mesh binding to Yrvl record byte order."""
+    """元の Carbin の uint64・r485 のメッシュの結び付けを、Yrvl の記録のバイトの順にする。"""
     if not isinstance(binding_hash, str) or not _HASH.fullmatch(binding_hash):
         raise OriginalPaintMeshBindingError('source material binding hash invalid')
     numeric = int(binding_hash, 16)
@@ -138,10 +138,10 @@ def glb_sha256_for_file(path) -> str:
 
 
 def audit_source_mesh_finish_bindings(glb: bytes, yrvl: dict, catalog: dict[int, dict]) -> dict:
-    """Source-proof report only. Never changes mesh bytes, product default, or shader.
+    """元データの確かめの報告だけ。メッシュのバイト・製品の既定・シェーダーは変えない。
 
-    Missing/unknown material bindings are reported and never replaced by the
-    dominant finish. Different Carbin bindings on one vehicle remain separate.
+    無い・知らない材質の結び付けは報告し、一番多い仕上げで
+    置き換えない。1 台の中の違う Carbin の結び付けは、別々のまま。
     """
     return _audit_finish_bindings(lambda: _glb_finish_facts(glb), yrvl, catalog)
 
@@ -281,7 +281,7 @@ def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> d
             raise OriginalPaintMeshBindingError('original primary RGBA invalid')
         if second is not None and not _COLOR.fullmatch(second):
             raise OriginalPaintMeshBindingError('original secondary RGBA invalid')
-        # Do not invent an absent shader input even if the finish is mapped.
+        # 仕上げが対応していても、無いシェーダーの入力は作らない。
         if required >= 1 and first is None or required >= 2 and second is None:
             count['mesh_finish_color_inputs_missing'] += 1
             continue

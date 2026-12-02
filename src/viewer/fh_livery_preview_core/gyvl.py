@@ -79,12 +79,12 @@ def transform_matrix(x: float, y: float, sx: float, sy: float, rotation: float, 
 
 
 def livery_group_transform_matrix(x: float, y: float, sx: float, sy: float, rotation: float) -> Affine:
-    """Return the transform that a livery group contributes to flattened leaves.
+    """ペイントのグループが、平らにした葉に与える変換を返す。
 
-    Livery streams retain a group rotation for editor selection, but the rotation
-    is already baked into the descendant layer coordinates and angles. Applying it
-    again while flattening double-rotates complex grouped artwork. Translation and
-    scale, including mirrored scale signs, still contribute to child geometry.
+    ペイントのデータは、エディターで選ぶためにグループの回転を持っている。ただ、回転は
+    子孫の層の座標と角度にすでに入っている。平らにするときに
+    もう一度かけると、入り組んだグループの絵が二重に回る。平行移動と
+    大きさ（鏡の符号も含む）は、引き続き子の形に効く。
     """
     del rotation
     return transform_matrix(x, y, sx, sy, 0.0)
@@ -102,7 +102,7 @@ def legacy_livery_group_transform_matrix(
     has_group_children: bool,
     has_leaf_children: bool = True,
 ) -> Affine:
-    """Return the legacy basis transform retained for compatibility callers."""
+    """互換の呼び出し元のために残した、古い基準の変換を返す。"""
     _position, basis = legacy_livery_group_transform_matrices(
         x,
         y,
@@ -129,13 +129,13 @@ def legacy_livery_group_transform_matrices(
     has_group_children: bool,
     has_leaf_children: bool,
 ) -> tuple[Affine, Affine]:
-    """Return separate position and basis transforms for legacy v1 groups.
+    """古い v1 のグループの、位置の変換と基準の変換を別々に返す。
 
-    Group-only artwork trees already bake their editor rotation into descendant
-    leaves. Mixed top-level groups still move direct leaves. Leaf-only segment
-    groups in the controlled FH5 sample rotate child centers with the opposite
-    sign from the orientation retained in each leaf. A single affine transform
-    cannot represent that final case.
+    グループだけの絵の木では、エディターの回転がすでに子孫の葉に入っている。
+    一番上の混ざったグループは、直下の葉を今も動かす。葉だけの区切りの
+    グループは、調べた FH5 の見本では、子の中心を、各葉が持つ向きと
+    逆の符号で回す。1 つのアフィン変換では、
+    この最後の場合を表せない。
     """
     normalized_rotation = (rotation + 180.0) % 360.0 - 180.0
     normalized_half_turn = (rotation + 90.0) % 180.0 - 90.0
@@ -157,7 +157,7 @@ def legacy_livery_group_transform_matrices(
 
 
 def livery_painter_type_word(word: int) -> tuple[int, int]:
-    """Split the observed livery resource flag from its Painter shape word."""
+    """見つかったペイントの資源の印を、Painter の形の語から分ける。"""
     flags = word & 0xF000
     if flags in (0x8000, 0xA000):
         return word & 0x0FFF, flags
@@ -234,7 +234,7 @@ class GyvlTreeParser:
         if offset + 6 > len(self.data):
             raise ParseError(f"truncated gyvl group header at 0x{start:X}")
         child_count = struct.unpack_from("<H", self.data, offset)[0]
-        offset += 6  # child_count plus node_state
+        offset += 6  # child_count と node_state
         bitmap_size = (child_count + 7) // 8
         bitmap = self.data[offset : offset + bitmap_size]
         if len(bitmap) != bitmap_size:
@@ -260,7 +260,7 @@ class GyvlTreeParser:
         blue, green, red, alpha = self.data[offset + 27 : offset + 31]
         mask = bool(self.data[offset + 31])
 
-        # Compose in visual coordinates, then expose the game-memory skew sign.
+        # 見た目の座標で組み合わせ、それからゲームのメモリーの傾きの符号にする。
         visual_layer = transform_matrix(x, y, sx, sy, rotation, -saved_skew)
         world = parent.then(visual_layer)
         world_x, world_y = world.point(0.0, 0.0)
@@ -378,8 +378,8 @@ class LiveryGyvlParser(GyvlTreeParser):
             raise ParseError(f"truncated livery group body at 0x{start:X}")
         x, y, sx, rotation = struct.unpack_from("<4f", self.data, start)
         flags = self.data[start + 16]
-        # Counted 0x60/0x70-family groups are mask groups. Mask ancestry is
-        # authoritative and propagates to every descendant (Forza generation 3).
+        # 数の付いた 0x60・0x70 の種類のグループは、マスクのグループ。マスクの受け継ぎは
+        # 正とし、すべての子孫へ伝わる（Forza の第 3 世代）。
         group_mask = inherited_mask or bool(flags & 0x40)
         if flags & ~0x71:
             raise ParseError(f"unsupported livery group flags 0x{flags:02X} at 0x{start:X}")
@@ -481,9 +481,9 @@ class LiveryGyvlParser(GyvlTreeParser):
         rotation, x, y, sx, sy, saved_skew = struct.unpack_from("<6f", self.data, offset + 3)
         blue, green, red, alpha = self.data[offset + 27 : offset + 31]
         raw_trailing_mask = bool(self.data[offset + 31])
-        # In generation 3, an odd record lead is trailing mask state for the
-        # preceding direct shape. Outside an explicit mask group, chromatic
-        # color clears this otherwise-ambiguous state.
+        # 第 3 世代では、記録の先頭が奇数なら、それは
+        # 直前の直下の形に続くマスクの状態。明示したマスクのグループの外では、有彩色が
+        # このあいまいになりうる状態を消す。
         chromatic = blue != green or green != red
         record_mask = raw_trailing_mask and not chromatic
         mask = inherited_mask or record_mask

@@ -156,6 +156,7 @@ const languageSelect = document.querySelector('#language');
 const bodyKitControl = document.querySelector('#body-kit-control');
 const bodyKitSelect = document.querySelector('#body-kit');
 const partOptionControls = document.querySelector('#part-option-controls');
+const bodyPartsEmptyNotice = document.querySelector('#body-parts-empty');
 const sectionFilterSelect = document.querySelector('#section-filter');
 const viewButtons = [...document.querySelectorAll('[data-view]')];
 const viewerParams = new URLSearchParams(window.location.search);
@@ -283,7 +284,7 @@ function defaultReflectionStrengthForEnvironment(mode) {
 // 濃さ）。塗装の色（色の補正・材質の値）は変えない。車種ごとの補正は持たない。研究用の環境（studio など）には使わない。
 // 標準の値は、この表を作る前のコードの値と同じ（既定の見た目は変わらない）。
 // Xbox の値の根拠：Xbox のガレージの写真（3960・4354 の真横）と同じ車・同じ向きの画像の、車体の同じ所・背景・床の
-// 色の差を数えて合わせた（変更記録 RENDER-CLAUDE-XBOX-LIGHTING-20261128.json）。ガレージは明るい暖色の壁と天井の
+// 色の差を数えて合わせた（2026-11-28 の照明の変更の記録）。ガレージは明るい暖色の壁と天井の
 // 白い帯の部屋で、金属系の塗装の側面はその映り込みで明るく見える。
 //   lights：光ごとの [色, 標準の強さに掛ける倍率]。hemi は [空の色, 地の色, 倍率]。
 //   environment：映り込みの部屋（PMREM）。room＝部屋の箱の色、panelGain＝今の照明の板の明るさの倍率、
@@ -6367,6 +6368,8 @@ function partTypeLabel(value) {
 }
 
 let bodyKitVariantCatalog = [];
+// 「車体・部品」の一覧が決まったか（決まる前は、選べる物が無いとは言わず「読み込んだ後に選べます」と出す）
+let bodyPartsCatalogReady = false;
 let activeBodyKitPartId = null;
 
 function activeVehicleAssembly() {
@@ -6414,6 +6417,19 @@ function updateBodyKitControl() {
   }
   if (Number.isInteger(activeBodyKitPartId)) bodyKitSelect.value = String(activeBodyKitPartId);
   bodyKitControl.classList.toggle('hidden', bodyKitVariantCatalog.length <= 1);
+  updateBodyPartsEmptyNotice();
+}
+
+// 「車体・部品」の中が空のときの知らせ（2026-12-01）。選べるボディキットが 1 つ以下で、部品の一覧も無い車
+// （例：Car 3554）では、メニューを開くと何も無く壊れて見えたので、選べる物が無いと文で知らせる。
+function updateBodyPartsEmptyNotice() {
+  if (!bodyPartsEmptyNotice) return;
+  const empty = bodyKitControl.classList.contains('hidden')
+    && (!partOptionControls || partOptionControls.classList.contains('hidden'));
+  const key = bodyPartsCatalogReady ? 'toolbar.body_parts_none' : 'toolbar.body_parts_loading';
+  bodyPartsEmptyNotice.dataset.i18n = key;
+  bodyPartsEmptyNotice.textContent = t(key);
+  bodyPartsEmptyNotice.classList.toggle('hidden', !empty);
 }
 
 // ボディキット（body_kit_part_id）で選べる部品の一覧。ボディキットごとの一覧（catalogs_by_body_kit）に無ければ、
@@ -6482,6 +6498,7 @@ function updatePartOptionControls() {
     partOptionControls.append(label);
   }
   partOptionControls.classList.toggle('hidden', partOptionCatalog.length === 0);
+  updateBodyPartsEmptyNotice();
 }
 
 function partOptionsParamValue(selected) {
@@ -7706,7 +7723,7 @@ function sectionAwarePbrMaterial(
     ).replace(
       '#include <map_fragment>',
       `#include <map_fragment>
-      ${kind === 'body' ? `// r271: reject exterior body backfaces and GameDB-bounded wheel-opening interiors while retaining DoubleSide
+      ${kind === 'body' ? `// r271：車体の外側の裏の面と、GameDB で範囲を決めたホイールの開口の内側を断る。DoubleSide は保つ
       // 巻き方向への耐性を保つラスタライズ処理。
       // Wheel Archから裏面の外板Base Paint／Liveryが露出するのを防ぐ。
       if (!gl_FrontFacing) discard;
@@ -7807,7 +7824,7 @@ function sectionAwarePbrMaterial(
       ).replace(
         '#include <metalnessmap_fragment>',
         `#include <metalnessmap_fragment>
-        // The shipped paint-livery RMAO G channel is 0: dielectric candidate.
+        // 出荷のペイントの RMAO の G のチャンネルは 0：金属でない候補。
         float lo4AssetBaseMetalness = lo4FinishMetalness >= 0.0 ? lo4FinishMetalness : lo4ConstBaseMetalness;
         metalnessFactor = mix(lo4AssetBaseMetalness, 0.0, lo4LiveryCoverage);`
       ).replace(
@@ -10380,15 +10397,79 @@ async function waitForNextStage(stage, generation) {
   return false;
 }
 
+// 初めて開くページの 1 段目の温めの間に、次の段を待つ（2026-12-01）。3960・4354 では隠したままの 1 段目の温めで
+// シェーダーの出来上がりを 0.65 秒待ち、その間に準備が終わっても全部の段を始めなかった（1 段目の 1 枚を描いてから
+// 次の段を求めていた）。温めと並べて api/progressive を求め、次の段が来たら arrived を真にする（温めを打ち切る合図）。
+// 前の車・前のペイントの資源を持つ入れ替え（paintSwapInProgress・paintSwapRetired）では使わない（それを捨てるのは
+// 新しい場面の最初の 1 枚なので、1 枚を飛ばすと捨てる順が変わる）。stop() で問い合わせを止める。
+function watchNextStageDuringFirstWarm() {
+  const watch = {arrived: false, stop: () => {}};
+  if (!progressivePartsDeferred() || paintSwapInProgress || paintSwapRetired) return watch;
+  const stage = progressiveStage;
+  const generation = progressiveGeneration;
+  const controller = new AbortController();
+  let stopped = false;
+  watch.stop = () => {
+    stopped = true;
+    controller.abort();
+  };
+  const signal = typeof AbortSignal.any === 'function' ? AbortSignal.any([loadAbort.signal, controller.signal])
+    : controller.signal;
+  void (async () => {
+    while (!stopped && !viewerDisposed && progressiveStage === stage && progressiveGeneration === generation) {
+      try {
+        const response = await fetch(`./api/progressive?after=${generation}`, {cache: 'no-store', signal});
+        if (!response.ok) return;
+        const state = await response.json();
+        if (stopped) return;
+        if (Number(state?.generation) > generation) {
+          watch.arrived = true;
+          return;
+        }
+      } catch (_error) {
+        // 止めた・話せない：温めはそのまま続け、1 枚を描いた後に今までどおり待つ
+        return;
+      }
+    }
+  })();
+  return watch;
+}
+
+// 1 段目の温めを打ち切った（次の段が来た）とき：隠した 1 段目の 1 枚を描かずに、次の段の足し込みを始める
+// （2026-12-01）。1 段目の場面は画面に出さない物なので、描かなくても見え方は変わらない。足し込み（staged）は
+// 1 段目の場面の材質・資源を前の段として捨てる（その 1 枚が最初の 1 枚になる）。足し込みが場面を入れ替える
+// （commitStagedScene）か作り直す（rebuildProgressiveStage）までは描かない（progressiveFirstFrameSkipped）。
+let progressiveFirstFrameSkipped = false;
+
+function skipProgressiveFirstFrame() {
+  progressiveFirstFrameSkipped = true;
+  // 隠した 1 枚を描いたときと同じく、描画の画面を隠す（全部そろった 1 枚で見せる）
+  updateProgressiveCanvasVisibility();
+  viewerEvent('progressive-first-frame-skipped', '', {progressive: {stage: progressiveStage, generation: progressiveGeneration}});
+  setStatus(t(progressiveStage === 'parts' ? 'status.progressive_wheels' : 'status.progressive_pending'));
+  void refreshProgressiveStage();
+}
+
 // 途中の段（first・parts）を描いた後：次の段を待ち、来たら場面を作り直す。
 async function waitForProgressiveStage(stage, generation) {
+  prewarmSwapMeshWorker();
   if (await waitForNextStage(stage, generation)) await refreshProgressiveStage();
+}
+
+// 車体の GLB を受け取る糸を、使う前に立てておく（2026-11-30。立てられなければ、受け取るときに今までどおり頼む）
+function prewarmSwapMeshWorker() {
+  try {
+    swapMeshWorkerInstance();
+  } catch (_error) {
+    // 今までどおり、受け取るときに 1 回限りの糸で頼む
+  }
 }
 
 // 第 0 段（車体の形はまだ）：ペイントの画像を GPU で作り、覆いと一緒に GPU へ送っておく。車体の形ができたら
 // （次の段の目録）、その画像と覆いを持ち越して読み込み直す（作り直さない）。
 async function preparePaintStage(runtime) {
   const generation = progressiveGeneration;
+  prewarmSwapMeshWorker();
   const paintTexture = await buildPaintAtlasTexture(runtime);
   // 別の車への入れ替えで持ち越した覆いは、中身（SHA）が同じ物だけ使い回し、残りはここで捨てる（2026-11-23）
   const masks = await Promise.all([0, 1, 2].map(index => paintSwapMaskTexture(index, Boolean(paintSwapCarriedTextures))));
@@ -10425,6 +10506,9 @@ async function refreshProgressiveStage() {
   reportViewerStage('progressive_refresh');
   let manifest;
   let meshBuffer;
+  // 受け取り中の GLB（2026-11-30。受け取りを待たずに読み込みを始め、部品の画像の受け取り・変換を GLB の受け取りと
+  // 並べる。以前は GLB を受け取り終えてから読み込みを始めていた）
+  let meshBufferPending = null;
   try {
     const response = await fetch('./api/manifest', {cache: 'no-store', signal: loadAbort.signal});
     if (!response.ok) throw new Error('manifest-http-' + response.status);
@@ -10437,7 +10521,9 @@ async function refreshProgressiveStage() {
       // 車体の GLB は同じ（部品の色だけを足す段）。受け取った GLB と、その解析を使い回す
       meshBuffer = lastMeshBuffer;
     } else {
-      meshBuffer = await fetchLocalMeshBuffer(loadAbort.signal);
+      meshBufferPending = fetchLocalMeshBuffer(loadAbort.signal);
+      // 失敗は読み込みの中で受け取る（下で、足せなかったときと同じく作り直す・読み直す）
+      meshBufferPending.catch(() => {});
     }
   } catch (error) {
     if (viewerDisposed) return;
@@ -10454,14 +10540,15 @@ async function refreshProgressiveStage() {
     wheelAuditGlb: sourceWheelMaterialAudit.glb, wheelAuditDeclared: sourceWheelMaterialAudit.declared};
   paintSwapCarriedTextures = carryPaintSwapTextures();
   paintSwapCarriedTextures.paint = variantSourcePaintTexture?.isTexture ? variantSourcePaintTexture : null;
-  paintSwapPreloaded = {manifest, meshBuffer, paintTexture: paintSwapCarriedTextures.paint,
+  paintSwapPreloaded = {manifest, meshBuffer: meshBuffer || meshBufferPending, paintTexture: paintSwapCarriedTextures.paint,
     paintSignature: paintAtlasSignature(renderContract), sectionFilter, staged: true, viewSettings,
     reuseGeometryFrom: pristineMeshGltf?.gltf || null};
   window.clearTimeout(paintSwapTimer);
   paintSwapTimer = window.setTimeout(() => {
     if (progressiveRefreshInProgress) window.location.reload();
   }, viewerLoadTimeoutMs);
-  viewerEvent('progressive-refresh-started', '', {meshBytes: meshBuffer.byteLength, incremental: true});
+  viewerEvent('progressive-refresh-started', '', {meshBytes: meshBuffer ? meshBuffer.byteLength : null, incremental: true,
+    meshPending: !meshBuffer});
   progressiveStagedLoad = true;
   let committed = false;
   try {
@@ -10474,6 +10561,17 @@ async function refreshProgressiveStage() {
     progressiveStagedLoad = false;
   }
   if (viewerDisposed || committed === true) return;
+  if (!meshBuffer) {
+    try {
+      meshBuffer = await meshBufferPending;
+    } catch (error) {
+      if (viewerDisposed) return;
+      console.error(error);
+      window.location.reload();
+      return;
+    }
+    if (viewerDisposed) return;
+  }
   releaseProgressiveWarmResources();
   // 足せなかった（表示の設定が変わった・途中で失敗した）：前の段の状態に戻し、場面を外して作り直す
   Object.assign(sourceWheelMaterialAudit, {glb: previous.wheelAuditGlb, declared: previous.wheelAuditDeclared});
@@ -10486,6 +10584,7 @@ async function refreshProgressiveStage() {
 // （swapPaint と同じ手順。ペイントは同じなので作り直さない）。作り直しの間は前の段の最後の 1 枚を見せたままにする。
 async function rebuildProgressiveStage(manifest, meshBuffer, sectionFilter) {
   if (viewerDisposed) return;
+  progressiveFirstFrameSkipped = false;
   const cameraPose = progressiveCameraPose();
   paintSwapCarriedTextures = carryPaintSwapTextures();
   paintSwapCarriedTextures.paint = variantSourcePaintTexture?.isTexture ? variantSourcePaintTexture : null;
@@ -10885,6 +10984,7 @@ function commitStagedScene(built) {
   paintSwapInProgress = true;
   firstFrameReady = false;
   pendingCameraViewFrame = null;
+  progressiveFirstFrameSkipped = false;
 }
 
 // 視点が、最後に合わせた位置（表示をリセットで戻る位置）から動いたか。自動回転の間は動いたものとする。
@@ -11389,6 +11489,11 @@ function takeEarlyPageFetch() {
 async function earlyMeshBuffer(early, meshId) {
   const received = early ? await early.mesh : null;
   if (!received?.ok || !meshId || received.id !== meshId || !(received.buffer instanceof ArrayBuffer)) return null;
+  // 受け取った糸（index.html）で求めた SHA-256 を、このデータの覚えに入れる（2026-11-30。ページの糸で求め直さない）
+  if (/^[0-9a-f]{64}$/.test(String(received.sha256 || '')) && !meshBufferFacts.has(received.buffer)) {
+    meshBufferFacts.set(received.buffer, {byteLength: received.buffer.byteLength,
+      values: new Map([['sha256', Promise.resolve(received.sha256)]])});
+  }
   return received.buffer;
 }
 
@@ -11452,7 +11557,9 @@ function fetchSwapMeshInWorker(url) {
 
 // 車体の GLB を受け取る。別の糸（index.html の Worker）で受け取れれば、そちらで受け取る（ページの糸が忙しくても進む）。
 async function fetchLocalMeshBuffer(signal) {
-  const offThread = window.__lo4fh6FetchBufferInWorker;
+  // 立ててある糸（入れ替えの糸。初めて開く車の段を待つ間にも立てておく）があれば、それで受け取る（糸を立てる待ちが
+  // 無く、SHA-256 もその糸で求める。2026-11-30。以前は段ごとに糸を立て、受け取りが 0.05〜0.07 秒遅れていた）
+  const offThread = swapMeshWorker ? fetchSwapMeshInWorker : window.__lo4fh6FetchBufferInWorker;
   if (typeof offThread === 'function') {
     const received = await offThread('./api/local-mesh');
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -11473,6 +11580,8 @@ async function loadPackage() {
   // 段階に分けた表示の次の段を、今の場面を描いたまま足す（2026-11-23）。新しい部品の組は場面の外で作り、
   // シェーダーと画像を少しずつ作ってから入れ替える（stagedProgressiveCommit）。失敗は呼び出し側へ返す。
   const staged = preloaded?.staged === true;
+  // 1 段目の温めを打ち切り、隠した 1 枚を描かずに次の段へ進むか（2026-12-01）
+  let skipFirstFrame = false;
   try {
     phase('manifest', t('phase.manifest'));
     let manifest;
@@ -11567,6 +11676,7 @@ async function loadPackage() {
       entry => entry.family === family && entry.options.some(option => option.id === id && !option.is_stock))));
     // 引き継いだ選択のうち、この車の一覧に無い物は既定に戻した。URL もそれに合わせる（2026-11-30）
     syncBodyPartsUrl(requestedVariant !== null);
+    bodyPartsCatalogReady = true;
     updatePartOptionControls();
     updateRenderInfo();
     updateFinishInfo();
@@ -11924,21 +12034,33 @@ async function loadPackage() {
       // 作っている間は、作りかけの場面を描かない（sceneWarmInProgress）
       const warmStart = performance.now();
       const {items, textures} = collectWarmWork(stagedVisibleMeshes({roots: variantRoots}));
+      // 初めて開くページの 1 段目は、温めの間に次の段が来たら温めを打ち切る（2026-12-01）
+      const stageWatch = watchNextStageDuringFirstWarm();
       sceneWarmInProgress = true;
       let warm = null;
       try {
-        warm = await warmAllAtOnce(items.filter(item => item.depth), textures, () => viewerDisposed, true);
+        warm = await warmAllAtOnce(items.filter(item => item.depth), textures,
+          () => viewerDisposed || stageWatch.arrived, true);
       } finally {
         sceneWarmInProgress = false;
+        stageWatch.stop();
       }
       if (viewerDisposed) return false;
       timings.initialWarmMs = Math.round(performance.now() - warmStart);
       timings.initialWarmPrograms = warm?.newPrograms ?? 0;
       timings.initialWarmTextures = warm?.textures ?? 0;
+      if (warm === null && stageWatch.arrived) {
+        timings.initialWarmCutForNextStage = 1;
+        skipFirstFrame = true;
+      }
     }
     phase('scene', t('phase.scene'));
     modelReady = true;
     reportBodyPartsSelection();
+    if (skipFirstFrame) {
+      skipProgressiveFirstFrame();
+      return true;
+    }
     console.info(
       `section-aware inspector: ${paintCount} paint (${recoveredPaintCount} recovered trim/UV3 body), ${glassCount} glass, `
       + `${meshCount} local meshes, ${wheelCount} neutral inspection wheels, `
@@ -12653,6 +12775,8 @@ function renderFrame(timestamp) {
   if (paintSwapInProgress && !modelReady) return;
   // 最初の 1 枚の前にシェーダーをまとめて作っている間は描かない（作り終えたら描き直しを頼む）
   if (sceneWarmInProgress && !modelReady) return;
+  // 1 段目の温めを打ち切って次の段を足している間は描かない（隠した 1 段目の 1 枚を描かない。2026-12-01）
+  if (progressiveFirstFrameSkipped) return;
   // r402：非同期GPU Paint生成中でも面フィルターやUI操作から描画要求が入る。
   // 最終paintMapの受渡し確認前に、研究用の旧CPU仮画像を表示してはならない。
   // 高リフレッシュレート画面を含め、連続Animationは60Hz以下に制限する。

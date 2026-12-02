@@ -1,1 +1,1 @@
-# Research-only bundled 参照製品 subset.
+# 研究だけの、同梱した参照製品の一部。

@@ -355,12 +355,12 @@ def _parse_mesh(blob: _Blob) -> _Mesh:
     )
     if off + 2 + 2 + 1 + 1 + 2 + 1 > len(data):
         raise WheelMorphInternalError("mesh header is truncated")
-    off += 2  # rigid bone
-    off += 2  # LOD flags
-    off += 2  # min/max LOD bytes
+    off += 2  # 固い骨
+    off += 2  # LOD の印
+    off += 2  # LOD の最小・最大のバイト
     bucket_flags = struct.unpack_from("<H", data, off)[0]
     off += 2
-    off += 1  # bucket order
+    off += 1  # バケットの順
     morph_count = 0
     if _version_at_least(blob.major, blob.minor, 1, 2):
         off += 1  # Skinning要素数
@@ -769,7 +769,7 @@ def _extract_morph_geometries(payload: bytes) -> list[_MorphGeometry]:
 
 
 def _wheel_material_instances_by_identifier(blobs: list[_Blob]) -> dict[int, _Blob]:
-    """Use only MatI namespaced identifiers; vertex/index buffers reuse small IDs.
+    """MatI の名前空間の識別子だけを使う。頂点・番号のバッファーは小さな ID を使い回す。
 
     同じ識別番号のVerB等が後続しても原本MatIを上書きさせない。
     同一IDで異なるMatIが重複するときは安全停止する。
@@ -1656,7 +1656,7 @@ def _hide_wheelstyle_render_pass(
 
 
 def _hide_wheelstyle_transparent_pass(document: dict[str, Any], mesh_index: int, mesh: dict[str, Any]) -> None:
-    """Hide the FH6 rotating-wheel transparent/blur pass in static view."""
+    """FH6 の回るホイールの透明・ぶれの描き込みを、静止の表示では隠す。"""
 
     _hide_wheelstyle_render_pass(
         document, mesh_index, mesh, filter_name="transparent-static-view"

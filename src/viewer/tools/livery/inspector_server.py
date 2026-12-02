@@ -203,7 +203,7 @@ class LiveryInspectorServer:
         self._token = secrets.token_urlsafe(18)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
-        self.request_diagnostic = None  # local-only callback, no URLs or asset contents
+        self.request_diagnostic = None  # ローカルだけの呼び戻し。URL や資源の中身は扱わない
 
     @property
     def url(self) -> str:

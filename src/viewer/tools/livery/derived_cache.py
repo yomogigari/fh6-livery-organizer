@@ -1,4 +1,4 @@
-"""Integrity receipts for disposable local renderer assets, never game saves."""
+"""使い捨ての、手元の描画用の資源の完全さの受け取り。ゲームのセーブには使わない。"""
 from __future__ import annotations
 
 import hashlib

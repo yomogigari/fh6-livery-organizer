@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>バイナルグループ</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="shared/lo4fh6-ui.css">
+<link rel="stylesheet" href="vinyl-group-viewer.css">
+</head>
+<body class="lo4-ui" data-layout="side">
+<header class="vg-top">
+  <h1 data-i18n="app.heading">バイナルグループ</h1>
+  <span class="vg-top-count" id="vg-list-count"></span>
+  <span class="vg-spacer"></span>
+  <button class="lo4-button" id="vg-choose-folder" data-i18n="top.choose_folder" hidden>保存のデータのフォルダーを選ぶ</button>
+  <button class="lo4-button" id="vg-reload" data-i18n="top.reload">一覧を読み直す</button>
+  <label class="vg-inline"><span data-i18n="top.layout">一覧の配置</span>
+    <select class="lo4-select" id="vg-layout">
+      <option value="side" data-i18n="top.layout.side">左に縦の一覧</option>
+      <option value="fh6" data-i18n="top.layout.fh6">下に横の一覧（FH6 と同じ）</option>
+    </select>
+  </label>
+  <label class="vg-inline"><span data-i18n="top.language">言語</span>
+    <select class="lo4-select" id="vg-language"><option value="ja">日本語</option><option value="en">English</option></select>
+  </label>
+  <button class="lo4-help-button" id="vg-help" type="button">?</button>
+</header>
+<main class="vg-main">
+  <section class="vg-list-panel" aria-labelledby="vg-list-heading">
+    <h2 id="vg-list-heading" class="vg-visually-hidden" data-i18n="list.heading">一覧</h2>
+    <div class="vg-list-head">
+      <p class="vg-strip-title" aria-hidden="true" data-i18n="list.strip_heading">マイバイナルグループ</p>
+      <div class="vg-list-tools">
+        <input class="lo4-input" id="vg-search" type="search" autocomplete="off" spellcheck="false"
+               data-i18n-placeholder="list.search_placeholder" placeholder="題名・作成者・説明で探す">
+        <select class="lo4-select" id="vg-sort" data-i18n-aria-label="list.sort_label" aria-label="並べ替え">
+          <option value="date-desc" data-i18n="list.sort.date_desc">日付の新しい順</option>
+          <option value="date-asc" data-i18n="list.sort.date_asc">日付の古い順</option>
+          <option value="fh6" data-i18n="list.sort.fh6" selected>FH6 の順</option>
+          <option value="title" data-i18n="list.sort.title">題名の順</option>
+          <option value="creator" data-i18n="list.sort.creator">作成者の順</option>
+          <option value="shapes-desc" data-i18n="list.sort.shapes_desc">図形の多い順</option>
+          <option value="shapes-asc" data-i18n="list.sort.shapes_asc">図形の少ない順</option>
+        </select>
+        <select class="lo4-select" id="vg-filter" data-i18n-aria-label="list.filter_label" aria-label="絞り込み">
+          <option value="all" data-i18n="list.filter.all">すべて</option>
+          <option value="similar" data-i18n="list.filter.similar">似ている候補がある物</option>
+          <option value="used" data-i18n="list.filter.used">使っていそうなペイントがある物</option>
+        </select>
+      </div>
+    </div>
+    <div class="vg-list-body">
+      <aside class="vg-strip-info" id="vg-strip-info" aria-live="polite"></aside>
+      <div class="vg-list" id="vg-list" role="listbox" data-i18n-aria-label="list.heading" aria-label="一覧"></div>
+      <p class="vg-list-empty" id="vg-list-empty" hidden></p>
+    </div>
+  </section>
+
+  <section class="vg-view-panel">
+    <div class="vg-toolbar lo4-toolbar">
+      <button class="lo4-button" id="vg-fit" data-i18n="view.fit">全体を表示</button>
+      <button class="lo4-button vg-square" id="vg-zoom-out" data-i18n-title="view.zoom_out" title="縮小">−</button>
+      <span class="vg-zoom" id="vg-zoom-label">100%</span>
+      <button class="lo4-button vg-square" id="vg-zoom-in" data-i18n-title="view.zoom_in" title="拡大">＋</button>
+      <label class="vg-inline"><span data-i18n="view.background">背景</span>
+        <select class="lo4-select" id="vg-background">
+          <option value="checker" data-i18n="view.background.checker">市松</option>
+          <option value="dark" data-i18n="view.background.dark">暗い色</option>
+          <option value="gray" data-i18n="view.background.gray">灰色</option>
+          <option value="light" data-i18n="view.background.light">明るい色</option>
+        </select>
+      </label>
+      <label class="vg-inline"><span data-i18n="view.mask">切り抜き</span>
+        <select class="lo4-select" id="vg-mask-mode">
+          <option value="cut" data-i18n="view.mask.cut">切り抜く（ペイントと同じ）</option>
+          <option value="black" data-i18n="view.mask.black">黒で描く（ゲームの縮小画像と同じ）</option>
+        </select>
+      </label>
+      <label class="vg-inline vg-check"><input type="checkbox" id="vg-compare"><span data-i18n="view.compare">ゲームの縮小画像と並べる</span></label>
+      <button class="lo4-button" id="vg-move-fh6" type="button" data-i18n="move.button" data-i18n-title="move.title" title="FH6 の「マイバイナルグループ」で、選んだ物の位置へ移動します（F キー）">FH6 で移動</button>
+      <span class="vg-spacer"></span>
+      <label class="vg-inline"><span data-i18n="save.size">大きさ</span>
+        <select class="lo4-select" id="vg-save-size">
+          <option value="1024">1024</option>
+          <option value="2048" selected>2048</option>
+          <option value="4096">4096</option>
+        </select>
+      </label>
+      <button class="lo4-button lo4-button-primary" id="vg-save" data-i18n="save.button">PNG で保存</button>
+    </div>
+    <div class="vg-stage-row" id="vg-stage-row">
+      <div class="vg-stage" id="vg-stage" data-background="checker">
+        <canvas id="vg-canvas"></canvas>
+        <canvas id="vg-overlay"></canvas>
+        <p class="vg-stage-message" id="vg-stage-message" data-i18n="view.choose">一覧からバイナルグループを選んでください。</p>
+      </div>
+      <figure class="vg-thumb-pane" id="vg-thumb-pane" data-background="checker" hidden>
+        <img id="vg-thumb" alt="">
+        <figcaption data-i18n="view.thumb_caption">ゲームの縮小画像（thumb.webp）</figcaption>
+      </figure>
+    </div>
+    <p class="vg-status" id="vg-status" role="status"></p>
+  </section>
+
+  <section class="vg-side-panel">
+    <h2 data-i18n="info.heading">情報</h2>
+    <dl class="vg-info" id="vg-info"></dl>
+    <div class="vg-splitter" role="separator" aria-orientation="horizontal" tabindex="0" data-resize="vg-info" data-i18n-title="side.splitter" data-i18n-aria-label="side.splitter"></div>
+    <div class="vg-extra" id="vg-extra"></div>
+    <div class="vg-splitter" role="separator" aria-orientation="horizontal" tabindex="0" data-resize="vg-extra" data-i18n-title="side.splitter" data-i18n-aria-label="side.splitter"></div>
+    <div class="vg-layer-head">
+      <h2 data-i18n="layers.heading">層</h2>
+      <span class="vg-spacer"></span>
+      <button class="lo4-button" id="vg-layers-show" data-i18n="layers.show_all">全部表示</button>
+      <button class="lo4-button" id="vg-layers-hide" data-i18n="layers.hide_all">全部隠す</button>
+    </div>
+    <p class="vg-layer-note" id="vg-layer-note"></p>
+    <div class="vg-layers" id="vg-layers"></div>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+<script type="module" src="side-splitters.js"></script>
+</body>
+</html>

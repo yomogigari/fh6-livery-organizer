@@ -26,7 +26,7 @@ def _digest(blob: bytes) -> str:
 def _stock_spec(db_path: Path, car_id: int) -> dict:
     if not db_path.is_file():
         raise StockTireDimensionError('GameDBファイルなし')
-    # READ ONLY: source database must never be modified by audit.
+    # 読むだけ：調べで元のデータベースを決して変えない。
     try:
         with sqlite3.connect(db_path.resolve().as_uri() + '?mode=ro', uri=True) as con:
             rows = con.execute('''

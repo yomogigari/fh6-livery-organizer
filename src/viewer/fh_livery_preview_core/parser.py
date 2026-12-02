@@ -32,7 +32,7 @@ LIVERY_VLRC_LAYOUTS: dict[int, dict[str, int | str]] = {
 
 
 class ParseError(ValueError):
-    """Raised when a selected file does not match a supported save container."""
+    """選んだファイルが、扱えるセーブの入れ物に合わないときに出す。"""
 
 
 def read_u32le(data: bytes, offset: int) -> int:
@@ -62,7 +62,7 @@ def resolve_save_resource(
     core_name: str,
     companions: dict[str, tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
-    """Resolve folder-based FH6 resources and flat FH4/FH5 file bundles."""
+    """フォルダーの形の FH6 の資源と、平らな FH4・FH5 のファイルの組を解決する。"""
     resolved = path.expanduser().resolve()
     if resolved.is_dir():
         folder = resolved

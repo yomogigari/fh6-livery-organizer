@@ -96,7 +96,7 @@ def load_demo_manifest(demo_root: Path) -> dict[str, Any]:
 
 
 def demo_base_paint_material(manifest: dict[str, Any]) -> dict[str, Any]:
-    """Return the Viewer base-paint contract for the project-authored demo."""
+    """このプロジェクトで作ったデモの、Viewer の下地の塗装の取り決めを返す。"""
     base_paint = manifest.get("base_paint") if isinstance(manifest.get("base_paint"), dict) else {}
     viewer_candidate = base_paint.get("viewer_candidate") if isinstance(base_paint.get("viewer_candidate"), dict) else {}
     return {

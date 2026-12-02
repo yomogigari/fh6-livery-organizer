@@ -1,5 +1,5 @@
-// r414: Preview-only GPU pixelation. The vehicle silhouette is rendered from the
-// current camera every frame; this does not modify materials or saved C_livery.
+// r414：プレビューだけの、GPU でのモザイク。車の輪郭は、今のカメラから
+// 毎フレーム描く。材質や保存した C_livery は変えない。
 export const DEMO_MOSAIC_STRENGTHS = Object.freeze([12, 24, 40]);
 export function normalizedDemoStrength(value) {
   const n = Number(value);
@@ -25,8 +25,8 @@ export function createDemoVehicleMosaic(THREE, renderer, scene, camera, options)
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     const width = Math.max(1, Math.round(size.x));
     const height = Math.max(1, Math.round(size.y));
-    // A small silhouette buffer follows the current camera. The full-resolution
-    // color buffer retains the unmasked background quality.
+    // 小さな輪郭のバッファーが今のカメラに付いていく。全部の解像度の
+    // 色のバッファーは、マスクの無い背景の質を保つ。
     const scale = Math.min(1, 1280 / width, 1280 / height);
     const maskWidth = Math.max(1, Math.ceil(width * scale));
     const maskHeight = Math.max(1, Math.ceil(height * scale));
@@ -86,8 +86,8 @@ export function createDemoVehicleMosaic(THREE, renderer, scene, camera, options)
           return encodeSrgb(mapped);
         }
         void main() {
-          // Include neighboring mask texels so a moving silhouette never leaves
-          // unprotected 1-pixel strips at downsampled-mask boundaries.
+          // マスクのテクセルの隣も含める。こうすると、輪郭が動いても、縮めたマスクの境目に
+          // 保護されない 1 ピクセルの帯が残らない。
           float m=0.0;
           for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) {
             m=max(m,texture2D(silhouette,clamp(vUv+vec2(float(x),float(y))*maskTexel,0.0,1.0)).r);
@@ -102,7 +102,7 @@ export function createDemoVehicleMosaic(THREE, renderer, scene, camera, options)
     quadScene.add(new THREE.Mesh(quadGeometry,quadMaterial));
   }
   function drawMask(mode) {
-    // Always restore the complete viewer state, including after an exception.
+    // 例外のときも含めて、Viewer の状態をいつも全部戻す。
     const oldBackground = scene.background;
     const oldOverride = scene.overrideMaterial;
     const oldFloor = options.floor.visible;
@@ -115,7 +115,7 @@ export function createDemoVehicleMosaic(THREE, renderer, scene, camera, options)
       options.contactShadowCatcher.visible = false;
       scene.background = maskBlack;
       scene.overrideMaterial = maskMaterial;
-      // Silhouette needs depth, not a duplicate shadow-map pass.
+      // 輪郭に要るのは深さで、影のマップの描き込みをもう 1 回する必要はない。
       renderer.shadowMap.enabled = false;
       renderer.setRenderTarget(maskTarget);
       maskTarget.viewport.set(0,0,maskTarget.width,maskTarget.height);
@@ -137,8 +137,8 @@ export function createDemoVehicleMosaic(THREE, renderer, scene, camera, options)
     if (!options.hasVehicle()) throw new Error('No vehicle geometry for demo privacy mask');
     const {width,height,maskWidth,maskHeight}=ensureTargets();
     ensureShaders();
-    // An unchanged full-resolution scene is rendered offscreen; the private
-    // vehicle pixels are shown only through the protected final compositor.
+    // 変えない全部の解像度のシーンを画面の外に描く。非公開の
+    // 車のピクセルは、保護した最後の合成からだけ見せる。
     const finalAa = renderColor(timestamp, colorTarget);
     drawMask(mode);
     quadMaterial.uniforms.image.value=colorTarget.texture;

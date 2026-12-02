@@ -18,7 +18,7 @@ export function qualifyResearchParameters(e) {
   if (!Array.isArray(e?.tiling) || e.tiling.length !== 2
       || e.tiling.some(x=>!Number.isFinite(x) || x < 0.001 || x > 100)) issues.push('invalid-original-mati-tiling');
   if (!Number.isFinite(e?.slide) || Math.abs(e.slide) > 16) issues.push('invalid-original-mati-slide');
-  // Runtime carParams CB4[61] and CB4[31+wheel].w are still UNKNOWN. Synthetic A/B is only allowed when explicitly tagged.
+  // 実行時の carParams の CB4[61] と CB4[31+wheel].w は、まだ不明。作り物の A/B は、はっきり印を付けたときだけ許す。
   if (e?.runtimeSource !== 'synthetic-research-not-xbox') issues.push('real-runtime-carparams-not-yet-source-verified');
   if (!Number.isFinite(e?.wheelParam) || e.wheelParam <= 0) issues.push('invalid-carparams-wheel-text-factor');
   if (!Number.isFinite(e?.wheelBlend)) issues.push('invalid-carparams-wheel-text-blend');
@@ -73,8 +73,8 @@ export function createDxilTextResearchMaterial(THREE, base, texture30, texture29
       uniform float feowWheelParam;
       uniform float feowWheelBlend;`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
-      // Source-proven RGB subgraph of _Standard/car_tires_pgCarLightScenario PS DXIL.
-      // The wheel-specific runtime CB4 values here are explicitly research-only unless verified.
+      // _Standard/car_tires_pgCarLightScenario の PS の DXIL のうち、元データで示した RGB の部分。
+      // ここでのホイールごとの実行時の CB4 の値は、確かめるまではっきり研究だけ。
       vec2 feowTextUv = vec2(vMapUv.x * feowTiling.x,
         feowTiling.y * clamp((vMapUv.y + feowSlide) * (16.0/min(16.0, feowWheelParam)),0.0,1.0));
       vec3 feowC30 = texture2D(map,feowTextUv).rgb;
@@ -155,7 +155,7 @@ export function createDxilVsPsResearchMaterial(THREE, mesh, evidence) {
   if (!Array.isArray(affine) || affine.length!==4 || affine.some(x => !Number.isFinite(x)))
     throw new Error('FEOW-DXIL-RESEARCH-REJECT:meshblob-affine-unverified');
   const result = createDxilTextResearchMaterial(THREE,base,base.map,base.emissiveMap,evidence);
-  // Emissive texture is only used to transport original texture29 through GLTFLoader.
+  // 発光のテクスチャーは、元の texture29 を GLTFLoader で運ぶためだけに使う。
   result.emissiveMap=null;
   result.emissive.setRGB(0,0,0);
   const originalCompile=result.onBeforeCompile;

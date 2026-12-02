@@ -1,10 +1,10 @@
 import {createRasterPlacement, GpuRasterDecalPass} from './gpu-raster-logo.js';
 /*
- * Livery Organizer for FH6 — independent WebGL2 livery paint research path.
+ * Livery Organizer for FH6 — 独立した WebGL2 のペイントの塗装の研究の経路。
  *
- * r291 deliberately keeps this module separate from the shipping Viewer path.
- * It consumes LO4FH6-owned binary placement/geometry streams and produces a
- * premultiplied-alpha offscreen texture. No external renderer source is copied.
+ * r291 は、このモジュールを、出荷の Viewer の経路から意図して分けている。
+ * LO4FH6 が持つ、配置・形のバイナリーのデータを受け取り、
+ * alpha をかけ済みの、画面の外のテクスチャーを作る。外の描き手のソースは写していない。
  */
 
 export const VECTOR_MAGIC = 'LO4GPVS1';
@@ -17,9 +17,9 @@ export const GEOMETRY_VERTEX_BYTES = 12;
 
 const textDecoder = new TextDecoder('ascii');
 
-// r394: For every 8-bit premultiplied channel and alpha, reuse the exact
-// old Math.min(255, Math.round(channel * 255 / alpha)) value. The lookup
-// is allocated lazily only when the GPU readback conversion is needed.
+// r394：8 ビットの alpha をかけ済みのチャンネルと alpha のすべての組で、古い
+// Math.min(255, Math.round(channel * 255 / alpha)) の値をそのまま使い回す。この表は、
+// GPU の読み戻しの変換が要るときだけ、遅れて作る。
 let straightChannelLookup = null;
 function getStraightChannelLookup() {
   if (straightChannelLookup) return straightChannelLookup;
@@ -34,7 +34,7 @@ function getStraightChannelLookup() {
   return table;
 }
 
-// Exposed for exact regression tests; do not use this for foreign byte formats.
+// 正確な退行の試験のために出している。ほかのバイトの形式には使わないこと。
 export function straightPremultipliedBottomUpRgba(raw, width, height, useLookup = true) {
   const rowBytes = width * 4;
   const out = new Uint8Array(raw.length);
@@ -143,9 +143,9 @@ export function parseLiveryGeometryPack(buffer) {
   return { version, entries };
 }
 
-// r395: placement rotation is invariant across all vertices of one vinyl.
-// Calculate it once per placement; keep the exact floating-point formula and
-// operation order used by the original point conversion.
+// r395：配置の回転は、1 つのバイナルのすべての頂点で同じ。
+// 配置ごとに 1 回だけ計算する。浮動小数の式と演算の順は、
+// 元の点の変換と同じままにする。
 function placementRotation(record) {
   const theta = -record.data[4] * Math.PI / 180.0;
   return {cosine: Math.cos(theta), sine: Math.sin(theta)};
@@ -418,17 +418,17 @@ export function buildGpuLiveryDrawPlan(vectorStream, geometryPack, options) {
     }
     const mode = (record.flags & 0x01) !== 0 ? 'mask' : 'paint';
     const hasVertexAlpha = (geometry.flags & 0x0002) !== 0;
-    // Historical parity diagnostics used binary solid-mask coverage.  The
-    // production section renderer, however, scales every mask placement by its
-    // authored placement alpha before erase composition.  Keep the legacy
-    // binary mode as an explicit research option while allowing production to
-    // select the observed section-renderer contract.
+    // 昔の一致の診断は、2 値の塗りつぶしのマスクの覆いを使っていた。
+    // しかし、製品の部位の描き手は、マスクの配置をそれぞれ、書かれた
+    // 配置の alpha で縮めてから、消す合成をする。古い
+    // 2 値の形は、はっきり研究の選択として残しつつ、製品では
+    // 見て確かめた部位の描き手の取り決めを選べるようにする。
     const placementAlpha = mode === 'mask' && !hasVertexAlpha && solidMaskPlacementAlphaMode === 'binary'
       ? 1.0
       : record.color[3] / 255.0;
-    // r395: stage the exact Float32 values directly, instead of filling a
-    // separate JS double array and copying it after the triangle expansion.
-    // Invalid/incomplete trailing triangle indices are ignored as before.
+    // r395：別の JS の倍精度の並びを埋めて、三角形を広げた後に写す代わりに、
+    // Float32 の値をそのまま直に置く。
+    // 正しくない・欠けた末尾の三角形の番号は、前と同じく無視する。
     const useTypedVertexStaging = options?.useTypedVertexStaging !== false;
     const reuseVertexTransforms = options?.reuseVertexTransforms !== false;
     const directClipBounds = options?.directClipBounds !== false;
@@ -460,10 +460,10 @@ export function buildGpuLiveryDrawPlan(vectorStream, geometryPack, options) {
     const validIndexCount = Math.floor(geometry.indices.length / 3) * 3;
     const values = useTypedVertexStaging ? new Float32Array(validIndexCount * 6) : [];
     let vertexValueCursor = 0;
-    // Each triangle index can refer to the same authored vertex repeatedly.
-    // Cache its complete transformed payload only within this placement: the
-    // raster mode, colour and placement alpha may differ for the next record.
-    // The opt-out is retained for reference-parity tests.
+    // 三角形の番号は、同じ書かれた頂点を何度も指すことがある。
+    // 変換した中身の全体をキャッシュするのは、この配置の中だけ。次の記録では、
+    // 画像の形・色・配置の alpha が違うことがあるため。
+    // 使わない選択は、見本との一致の試験のために残す。
     const transformedVertexCache = reuseVertexTransforms ? new Array(geometry.vertices.length) : null;
     const getTransformedVertex = (vertexIndex) => {
       if (transformedVertexCache?.[vertexIndex] !== undefined) return transformedVertexCache[vertexIndex];
@@ -479,9 +479,9 @@ export function buildGpuLiveryDrawPlan(vectorStream, geometryPack, options) {
     let maxClipX = -Infinity;
     let maxClipY = -Infinity;
     let placementTriangles = 0;
-    // r408: Avoid allocating a temporary point-array for every triangle.
-    // Bounds are updated in exactly the original vertex visitation order.
-    // Keep the original path available for byte-for-byte regression checks.
+    // r408：三角形ごとに、一時の点の並びを作らない。
+    // 外枠は、元と全く同じ頂点の訪れ方の順で更新する。
+    // バイトまで同じかの退行の確かめのため、元の経路も使えるように残す。
     for (let index = 0; index + 2 < geometry.indices.length; index += 3) {
       const points = directClipBounds ? null : [];
       for (let vertex = 0; vertex < 3; vertex += 1) {
@@ -630,9 +630,9 @@ void main() {
 
 
 
-// r312 diagnostic: accumulate only the destination alpha with an explicitly
-// integer-rounded Porter-Duff source-over rule derived independently from the
-// canonical Pillow oracle. Hardware blend rounding is intentionally bypassed.
+// r312 の診断：行き先の alpha だけを、明示して整数に丸める
+// Porter-Duff の source-over の決まりで積み上げる。この決まりは、正規の Pillow の
+// 見本から独自に求めた。ハードウェアの混ぜ方の丸めは、意図して通らない。
 const EXACT_ALPHA_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 precision highp int;
@@ -674,10 +674,10 @@ void main() {
   int destination_alpha = byte_alpha(exact_fetch_clamped(u_destination, point));
   int result_alpha;
   if (u_operation == 1) {
-    // Pillow paste-to-transparent mask erase: round(dst * (1 - src)).
+    // Pillow の透明への貼り付けでのマスクの消し方：round(dst * (1 - src))。
     result_alpha = (destination_alpha * (255 - source_alpha) + 127) / 255;
   } else {
-    // Pillow alpha_composite alpha channel: round(src + dst * (1 - src)).
+    // Pillow の alpha_composite の alpha のチャンネル：round(src + dst * (1 - src))。
     result_alpha = (source_alpha * 255 + destination_alpha * (255 - source_alpha) + 127) / 255;
   }
   out_color = vec4(0.0, 0.0, 0.0, float(result_alpha) / 255.0);
@@ -751,10 +751,10 @@ function placementScissor(placement, width, height) {
   return [left, bottom, right - left, top - bottom];
 }
 
-// r392: keep placement order and per-placement scissor/compositing identical,
-// but upload one contiguous vertex stream per section instead of reallocating
-// the GPU ARRAY_BUFFER thousands of times. Large sections fall back to the
-// original per-placement upload path without changing draw semantics.
+// r392：配置の順と、配置ごとの切り抜き・合成は同じに保つ。
+// ただし、GPU の ARRAY_BUFFER を何千回も確保し直す代わりに、部位ごとに続いた
+// 頂点のデータを 1 回送る。大きな部位は、描き方の意味を変えずに、
+// 元の、配置ごとに送る経路に戻る。
 export const MAX_PACKED_PLACEMENT_BYTES = 64 * 1024 * 1024;
 
 export function packLiveryPlacementVertices(placements, maxBytes = MAX_PACKED_PLACEMENT_BYTES) {
@@ -778,8 +778,8 @@ export function packLiveryPlacementVertices(placements, maxBytes = MAX_PACKED_PL
     }
     return {vertices, ranges};
   } catch (error) {
-    // Failure to allocate the bounded staging buffer is not a reason to
-    // change the renderer or its GPU/CPU acceptance policy.
+    // 限りのある仮置きのバッファーを確保できなくても、
+    // 描き手や、その GPU・CPU の受け入れの決まりを変える理由にはしない。
     if (error instanceof RangeError) return null;
     throw error;
   }
@@ -867,10 +867,10 @@ export class GpuLiveryOffscreenRenderer {
       gl.enable(gl.SCISSOR_TEST);
       gl.scissor(...scissor);
 
-      // CPU canonical first resolves every triangle belonging to one placement
-      // into one coverage layer. MAX reproduces its union / vertex-alpha
-      // maximum semantics and prevents repeated alpha accumulation where native
-      // triangles overlap.
+      // CPU の正規の描き方は、まず 1 つの配置に属するすべての三角形を
+      // 1 つの覆いの層にまとめる。MAX は、その和集合・頂点の alpha の
+      // 最大の意味を再現し、ネイティブの三角形が重なる所で
+      // alpha が何度も積み上がるのを防ぐ。
       gl.bindFramebuffer(gl.FRAMEBUFFER, coverage.framebuffer);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -888,8 +888,8 @@ export class GpuLiveryOffscreenRenderer {
         gl.drawArrays(gl.TRIANGLES, first, placement.vertices.length / 6);
       }
 
-      // Composite the resolved placement once, matching Pillow's per-layer
-      // alpha_composite / mask erase order in render_typecode_layers_canvas().
+      // まとめた配置を 1 回だけ合成する。render_typecode_layers_canvas() の Pillow の層ごとの
+      // alpha_composite・マスクの消し方の順に合わせる。
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
       gl.useProgram(this.compositeProgram);
       gl.bindVertexArray(this.compositeVao);
@@ -925,8 +925,8 @@ export class GpuLiveryOffscreenRenderer {
         gl.uniform1i(this.ownerSource, 0);
         gl.uniform2i(this.ownerSourceSize, width, height);
         gl.uniform3f(this.ownerRgb, red, green, blue);
-        // r370 diagnostic: preserve the last touching placement id for both paint and mask.
-        // Mask records must remain attributable; otherwise most post-mask mismatches become 'unowned'.
+        // r370 の診断：塗装とマスクの両方で、最後に触れた配置の ID を残す。
+        // マスクの記録も、どの配置の物か分かるようにする。そうしないと、マスクの後の食い違いの多くが 'unowned' になる。
         gl.uniform1f(this.ownerAlpha, 1.0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.enable(gl.BLEND);

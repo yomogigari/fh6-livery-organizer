@@ -1,9 +1,9 @@
-"""PRIVATE original single-surface GLB structural proof; NOT a complete car scene.
+"""非公開の、元の 1 つの面の GLB の構造の確かめ。車の全体のシーンでは *ない*。
 
-The only user-visible output is a small *original-source* geometry proof. This
-stage deliberately selects ONE eligible Carbin Stock paint primitive; all
-nonselected original surfaces are explicitly counted as unrepresented.
-It is never a product fallback or a replacement for the accepted converter.
+利用者に見える出力は、小さな *元データ* の形の確かめだけ。この
+段では、条件に合う Carbin の Stock の塗装の基本の形を、意図して 1 つだけ選ぶ。
+選ばなかった元の面は、すべて表していない物として、はっきり数える。
+製品の代わりの手段にも、受け入れ済みの変換の代わりにもしない。
 """
 from __future__ import annotations
 from hashlib import sha256
@@ -23,7 +23,7 @@ class ProofError(ValueError):pass
 
 
 def _stream_glb(positions:np.ndarray,normals:np.ndarray,indices:np.ndarray,uvs:dict,extras:dict)->bytes:
-    """Emit a native v2.0 GLB using contiguous Numpy views without per-vertex loops."""
+    """Numpy の連続したビューで、頂点ごとのループなしに、ネイティブの v2.0 の GLB を書き出す。"""
     binary=bytearray();views=[];accessors=[]
     def accessor(values,*,kind,component_type,target,bounds=False):
         while len(binary)%4:binary.append(0)
@@ -68,10 +68,10 @@ def _stream_glb(positions:np.ndarray,normals:np.ndarray,indices:np.ndarray,uvs:d
 
 
 def produce_single_source_proof(original:Path|str)->tuple[bytes,dict]:
-    """Find one real verified Stock paint surface without assuming a car-specific name.
+    """車に固有の名前を決めつけずに、確かめた本物の Stock の塗装の面を 1 つ探す。
 
-    This proves the complete per-primitive source->native UV->pose->GLB path only.
-    It does *not* prove complete original vehicle assembly, materials or GPU parity.
+    示すのは、基本の形ごとの 元データ → ネイティブの UV → 姿勢 → GLB の経路の全体だけ。
+    元の車の組み立て全体・材質・GPU の一致までは *示さない*。
     """
     with zipfile.ZipFile(original) as z:
         names={info.filename.casefold():info for info in z.infolist()}
@@ -98,7 +98,7 @@ def produce_single_source_proof(original:Path|str)->tuple[bytes,dict]:
                 attempts+=1
                 material=resolve_mesh_material(mesh,materials)
                 if material is None:continue
-                # Strict intentionally narrow source-based CarPaint role; no glass/wheel/material guessing.
+                # 元データに基づく、意図して狭くした厳しい CarPaint の役割。ガラス・ホイール・材質は推測しない。
                 if not material.name.casefold().startswith('carpaint') or mesh.skin_count:
                     continue
                 source=extract_raw_geometry(raw,mesh,blobs)
@@ -141,7 +141,7 @@ def produce_single_source_proof(original:Path|str)->tuple[bytes,dict]:
 
 
 def main(argv:list[str]|None=None)->int:
-    """Explicit research-only single-mesh CLI. Never silently replace product converter."""
+    """研究だけのための、1 つのメッシュのコマンド。製品の変換の道具を黙って置き換えない。"""
     import argparse
     import sys
     parser=argparse.ArgumentParser(description='原本FH6の単一メッシュGLB構造証拠（車両全体ではありません）')

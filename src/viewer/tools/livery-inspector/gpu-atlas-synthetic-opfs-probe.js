@@ -1,6 +1,6 @@
-// r416: opt-in synthetic-browser-storage I/O timing. NEVER write paint/PNG bytes.
-// File content is deterministic synthetic data; always attempt cleanup.
-// OPFS is browser-origin storage, not a guarantee of physical SSD I/O.
+// r416：明示したときだけの、作り物のブラウザーの保存の入出力の時間の測り。ペイント・PNG のバイトは決して書かない。
+// ファイルの中身は決まった作り物のデータ。後片付けはいつも試みる。
+// OPFS はブラウザーの出どころごとの保存で、実際の SSD の入出力を保証しない。
 export async function measureSyntheticOpfsIo(pngBytes, options = {}) {
   const clock = options.clock || (() => performance.now());
   const failed = code => ({ok:false,failureCode:code,bytes:0,writeMs:0,readMs:0,verifyMs:0,cleanupSucceeded:0});
@@ -14,7 +14,7 @@ export async function measureSyntheticOpfsIo(pngBytes, options = {}) {
     root = await storage.getDirectory();
     filename = `lo4fh6-r416-synthetic-${cryptoApi.randomUUID()}.bin`;
     const bytes = new Uint8Array(pngBytes);
-    // No C_livery, canvas, PNG, titles or identifiers can enter this buffer.
+    // C_livery・キャンバス・PNG・題名・識別子は、このバッファーに入らない。
     for (let i=0;i<bytes.length;i++) bytes[i] = (i * 37 + 17) & 255;
     const handle = await root.getFileHandle(filename,{create:true});
     fileCreated=true;
@@ -36,7 +36,7 @@ export async function measureSyntheticOpfsIo(pngBytes, options = {}) {
   } catch (_) {
     failureCode = fileCreated ? (writeMs ? 4 : 3) : 3;
   } finally {
-    // Always attempt cleanup. If cleanup fails, never claim a clean probe.
+    // 後片付けはいつも試みる。後片付けに失敗したら、きれいな調べだとは言わない。
     if (fileCreated && root && filename) {
       try { await root.removeEntry(filename); cleanupSucceeded=1; }
       catch (_) { failureCode=6; }

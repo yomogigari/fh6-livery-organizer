@@ -15,13 +15,17 @@
     // 1 回だけ使う（GLB は目録の識別と同じときだけ）。頼めなければ viewer.js が今までどおり頼む。
     // GLB（約 20 MB）は別の糸（Worker）で受け取る。ページの糸で受け取ると、ページの糸が部品の読み込み・ペイントの作成で
     // 忙しい間は受け取りが進まず、20 MB に 0.3〜0.6 秒かかっていた。受け取ったデータは写さずにページへ渡す。
+    // データの SHA-256 もこの糸で求めて渡す（2026-11-30。ページの糸では求め直さない。原本の材質の検証で使う値は同じ）。
     window.__lo4fh6FetchBufferInWorker = url => new Promise(resolve => {
       let worker = null;
       try {
         const code = "onmessage = async event => { try { const response = await fetch(event.data);"
           + " const id = response.headers.get('X-LO4FH6-Mesh-Id') || '';"
           + " if (!response.ok) { postMessage({ok: false, status: response.status, id}); return; }"
-          + " const buffer = await response.arrayBuffer(); postMessage({ok: true, status: response.status, id, buffer}, [buffer]);"
+          + " const buffer = await response.arrayBuffer(); let sha256 = '';"
+          + " try { sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))]"
+          + ".map(n => n.toString(16).padStart(2, '0')).join(''); } catch (_) { sha256 = ''; }"
+          + " postMessage({ok: true, status: response.status, id, buffer, sha256}, [buffer]);"
           + " } catch (_) { postMessage(null); } };";
         // 台本の場所（blob:）は、Worker が読み終える前に手放すと読めないことがあるので、返事の後に手放す
         const source = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
@@ -108,6 +112,8 @@
                 <select id="body-kit" aria-label="Body kit"></select>
               </label>
               <span id="part-option-controls" class="part-option-controls hidden" aria-label="Car part options"></span>
+              <!-- 選べる物が無い車（2026-12-01）：ボディキットも部品も無いと中が空になり、壊れて見えたので知らせを出す -->
+              <p id="body-parts-empty" class="viewer-menu-note" role="status" data-i18n="toolbar.body_parts_loading">車両を読み込んだ後に選べます。</p>
             </div>
           </details>
           <details id="viewer-display-settings" class="viewer-menu">
@@ -285,6 +291,9 @@
               </div>
             </div>
           </details>
+          <!-- 短いヘルプ（2026-12-02）。押すと重ねて出す（viewer-help.js）。? のキーでも開く。題（title・aria-label）は
+               viewer-help.js が言語に合わせて付ける -->
+          <button id="viewer-help-button" class="lo4-help-button" type="button">?</button>
         </div>
       </div>
     </div>
@@ -446,6 +455,13 @@
         if (event.key === 'Escape') viewerMenus.forEach(menu => { if (menu.open) menu.open = false; });
       });
     })();
+  </script>
+  <script type="module">
+    // 短いヘルプ（2026-12-02）。文は locales の help.*、言語は viewer.js と同じ i18n.js の今の言語
+    import {t} from './i18n.js';
+    import {installViewerHelp} from './viewer-help.js';
+    const helpButton = document.getElementById('viewer-help-button');
+    if (helpButton) window.__lo4fh6Help = installViewerHelp({button: helpButton, screen: 'viewer', text: t});
   </script>
   <script type="module" src="viewer.js"></script>
 </body>

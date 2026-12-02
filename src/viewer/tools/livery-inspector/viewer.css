@@ -408,6 +408,9 @@ button[aria-pressed="true"], button.active {
 .viewer-menu-fields { display: grid; gap: 6px; width: min(380px, 88vw); }
 .viewer-menu-fields > .setting-control, .viewer-menu-fields .part-option-controls > .setting-control { justify-content: space-between; }
 .viewer-menu-fields .part-controls { padding: 0; border: 0; background: none; max-height: none; }
+/* 「車体・部品」に選べる物が無いときの知らせ（2026-12-01） */
+.viewer-menu-note { margin: 0; color: var(--lo4-text-muted); line-height: 1.5; }
+.viewer-menu-note.hidden { display: none; }
 .viewer-menu-fields .setting-control > select { width: 210px; max-width: 60%; }
 .demo-privacy-body.viewer-menu-body { width: min(440px, 88vw); max-width: none; padding: 10px; }
 /* 照明の欄は、研究用の項目の枠を中に入れ子にしても横にはみ出さない幅にする（2026-11-28） */

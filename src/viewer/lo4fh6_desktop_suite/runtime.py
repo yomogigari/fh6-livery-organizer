@@ -19,6 +19,8 @@ ROLE_SCRIPTS = {
     'demo-bridge': 'original_demo_preview_bridge.py',
     # 車体の形の変換の係（ブリッジの窓が裏で立てる。chassis_worker_client。2026-11-23）
     'chassis-worker': 'chassis_worker.py',
+    # バイナルグループを見る道具（設定画面のボタンから別の窓で開く。2026-12-01）
+    'vinyl-groups': 'vinyl_group_viewer.py',
 }
 
 

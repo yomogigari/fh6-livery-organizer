@@ -17,7 +17,7 @@ from .wheel_morph_internal import wheelstyle_material_bindings, wheelstyle_mater
 
 
 def source_entries_from_glb(glb: Path) -> list[str]:
-    """Read signed first-party WheelStyle source paths without discarding legacy GLBs.
+    """古い GLB を捨てずに、署名した自前の WheelStyle の元のパスを読む。
 
     原本出典を曖昧な旧名だけで判定しない。新旧のPartType/パス宣言が矛盾する
     GLBは推測補完せず、原本ModelBinを開く前に停止する。

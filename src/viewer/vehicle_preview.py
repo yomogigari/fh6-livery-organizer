@@ -1666,10 +1666,10 @@ def _intrinsic_shape_similarity(
 
 
 def _maximum_similarity_assignment(similarities: list[list[float]]) -> list[tuple[int, int]]:
-    """Return a global one-to-one maximum-similarity assignment.
+    """全体で 1 対 1 の、似ている度合いが最大になる割り当てを返す。
 
-    Uses the rectangular Hungarian algorithm in O(n^2 m), avoiding the
-    exponential bitmask DP used by the earlier small unmatched-owner matcher.
+    長方形のハンガリー法を O(n^2 m) で使い、
+    前の、小さな、持ち主の合わない物の照合で使っていた、指数の時間のビットマスクの DP を避ける。
     """
     if not similarities or not similarities[0]:
         return []
@@ -2806,7 +2806,7 @@ def _shader_parameter_ids(shader_data: bytes, root: ET.Element) -> dict[str, dic
                     candidates.append((pos, param_id, record_pos))
             start = pos + 1
         if candidates:
-            # The compact parameter-name table is late in shaderbin; choose the
+            # 詰めた項目名の表は shaderbin の後ろの方にある。そのため、
             # 同じ可読名が複数存在するときは、末尾に最も近い出現位置を使う。
             name_pos, param_id, record_pos = max(candidates, key=lambda item: item[0])
             resolved[xml_name] = {

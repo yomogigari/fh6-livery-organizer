@@ -1,12 +1,12 @@
-"""PRIVATE-only, opt-in FH6 C_livery 2-D placement affine research.
+"""非公開だけ・明示したときだけ使う、FH6 の C_livery の 2D の配置のアフィンの研究。
 
-Independent project implementation; 参照製品 documentation is an
-external *format reference*, NOT code reused here. This interprets the bytes
-already structurally decoded by semantic_livery without changing that decoder.
+このプロジェクト独自の実装。参照製品の説明は
+外の *形式の参考* で、ここでコードを使い回してはいない。ここでは、
+semantic_livery が構造を読み解いたバイトを、その読み取りを変えずに解釈する。
 
-Explicit hypotheses needing Xbox comparison: the sign of group/shape rotation,
-local skew basis, the game's section projection, group mask ancestry, color
-compositing and raster logos. No result from this module is render-approved.
+Xbox と比べる必要がある、はっきりした仮説：グループ・形の回転の符号、
+ローカルの傾きの基準、ゲームの部位の投影、グループのマスクの受け継ぎ、色の
+合成、画像のロゴ。このモジュールの結果は、どれも描画に認められていない。
 """
 from __future__ import annotations
 
@@ -19,12 +19,12 @@ from .native_structure import ParsedLivery, GroupField, ShapeField
 
 
 class AffineTrialError(ValueError):
-    """Reject missing hierarchy, unsupported attributes and nonfinite matrices."""
+    """階層が無い物、扱えない属性、有限でない行列は断る。"""
 
 
 @dataclass(frozen=True)
 class Affine:
-    # (a c tx; b d ty; 0 0 1) acts on 2D column vectors.
+    # (a c tx; b d ty; 0 0 1) は 2D の列ベクトルにかける。
     a: float = 1.0
     b: float = 0.0
     c: float = 0.0
@@ -33,7 +33,7 @@ class Affine:
     ty: float = 0.0
 
     def then_local(self, other: 'Affine') -> 'Affine':
-        """Parent * child (child acts first)."""
+        """親 * 子（子が先にかかる）。"""
         return Affine(
             self.a * other.a + self.c * other.b,
             self.b * other.a + self.d * other.b,
@@ -70,10 +70,10 @@ def _placement(x: float, y: float, sx: float, sy: float,
 
 
 def group_basis(group: GroupField, *, rotation_sign: int) -> Affine:
-    """Use separately encoded signed Y when flag 0x10 is present.
+    """印 0x10 があるときは、別に書かれた符号付きの Y を使う。
 
-    The field is decoded as little-endian f32, NOT assumed to be the X scale.
-    This is a transform hypothesis; the source reader itself stays unchanged.
+    この項目は little-endian の f32 として読む。X の大きさとは決めつけない。
+    これは変換の仮説で、元データの読み取り自体は変えない。
     """
     if group.flags & 0x10:
         if len(group.optional_four) != 4:
@@ -88,7 +88,7 @@ def group_basis(group: GroupField, *, rotation_sign: int) -> Affine:
 
 
 def _shape_basis(shape: ShapeField, *, rotation_sign: int) -> Affine:
-    # Skew is *not* interpreted until its source semantics are separately proven.
+    # 傾きは、元データの意味を別に示せるまで *解釈しない*。
     if abs(shape.skew) > 1.e-6:
         raise AffineTrialError('skewed shape is not geometry-transform approved')
     return _placement(shape.position_x, shape.position_y,
@@ -98,11 +98,11 @@ def _shape_basis(shape: ShapeField, *, rotation_sign: int) -> Affine:
 
 def affine_trials(parsed: ParsedLivery, *, rotation_sign: int,
                   sample_limit: int = 0):
-    """Yield (shape, group_world, shape_world) for no-skew samples only.
+    """傾きの無い見本だけについて (shape, group_world, shape_world) を返す。
 
-    sample_limit=0 includes every structurally parsed shape; skewed shapes yield
-    shape_world=None, but always retain group_world for center diagnostics.
-    Unresolved shape skew or mask never silently becomes a drawable triangle.
+    sample_limit=0 なら、構造を読めた形をすべて含める。傾いた形は
+    shape_world=None になるが、中心の診断のため group_world はいつも残す。
+    決まっていない形の傾きやマスクが、黙って描ける三角形になることはない。
     """
     if not isinstance(parsed, ParsedLivery):
         raise AffineTrialError('expected decoded native livery')
@@ -136,7 +136,7 @@ def affine_trials(parsed: ParsedLivery, *, rotation_sign: int,
 
 
 def safe_affine_metrics(parsed: ParsedLivery) -> dict:
-    """Counts-only private diagnostics; do not expose paint placement details."""
+    """数だけの非公開の診断。ペイントの配置の詳しい中身は出さない。"""
     metrics: dict[str, object] = {'schema':'lo4fh6.private.paint-affine-trial.v1'}
     for sign, key in ((1,'positive_degrees'),(-1,'negative_degrees')):
         total = safe = skewed = reflected = 0

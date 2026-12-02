@@ -5,13 +5,13 @@ from typing import Any
 
 
 def configure_console_text_streams(*streams: Any) -> None:
-    """Keep Windows console/pipe text output fail-soft for Unicode diagnostics.
+    """Unicode の診断の文を Windows のコンソール・パイプへ出すとき、失敗しても止まらないようにする。
 
-    Windows PowerShell can expose a CP932-backed stdout/stderr when native
-    process output is piped (for example through Select-String), even when an
-    interactive console is configured for UTF-8.  Preserve the active encoding
-    so representable Japanese text keeps its normal behavior, but replace only
-    characters that the stream cannot encode instead of aborting preparation.
+    Windows PowerShell では、ネイティブのプロセスの出力をパイプでつなぐと
+    （例：Select-String を通す）、対話のコンソールを UTF-8 にしていても、
+    stdout・stderr が CP932 になることがある。今の文字コードは保つので、
+    表せる日本語の文は、ふだんどおりに出る。表せない文字だけを置き換え、
+    準備を途中で止めない。
     """
 
     targets = streams or (sys.stdout, sys.stderr)
@@ -22,5 +22,5 @@ def configure_console_text_streams(*streams: Any) -> None:
         try:
             reconfigure(errors="replace")
         except (OSError, TypeError, ValueError):
-            # StringIO/custom GUI streams may not permit reconfiguration.
+            # StringIO や独自の画面のストリームは、設定を変えられないことがある。
             continue

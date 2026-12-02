@@ -1,9 +1,9 @@
-"""FH6 original ManufacturerColors.bin (burG/MNCL) palette record reader.
+"""FH6 の元の ManufacturerColors.bin（burG・MNCL）の色見本の記録を読む。
 
-Independent source-bound read-only decoding. This does not infer the native color
-shader, does not tint any mesh, and does not guess RGB from the selector alone.
-The preview RGB is *not* an accepted Xbox base-paint value. Original bytes are
-never serialized in this report.
+元データに沿った、独立した、読むだけの読み取り。ネイティブの色の
+シェーダーは推測せず、メッシュに色も付けず、選択の番号だけから RGB も推測しない。
+プレビューの RGB は、Xbox で認めた下地の塗装の値では *ない*。元のバイトは
+この報告に書き出さない。
 """
 from __future__ import annotations
 from hashlib import sha256
@@ -18,7 +18,7 @@ class SourceManufacturerPaletteError(ValueError):
 
 _BUNDLE_MAGIC=b'burG'
 _MNCL_TAG=b'LCNM'
-_MAX_FILE=32*1024*1024  # hard safety bound on a single OEM palette asset, not mesh count
+_MAX_FILE=32*1024*1024  # メーカーの色見本 1 つに対する安全の上限。メッシュの数ではない
 
 class _Reader:
     def __init__(self,data):self.data=memoryview(data);self.offset=0
@@ -36,12 +36,12 @@ class _Reader:
         return list(v)
     def string(self):
         n=self.u8()
-        # Forza source paths and slot names are 8-bit strings, source content is kept intact.
+        # Forza の元のパスとスロットの名前は 8 ビットの文字列。元の中身はそのまま保つ。
         return self.take(n).decode('latin-1')
 
 
 def decode_original_manufacturer_colors(raw:bytes)->dict:
-    """Resolve exactly one MNCL palette blob and native group selector indices."""
+    """MNCL の色見本をちょうど 1 つと、ネイティブのグループの選択の番号を決める。"""
     if not isinstance(raw,bytes) or not 44<=len(raw)<=_MAX_FILE or raw[:4]!=_BUNDLE_MAGIC:
         raise SourceManufacturerPaletteError('invalid original ManufacturerColors burG header/size')
     bundle_version=(raw[4],raw[5])
@@ -118,7 +118,7 @@ def decode_original_manufacturer_colors(raw:bytes)->dict:
 
 
 def decode_manufacturer_colors_from_archive(archive:Path|str)->dict:
-    """Read original archive member; reject aliases/ambiguity. No extraction to disk."""
+    """元の書庫の項目を読む。別名やあいまいさは断る。ディスクへは取り出さない。"""
     with zipfile.ZipFile(archive) as z:
         items=[i for i in z.infolist() if i.filename.casefold()=='manufacturercolors.bin']
         if len(items)!=1 or items[0].flag_bits&1 or items[0].file_size>_MAX_FILE:
@@ -127,7 +127,7 @@ def decode_manufacturer_colors_from_archive(archive:Path|str)->dict:
 
 
 def original_palette_selection(palette:dict,selector:int)->dict:
-    """Source selector is positional. Do not silently fall back to group zero."""
+    """元の選択は位置で決まる。黙ってグループ 0 に戻さない。"""
     groups=palette.get('source_selector_groups')
     if type(selector) is not int or selector<0 or not isinstance(groups,list) or selector>=len(groups):
         raise SourceManufacturerPaletteError('original manufacturer color selector absent')
@@ -138,11 +138,11 @@ def original_palette_selection(palette:dict,selector:int)->dict:
 
 
 def correlate_original_paint_manufacturer_groups(paint_report:dict,palette:dict)->dict:
-    """Bind original Yrvl OEM selectors to original burG palette groups, without shading.
+    """元の Yrvl のメーカーの選択を、元の burG の色見本のグループに結び付ける。陰影は付けない。
 
-    A factory color selector identifies a *palette group* (many material slots),
-    never a ready-to-use RGB or a single global paint value. The original
-    material slot names / paths / preview floats are preserved exactly.
+    工場出荷色の選択が示すのは *色見本のグループ*（多くの材質のスロット）で、
+    すぐ使える RGB や、全体で 1 つの塗装の値ではない。元の
+    材質のスロットの名前・パス・プレビューの浮動小数は、そのまま残す。
     """
     if (not isinstance(paint_report,dict) or
             paint_report.get('schema')!='lo4fh6.firstparty.source-mesh-paint-group-binding.v1'
@@ -185,10 +185,10 @@ def correlate_original_paint_manufacturer_groups(paint_report:dict,palette:dict)
 
 
 def original_oem_exact_slot_entry(source_binding_group:dict, original_mesh_slot:str):
-    """Return a source factory material slot only if the name is *exactly* in MNCL.
+    """名前が MNCL に *完全に* あるときだけ、元の工場出荷の材質のスロットを返す。
 
-    This does not imply its preview RGB is the source game's per-pixel base colour.
-    In particular, Livery/Livery2/Livery3 are NOT aliases for Body/Stripes.
+    これは、そのプレビューの RGB が、元のゲームのピクセルごとの下地の色だという意味ではない。
+    特に、Livery・Livery2・Livery3 は Body・Stripes の別名では *ない*。
     """
     if not isinstance(source_binding_group,dict) or not isinstance(original_mesh_slot,str) or not original_mesh_slot:
         raise SourceManufacturerPaletteError('original palette group / mesh slot invalid')
@@ -201,7 +201,7 @@ def original_oem_exact_slot_entry(source_binding_group:dict, original_mesh_slot:
             raise SourceManufacturerPaletteError('invalid factory material slot entry')
         slots=entry.get('material_slot_names')
         if not isinstance(slots,list):
-            # Old MNCL material bitmasks require a separate source slot-index map.
+            # 古い MNCL の材質のビットマスクには、元のスロットの番号の対応表が別に要る。
             raise SourceManufacturerPaletteError('native factory slot mask has no verified slot-name mapping')
         if any(not isinstance(s,str) or not s for s in slots):
             raise SourceManufacturerPaletteError('malformed source factory slot name')
@@ -215,10 +215,10 @@ def original_oem_exact_slot_entry(source_binding_group:dict, original_mesh_slot:
 
 
 def audit_original_manufacturer_mesh_slots(original_glb:bytes, source_palette_join:dict)->dict:
-    """Audit exact mesh material names vs OEM slot names; do not render OEM RGB.
+    """メッシュの材質名とメーカーのスロット名を、そのまま比べて調べる。メーカーの RGB では描かない。
 
-    The hashed carpaint/Livery binding identifies a group, not the correct factory
-    entry per mesh. An absent exact slot is an unresolved mapping, NOT Body/Stripes.
+    ハッシュの carpaint・Livery の結び付けが示すのはグループで、メッシュごとの正しい
+    工場出荷の項目ではない。完全一致のスロットが無いのは、対応が決まっていないだけで、Body・Stripes では *ない*。
     """
     from collections import Counter
     from hashlib import sha256

@@ -86,7 +86,7 @@ MAX_RESEARCH_GLB_BYTES=256*1024*1024
 
 
 # ---- 部品の陰の画像（Carbin の AOMapInfo。2026-11-29） ----
-# 根拠（2026-11-29 の調べ。道具は E:/Source/Python/work/LO4FH6-PARTAO-claude）：
+# 根拠（2026-11-29 の調べ。全車の Carbin と ZIP を数える開発用の道具で確かめた）：
 # - 置き場所（CarRenderModel）ごとに AOMapInfo の一覧がある。全車 690 台・67,616 項目で、PartType は 1 件を除き
 #   -1（ほかの部品の選択に依らない）、壊れた部品の GUID は全部 0。2 件ある置き場所（87 件）は既定（IsDefault、
 #   LodTest=0・LodValue=31）と遠景用（LodTest=2）で、一番詳細な LOD だけを描く Viewer は既定の 1 枚を使う
@@ -508,7 +508,7 @@ def _build_stock_geometry_glb(original, *, preserve_original_deformation, source
         if len(carbins)!=1:raise StockGlbResearchError('original ZIP must contain exactly one source Carbin')
         scene=parse_carbin(z.read(names[carbins[0]]));lod=_highest_detail_lod(scene['lod'])
         if source_loose_entries is not None:
-            # 参照製品 ExtractLooseMeshes: CarBody / Identity / BoneId -1 / no options.
+            # 参照製品の ExtractLooseMeshes：CarBody・Identity・BoneId -1・選択肢なし。
             # 元Carbinの姿勢を流用せず、既存Mesh decoderとGLB encoderだけを共有。
             from .carbin_reader import ModelRef
             if (not isinstance(source_loose_entries, list) or not source_loose_entries

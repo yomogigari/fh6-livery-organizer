@@ -1,15 +1,15 @@
-"""Carbin/ModelBin to 参照製品-style static GLB preview selection, source based.
+"""Carbin・ModelBin から、参照製品の形の静止の GLB のプレビューを選ぶ（元データに基づく）。
 
-Reference implementation (behavior only, not copied):
-参照製品 Program.SceneModelInstances / ExtractSceneMeshes / AppendMeshes;
-参照製品 MeshBlob.LOD_LODS; original FH6 ModelBin Mesh LOD flags.
+見本の実装（動きだけを参考にし、写してはいない）：
+参照製品 Program.SceneModelInstances / ExtractSceneMeshes / AppendMeshes。
+参照製品 MeshBlob.LOD_LODS。元の FH6 の ModelBin の Mesh の LOD の印。
 
 車全体を 1 つの LOD の段階にそろえる（2026-11-22）。ゲームは段階ごとに「Carbin の lod_flags & 段階」かつ
 「Mesh.lod & 段階」で描く。静止のプレビューの段階は、車の Carbin の LOD の宣言のうち一番詳しい段階
 （ふつうは LODS＝bit0）。以前の「ModelBin ごとに LODS の Mesh があればそれ、無ければ全 Mesh」は、LODS の Mesh が
 無い部品で LOD0〜LOD5 を全部重ねて描いていた（全 691 車種中 639 台・2,870 か所。角張り・ちらつき・板でふさがる面）。
-__slod 版は、同じ段階で同じ lod_flags の通常版と組になるときだけ除く。No game data here.
-All output remains RESEARCH-ONLY pending GLB/GPU/Windows acceptance.
+__slod 版は、同じ段階で同じ lod_flags の通常版と組になるときだけ除く。ゲームのデータはここに無い。
+出力はすべて、GLB・GPU・Windows で認めるまで研究だけ。
 """
 from __future__ import annotations
 import functools
@@ -44,15 +44,15 @@ def static_lod_stage(scene: dict) -> int:
 
 
 def select_static_stock_instances(scene: dict, source_entry_resolver, *, selected_part_ids: dict[str, int] | None = None, allow_source_slod: bool = False, include_far_lod_only: bool = False, lod_stage: int | None = None) -> list[tuple[object, str]]:
-    """Keep Stock Carbin models, without assuming one car/part-specific LOD.
+    """Stock の Carbin のモデルを残す。車や部品に固有の 1 つの LOD は決めつけない。
 
-    The caller supplies the existing exact original source path resolver.
-    The native Carbin parser preserves *all* options and shared upgrade
-    models. Select 参照製品's default upgrade (IsStock, Level, Id ordering) per
-    part group, then include that option's inline and shared instances.
-    This also includes a shared model with zero UpgradeIds, which 参照製品
-    includes regardless of the Stock bit. Repeated ModelBin paths with
-    different Carbin instances remain distinct.
+    呼び出し元は、今ある、元のパスを正確に引く関数を渡す。
+    ネイティブの Carbin の読み取りは、*すべての* 選択肢と、共有のアップグレードの
+    モデルを残す。部品のグループごとに、参照製品の既定のアップグレード（IsStock・Level・Id の順）を選び、
+    その選択肢の、中に書かれたインスタンスと共有のインスタンスを含める。
+    UpgradeIds が 0 個の共有のモデルも含める。参照製品は
+    Stock のビットに関係なく、これを含めるため。同じ ModelBin のパスでも、
+    Carbin のインスタンスが違えば別々のまま。
 
     段階（lod_stage。省けば static_lod_stage(scene)）で描かない部品（Carbin の lod_flags が 0 でなく、
     lod_flags & 段階 が 0 の部品）は選ばない。ゲームは段階ごとに lod_flags & 段階 で部品を描く
@@ -145,8 +145,8 @@ def select_static_stock_instances(scene: dict, source_entry_resolver, *, selecte
                 if allowed and default_upgrade[group] not in allowed:
                     continue
         elif not instance.stock:
-            # Backward-compatible synthetic fixtures with only model records.
-            # Actual FH6 Carbin parse always provides parts and options.
+            # モデルの記録だけを持つ、前と互換のある作り物の試験のデータ。
+            # 実際の FH6 の Carbin の読み取りでは、いつも部品と選択肢がある。
             continue
         flags=int(getattr(instance,'lod_flags',0) or 0)
         if not include_far_lod_only and flags and not flags & stage:
@@ -178,14 +178,14 @@ def select_static_stock_instances(scene: dict, source_entry_resolver, *, selecte
     if not selected:
         raise SourceStaticSelectionError('original Carbin contains no drawable Stock instances')
     if not has_parts:
-        # Minimal synthetic fixtures without the original Carbin part and
-        # authored transform cannot prove 参照製品 identity; do not invent one.
+        # 元の Carbin の部品と、書かれた変換を持たない最小の作り物の試験のデータでは、
+        # 参照製品の識別を示せない。作り出さない。
         return selected
-    # 参照製品 SceneModelInstances.Add indexes by InstanceKey and only creates
-    # a new instance for an unseen (Path, Bone, BoneId, PartType, float32
-    # authored matrix) tuple. Keep the *first* source record, as 参照製品 does;
-    # two copies of one true instance do not require duplicate GLB meshes.
-    # A shared ModelBin with a different Bone or transform remains separate.
+    # 参照製品の SceneModelInstances.Add は InstanceKey で引き、
+    # まだ無い (Path, Bone, BoneId, PartType, float32 の
+    # 書かれた行列) の組のときだけ、新しいインスタンスを作る。参照製品と同じく、*最初の* 元の記録を残す。
+    # 本当は 1 つのインスタンスの 2 つの写しに、GLB のメッシュを 2 つ作る必要はない。
+    # 共有の ModelBin でも、Bone や変換が違えば別々のまま。
     from dataclasses import replace
     unique={}
     for instance,path in selected:
@@ -196,10 +196,10 @@ def select_static_stock_instances(scene: dict, source_entry_resolver, *, selecte
         previous,previous_path=unique[identity]
         if previous_path!=path:
             raise SourceStaticSelectionError('same source instance identity has conflicting ModelBin')
-        # 参照製品 SceneModelInstances.Add does not simply drop duplicate
-        # instances: it unions PartOptionIds, and preserves StockPart when
-        # either input belongs to the selected Stock cohort. Keeping only
-        # the first ModelRef silently loses shared upgrade availability.
+        # 参照製品の SceneModelInstances.Add は、重なった
+        # インスタンスを単に捨てない。PartOptionIds を合わせ、どちらかの入力が
+        # 選んだ Stock の組に入っていれば StockPart を保つ。最初の
+        # ModelRef だけを残すと、共有のアップグレードが使えることが黙って失われる。
         first=getattr(previous,'option_ids',None)
         second=getattr(instance,'option_ids',None)
         if not isinstance(first,tuple) or not isinstance(second,tuple):
@@ -217,9 +217,9 @@ def select_static_stock_instances(scene: dict, source_entry_resolver, *, selecte
 def select_static_model_meshes(meshes: list, lod_stage: int) -> list:
     """段階（lod_stage、車の static_lod_stage）の Mesh だけを使う（Mesh.lod & 段階）。
 
-    Meshes are the parsed original ModelBin objects in source directory order.
-    Do not add missing normals or choose LOD1/LOD2 by name. Meshes with no
-    index data cannot become drawable geometry and are explicitly omitted.
+    Meshes は、読み取った元の ModelBin の物で、元のフォルダーの順に並ぶ。
+    無い法線を足したり、名前で LOD1・LOD2 を選んだりしない。番号の
+    データが無い Mesh は描ける形にならないので、はっきり外す。
     以前は「LODS（bit0）の Mesh が無ければ全 Mesh」で、LOD0〜LOD5 を重ねて描いていた（2026-11-22 にやめた）。
     """
     if type(lod_stage) is not int or lod_stage <= 0:
@@ -236,10 +236,10 @@ def select_static_model_meshes(meshes: list, lod_stage: int) -> list:
             drawable.append(m)
     return [m for m in drawable if m.lod & lod_stage]
 
-# The serialized FH6 Horizon v7 Carbin stores pre-Ballast V1 part codes.
-# 参照製品 CCarPartsHelper.FromV1 increases codes >=42 by one.
-# Numeric keys and public part names are format identifiers, not car-specific
-# rendering rules. Never guess a missing/new enum value.
+# 書き出した FH6 Horizon v7 の Carbin は、Ballast より前の V1 の部品の番号を持つ。
+# 参照製品の CCarPartsHelper.FromV1 は、42 以上の番号を 1 つ増やす。
+# 数のキーと公開の部品名は形式の識別子で、車ごとの
+# 描き方の決まりではない。無い・新しい enum の値は推測しない。
 _ORIGINAL_PART_TYPES=(
     'Engine','Drivetrain','CarBody','Motor','Brakes','SpringDamper',
     'AntiSwayFront','AntiSwayRear','TireCompound','RearWing','RimSizeFront',
@@ -255,7 +255,7 @@ _ORIGINAL_PART_TYPES=(
 
 
 def original_part_type_from_carbin(raw_part_type: int) -> tuple[str,int]:
-    """Resolve original Carbin V1 part enum to the 参照製品 GLB contract."""
+    """元の Carbin の V1 の部品の enum を、参照製品の GLB の取り決めに直す。"""
     if type(raw_part_type) is not int or not 0 <= raw_part_type <= 44:
         raise SourceStaticSelectionError('unknown Carbin V1 part enum')
     current=raw_part_type+(1 if raw_part_type>=42 else 0)
@@ -263,10 +263,10 @@ def original_part_type_from_carbin(raw_part_type: int) -> tuple[str,int]:
 
 
 def original_static_instance_identity(instance: object) -> str:
-    """Reconstruct 参照製品 InstanceKey from original path, Bone and raw matrix.
+    """元のパス・Bone・生の行列から、参照製品の InstanceKey を作り直す。
 
-    The Source is Carbin, not per-vehicle cosmetic corrections or Mesh name.
-    Same ModelBin used by two wheels must remain two distinct identities.
+    元は Carbin で、車ごとの見た目の直しや Mesh の名前ではない。
+    2 つのホイールが使う同じ ModelBin も、2 つの別の識別のまま。
     """
     import math
     import struct
@@ -300,15 +300,15 @@ def original_static_instance_identity(instance: object) -> str:
 
 def source_static_hidden_surface_reason(source_mesh_name: str, material_name: str,
                                         source_entry: str) -> str | None:
-    """Static 参照製品 source geometry which is not a visible body surface.
+    """参照製品の静止の元データの形のうち、見える車体の面でない物。
 
-    Source-backed rules rather than Car ID or cosmetic guesses:
-    - 参照製品 Program.IsInteriorWindowShell: glass*Int source mesh names are hidden
-      even if the original Shader declares car_window or car_livery.
-    - Source Wheel/blur* meshes with blur_* MatI are motion-blur proxies,
-      not physically visible in a parked/static car preview. The accepted
-      PRIVATE static GLB excludes their visibility. Both fields must match.
-    Shadow-only geometry is handled separately by original Bucket/MatI.
+    車の ID や見た目の推測でなく、元データに基づく決まり：
+    - 参照製品の Program.IsInteriorWindowShell：元のメッシュ名が glass*Int の物は、
+      元の Shader が car_window や car_livery を宣言していても隠す。
+    - 元の Wheel/blur* のメッシュで、MatI が blur_* の物は、回転のぶれの代わりの形で、
+      止めた・静止の車のプレビューでは実際には見えない。受け入れ済みの
+      非公開の静止の GLB は、これを見せない。両方の項目が合うこと。
+    影だけの形は、元の Bucket・MatI で別に扱う。
     """
     if not all(isinstance(s,str) for s in (source_mesh_name,material_name,source_entry)):
         raise SourceStaticSelectionError('native static source material/mesh identity missing')
@@ -323,12 +323,12 @@ def source_static_hidden_surface_reason(source_mesh_name: str, material_name: st
 
 
 def clean_original_static_triangle_indices(indices):
-    """参照製品 CleanTriangleIndices: remove degenerate/repeated faces; reverse winding.
+    """参照製品の CleanTriangleIndices：潰れた・重なった面を除き、回る向きを逆にする。
 
-    Use only original ModelBin indexed triangles. Keep first source triangle
-    for each unordered vertex triple and preserve declaration order, as 参照製品
-    HashSet<(sorted A,B,C)> does. The source importer applies X handedness
-    reflection to POSITION/NORMAL, so its GLB index order is (A,C,B).
+    元の ModelBin の番号付きの三角形だけを使う。順を問わない頂点の 3 つ組ごとに
+    最初の元の三角形を残し、宣言の順を保つ。参照製品の
+    HashSet<(sorted A,B,C)> と同じ。元の読み込みは、POSITION・NORMAL に X の左右の
+    反転をかけるので、GLB の番号の順は (A,C,B) になる。
     """
     import numpy as np
     tri=np.asarray(indices)
@@ -341,7 +341,7 @@ def clean_original_static_triangle_indices(indices):
     source=np.asarray(tri[valid],dtype=np.int64)
     if not len(source):
         return source
-    # np.unique returns sorted keys, but the *source order* is required.
+    # np.unique は並べたキーを返すが、要るのは *元の順*。
     ordered=np.sort(source,axis=1)
     if int(ordered[:,2].max())<(1<<21):
         # 並べた 3 つの番号を 1 つの 64 ビットの整数に詰める（番号が 2^21 未満なら 1 対 1）。行ごとの
@@ -383,13 +383,13 @@ def _original_binding_table(original_model_bindings: tuple) -> dict:
 
 def original_material_binding_hash(material_name: str,
                                         original_model_bindings: tuple[tuple[str,int], ...]) -> int:
-    """Source Carbin material override → 参照製品 GLB binding hash.
+    """元の Carbin の材質の上書き → 参照製品の GLB の結び付けのハッシュ。
 
-    The first original binding per normalized material token wins. 参照製品 uses
-    exact token lookup first, then the first case-insensitive substring
-    match when both tokens have at least six characters. Source material
-    override hashes are unsigned 64-bit; missing binding is exactly zero.
-    This preserves original livery panel and window surface classification.
+    正規化した材質の語ごとに、最初の元の結び付けを使う。参照製品は、
+    まず語をそのまま引き、無ければ、両方の語が 6 文字以上のとき、
+    大文字・小文字を区別しない部分一致の最初の物を使う。元の材質の
+    上書きのハッシュは符号無しの 64 ビット。結び付けが無いときはちょうど 0。
+    これで、元のペイントのパネルと窓の面の分け方を保つ。
     """
     if not isinstance(material_name,str) or not isinstance(original_model_bindings,tuple):
         raise SourceStaticSelectionError('original Carbin material bindings are invalid')

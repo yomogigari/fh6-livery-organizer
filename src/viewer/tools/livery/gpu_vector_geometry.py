@@ -93,9 +93,9 @@ def _fan_indices(count: int) -> list[int]:
 
 
 def _fallback_shape(word: int) -> tuple[list[tuple[float, float, int]], list[int]]:
-    # Match json_preview_renderer._fallback_triangles used by the current
-    # canonical section renderer: the first primitive is a rectangle; unknown
-    # words use the deterministic 32-point circle fallback.
+    # 今の正規の部位の描き手が使う json_preview_renderer._fallback_triangles に
+    # 合わせる。最初の基本の形は四角形。知らない
+    # 語は、決まった 32 点の円で代える。
     if (int(word) & 0xFFFF) == 0x0065:
         points = [(-64.0, -64.0), (64.0, -64.0), (64.0, 64.0), (-64.0, 64.0)]
     else:
@@ -154,13 +154,13 @@ def _shape_from_payload(payload: dict[str, Any], raw_vertices: object, raw_indic
         raise ValueError(f"vinyl geometry has a non-finite vertex: {path}")
     alphas = np.frombuffer(bytes(alpha), dtype=np.uint8)
 
-    # r367: match the installed-Vinyl front-face contract used by the canonical
-    # renderer.  FH6 resources can contain reverse/degenerate triangles that are
-    # not part of the drawable face set.  Feeding those triangles to WebGL with
-    # culling disabled can overwrite otherwise-opaque artwork without producing
-    # a large alpha difference, which is exactly the failure seen on dense side
-    # liveries.  Centre the resource exactly once before placement, then keep only
-    # positive-area triangles with at least one non-zero-alpha vertex.
+    # r367：正規の描き手が使う、入れたバイナルの表の面の取り決めに合わせる。
+    # FH6 の資源には、裏向きや潰れた三角形が入っていることがあり、それらは
+    # 描ける面の組には入らない。そうした三角形を、裏の面を消さない WebGL に
+    # 渡すと、alpha の差は大きく出ないまま、不透明なはずの絵を
+    # 上書きしてしまう。込み入った横のペイントで起きた失敗は、まさにこれ。
+    # 置く前に資源の中心をちょうど 1 回だけ合わせ、そのうえで、
+    # 面積が正で、alpha が 0 でない頂点を 1 つ以上持つ三角形だけを残す。
     center_x = (float(xs.min()) + float(xs.max())) / 2.0
     center_y = (float(ys.min()) + float(ys.max())) / 2.0
     vx = xs - center_x
@@ -363,7 +363,7 @@ def build_gpu_geometry_pack(
 
 
 def parse_gpu_geometry_pack(payload: bytes) -> dict[int, dict[str, Any]]:
-    """Reference parser used by tests/probes; Viewer has an independent JS parser."""
+    """試験・調べのための見本の読み取り。Viewer には独立した JS の読み取りがある。"""
     header_size = struct.calcsize("<8sIII")
     if len(payload) < header_size:
         raise ValueError("GPU geometry pack is truncated")

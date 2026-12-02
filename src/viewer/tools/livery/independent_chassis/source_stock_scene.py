@@ -1,7 +1,7 @@
-"""Read-only original Carbin default stock/LOD->ModelBin source scene preflight.
+"""元の Carbin の既定の Stock・LOD → ModelBin の元のシーンの事前の確かめ（読むだけ）。
 
-Only validates native membership and geometry. No material role, shader, glass,
-Mask/Facing projection or GPU integration is asserted by this Stage.
+ネイティブの所属と形だけを確かめる。材質の役割・シェーダー・ガラス・
+Mask・Facing の投影・GPU との組み合わせは、この段では確かめない。
 """
 from __future__ import annotations
 from collections import Counter
@@ -31,10 +31,10 @@ def _highest_detail_lod(mask:int)->int:
     raise StockSceneError('no source scene LOD declaration')
 
 def inspect_stock_original(path:Path|str)->dict:
-    """Fail closed on missing selected baseline references or unsupported geometry.
+    """選んだ基準の参照が無い、または扱えない形なら、失敗にする。
 
-    Optional upgrade model sources are parsed by Carbin but do not affect baseline.
-    Complete livery Mask pixels/material classification remain downstream gates.
+    任意のアップグレードのモデルは Carbin で読むが、基準には効かない。
+    ペイントの Mask の全部のピクセルと材質の分け方は、後の段で確かめる。
     """
     counts=Counter()
     with zipfile.ZipFile(path) as z:
