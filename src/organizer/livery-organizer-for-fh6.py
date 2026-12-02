@@ -21641,6 +21641,8 @@ class App:
                     last_seen=(candidate["last_seen"] or "—").replace("T", " "),
                 ))
                 state["candidate_rows"].append(candidate["names"])
+            # 中身が近いペイントから見つけた候補
+            for candidate in overview["candidates"]:
                 first, second = candidate["names"]
                 example = " / ".join(f"{a or '—'} ⇔ {b or '—'}" for a, b in candidate["examples"][:1])
                 candidates_box.insert("end", tr(

@@ -234,6 +234,56 @@ class OrganizerLiveLanguageTests(unittest.TestCase):
         self.assertIn(organizer.translate("en", "support.title"), widget_texts(support))
         self.assertIn(organizer.translate("en", "quick.title"), quick.title())
 
+    def test_creator_link_candidates_can_be_linked(self) -> None:
+        """作成者のまとめの候補（画面の名前・中身が近い）を選んで、結び付けられること。"""
+        import time as _time
+        overview = {
+            "creators": [{"name": "OldName", "count": 2, "representative": "OldName"},
+                         {"name": "NewName", "count": 1, "representative": "NewName"}],
+            "links": [],
+            "screen_candidates": [{"names": ("OldName", "ScreenName"), "count": 2,
+                                   "last_seen": "2026-12-02T21:00:00", "screen_known": False}],
+            "candidates": [{"names": ("OldName", "NewName"), "score": 0.9, "pairs": 1,
+                            "examples": [("A", "B")]}],
+        }
+        linked: list = []
+        with mock.patch.object(organizer, "scan_liveries", return_value=([argparse.Namespace(creator="OldName")], [], {})),                 mock.patch.object(organizer, "_save_authorship_audit_cache"),                 mock.patch.object(organizer, "creator_links_overview", return_value=overview),                 mock.patch.object(self.app, "_set_creator_links",
+                                  side_effect=lambda groups, _message: linked.append(groups)):
+            self.app.show_creator_links_dialog()
+            win = self.app._creator_links_window
+            button_text = organizer.tr("creator_links.link_candidate")
+            deadline = _time.monotonic() + 10
+            button = None
+            while _time.monotonic() < deadline:
+                self.root.update()
+                stack = [win]
+                found = []
+                while stack:
+                    item = stack.pop()
+                    stack.extend(item.winfo_children())
+                    if item.winfo_class() == "TButton" and str(item.cget("text")) == button_text:
+                        found.append(item)
+                if found and str(found[0].cget("state")) == "normal":
+                    button = found[0]
+                    break
+                _time.sleep(0.05)
+            self.assertIsNotNone(button, "候補の結び付けのボタンが押せる状態にならない")
+            boxes = []
+            stack = [win]
+            while stack:
+                item = stack.pop()
+                stack.extend(item.winfo_children())
+                if item.winfo_class() == "Listbox":
+                    boxes.append(item)
+            box = next(b for b in boxes if any("ScreenName" in str(b.get(i)) for i in range(b.size())))
+            self.assertEqual(box.size(), 2)
+            for row, names in ((0, ("OldName", "ScreenName")), (1, ("OldName", "NewName"))):
+                box.selection_clear(0, "end")
+                box.selection_set(row)
+                button.invoke()
+                self.assertTrue(any(set(names) <= set(group) for group in linked[-1]), linked[-1])
+            win.destroy()
+
     def test_closed_child_windows_are_not_reopened(self) -> None:
         self.app.show_support_info()
         self.app._support_window.destroy()
