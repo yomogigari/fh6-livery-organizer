@@ -5118,6 +5118,108 @@ def creator_links_overview(records: list, groups: list[list[str]], sightings: Op
             "screen_candidates": creator_sighting_candidates(records, groups, sightings)}
 
 
+# =======================================================================
+# 更新版の検出（同じ作成者が出し直したペイント）
+# =======================================================================
+# 同じ作成者のペイントのうち、同じ題名、または中身が近い（類似候補「ペイントの中身が近い」と同じ決まり）物を
+# 1 つの組にし、取得日時が一番新しい物を「これが最新」、ほかを「更新版あり」（古い版）とします。
+# 別のペイントを誤って更新版にしないための決まり：
+#   (1) 同じ車種（Car ID）だけ。違う車種は組にしません。
+#   (2) 作成者が同じ（作成者のまとめの代表名で比べる）。作成者名が無い物は組にしません。
+#   (3) 題名は、全角・半角と大文字・小文字・空白・記号をそろえて比べ、2 文字以上の時だけ使います。
+#   (4) 中身がまったく同じ（fingerprint が同じ）物どうしは、更新ではなく再ダウンロードなので、それだけでは組にしません。
+#   (5) 一番新しい取得日時が、中身の違う 2 件で同じなら、どちらが新しいか決められないので組にしません。
+#   (6) 一番新しく取得した物より、FH6 のアップロード日が新しい物が組にあるとき（古い版を後から取り直した）も、組にしません。
+# 自動で削除候補にはしません。レポートで、古い版をまとめて選んで判定できるようにするだけです。
+UPDATE_TITLE_MIN_LENGTH = 2
+
+
+def update_title_key(title: str) -> str:
+    folded = unicodedata.normalize("NFKC", str(title or "")).casefold()
+    key = "".join(ch for ch in folded if ch.isalnum())
+    return key if len(key) >= UPDATE_TITLE_MIN_LENGTH else ""
+
+
+def build_update_versions(records: list, content_groups: Iterable[Iterable] = (),
+                          creator_of: Optional[Callable] = None) -> dict[str, dict]:
+    """更新版の組を作ります。戻り値は {記録の鍵: {"group", "role"（latest・older）, "count", "latest_key",
+    "latest_acquired", "older_count", "reason"（title・content・title+content）}} です。"""
+    creator_of = creator_of or (lambda record: getattr(record, "creator_representative", "") or record.creator or "")
+    keys = [record.ui_key or record.fingerprint for record in records]
+    index_of = {id(record): index for index, record in enumerate(records)}
+    parent = list(range(len(records)))
+    reasons: dict[int, set[str]] = {}
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    def bucket(record) -> tuple:
+        return (record.car_id, creator_of(record))
+
+    def join(a: int, b: int, reason: str) -> None:
+        first, second = records[a], records[b]
+        if bucket(first) != bucket(second) or not bucket(first)[1] or first.fingerprint == second.fingerprint:
+            return
+        root_a, root_b = find(a), find(b)
+        if root_a != root_b:
+            parent[root_b] = root_a
+        reasons.setdefault(a, set()).add(reason)
+        reasons.setdefault(b, set()).add(reason)
+
+    by_title: dict[tuple, list[int]] = {}
+    for index, record in enumerate(records):
+        title = update_title_key(record.title)
+        if title:
+            by_title.setdefault((*bucket(record), title), []).append(index)
+    for members in by_title.values():
+        for other in members[1:]:
+            join(members[0], other, "title")
+    for group in content_groups:
+        members = [index_of[id(record)] for record in group if id(record) in index_of]
+        for position, first in enumerate(members):
+            for second in members[position + 1:]:
+                join(first, second, "content")
+
+    clusters: dict[int, list[int]] = {}
+    for index in range(len(records)):
+        if index in reasons:
+            clusters.setdefault(find(index), []).append(index)
+    result: dict[str, dict] = {}
+    for members in clusters.values():
+        fingerprints = {records[index].fingerprint for index in members}
+        if len(fingerprints) < 2:
+            continue
+        newest = max(members, key=lambda index: str(records[index].timestamp_raw or ""))
+        newest_time = str(records[newest].timestamp_raw or "")
+        if not newest_time:
+            continue
+        latest_fingerprint = records[newest].fingerprint
+        if any(str(records[index].timestamp_raw or "") == newest_time and records[index].fingerprint != latest_fingerprint
+               for index in members):
+            continue
+        newest_upload = str(records[newest].fh6_date_raw or "")
+        if newest_upload and any(str(records[index].fh6_date_raw or "") > newest_upload for index in members):
+            continue
+        group_id = hashlib.sha1(("update:" + ":".join(sorted(keys[index] for index in members))).encode("utf-8")).hexdigest()[:12]
+        older = [index for index in members if records[index].fingerprint != latest_fingerprint]
+        group_reasons = set().union(*(reasons[index] for index in members))
+        reason = "title+content" if group_reasons == {"title", "content"} else next(iter(group_reasons))
+        for index in members:
+            result[keys[index]] = {
+                "group": group_id,
+                "role": "older" if records[index].fingerprint != latest_fingerprint else "latest",
+                "count": len(members),
+                "latest_key": keys[newest],
+                "latest_acquired": str(records[newest].timestamp_local_guess or ""),
+                "older_count": len(older),
+                "reason": reason,
+            }
+    return result
+
+
 def _report_groups_marker() -> str:
     """レポートの HTML で、車種ごとの欠片を差し込む場所の印を作ります。
 
@@ -5532,6 +5634,11 @@ def write_report(
                     similar_score_by_key.pop(member_key, None)
                     similar_score_range_by_key.pop(member_key, None)
 
+    # 更新版（同じ作成者が出し直したペイント）。中身の近さは、上で作った「中身が近い」の組を使います。
+    update_by_key = build_update_versions(
+        records, [members for group_key, members in similarity_groups.items() if group_key[0] == "content"], creator_of,
+    )
+
     # 現在スナップショット内で同一fingerprintが複数スロットに存在するものを、
     # 「再DL完全一致」として通常の類似候補とは別軸でも識別します。
     exact_duplicate_counts_by_fingerprint: dict[str, int] = {}
@@ -5728,6 +5835,20 @@ def write_report(
             similar_score_low, similar_score_high = similar_score_range_by_key.get(record_key, (0, 0))
             exact_duplicate_count = exact_duplicate_count_by_key.get(record_key, 0)
             exact_duplicate_group = exact_duplicate_group_by_key.get(record_key, "")
+            update_info = update_by_key.get(record_key) or {}
+            update_role = str(update_info.get("role") or "")
+            if update_role == "older":
+                update_title = "同じ作成者の新しい版があります（" + str(update_info.get("latest_acquired") or "—") + "に取得）"
+                update_badge_html = (
+                    f'<span class="pill update-older" title="{html.escape(update_title)}">更新版あり</span>'
+                )
+            elif update_role == "latest":
+                update_title = "同じ作成者の古い版が " + str(update_info.get("older_count", 0)) + " 件あります"
+                update_badge_html = (
+                    f'<span class="pill update-latest" title="{html.escape(update_title)}">これが最新</span>'
+                )
+            else:
+                update_badge_html = ""
             preview_uri = preview_launch_uris.get(record_key, "")
             preview_link_html = ""
             if preview_uri:
@@ -5833,6 +5954,9 @@ def write_report(
          data-exact-duplicate="{1 if exact_duplicate_count >= 2 else 0}"
          data-exact-duplicate-count="{exact_duplicate_count}"
          data-exact-duplicate-group="{html.escape(exact_duplicate_group)}"
+         data-update-group="{html.escape(str(update_info.get("group") or ""))}"
+         data-update-role="{html.escape(update_role)}"
+         data-update-reason="{html.escape(str(update_info.get("reason") or ""))}"
          data-preview-3d="{1 if preview_uri else 0}"
          data-preview-uri="{html.escape(preview_uri, quote=True)}"
          data-is-new="0"
@@ -5854,6 +5978,7 @@ def write_report(
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
         {f'<button class="pill exact-duplicate open-exact-duplicate" type="button" title="再DL重複グループを比較して残す1件を選択">再DL重複 {exact_duplicate_count}件</button>' if exact_duplicate_count >= 2 else ''}
         {f'<button class="pill similar compare-similar" type="button" title="{html.escape(similar_badge_title)}">{html.escape(similar_badge_text)}</button>' if similar_count >= 2 else ''}
+        {update_badge_html}
         {dup}
       </span>
     </div>
@@ -9882,6 +10007,16 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-normal-upload-date-row {
   background:color-mix(in srgb, #b45309 15%, Canvas);
   font-weight:800;
 }}
+/* 更新版（同じ作成者が出し直したペイント）。古い版は灰色、最新は緑 */
+.pill.update-older {{
+  border-color:color-mix(in srgb, #64748b 55%, transparent);
+  background:color-mix(in srgb, #64748b 14%, Canvas);
+}}
+.pill.update-latest {{
+  border-color:color-mix(in srgb, #15803d 50%, transparent);
+  background:color-mix(in srgb, #15803d 13%, Canvas);
+  font-weight:750;
+}}
 
 /* =======================================================================
    v0.4.56-r14 — モーダルのキーボードフォーカス管理
@@ -12037,6 +12172,7 @@ body.dark-theme .creator-color-palette {{
           <button id="similarImageOnly" type="button" title="サムネイル完全一致の類似候補だけを表示">画像一致のみ</button>
           <button id="similarContentOnly" type="button" title="ペイントの中身が近い類似候補だけを表示">中身が近いのみ</button>
           <button id="exactDuplicateOnly" type="button" title="現在のFH6に同一内容で複数スロット存在する再ダウンロード重複だけを表示">再DL重複のみ</button>
+          <button id="updateOnly" type="button" title="同じ作成者が出し直したペイント（同じ題名か中身が近く、同じ車種）の組だけを表示">更新版の組のみ</button>
           <button id="favoriteOnly" type="button">お気に入りのみ</button>
           <button id="reviewOnly" type="button">後で確認のみ</button>
         </div>
@@ -12068,6 +12204,7 @@ body.dark-theme .creator-color-palette {{
             <button id="bulkKeep" type="button">選択→残す</button>
             <button id="bulkDelete" type="button">選択→削除候補</button>
             <button id="bulkUndecided" type="button">選択→未決定</button>
+            <button id="bulkOlderVersions" type="button" title="表示中のカードのうち「更新版あり」（古い版）だけを削除候補にします。元に戻すで戻せます">表示中の古い版→削除候補</button>
           </div>
         </section>
 
@@ -13461,6 +13598,7 @@ const sortOrder = document.getElementById("sortOrder");
 let similarOnlyMode = false;
 let similarKindMode = "all";
 let exactDuplicateOnlyMode = false;
+let updateOnlyMode = false;
 const SIMILAR_KIND_LABELS = Object.freeze({{
   all:"すべて",
   image:"画像一致",
@@ -13670,6 +13808,7 @@ function clearCriteriaForVehicleFocus() {{
   similarOnlyMode = false;
   similarKindMode = "all";
   exactDuplicateOnlyMode = false;
+  updateOnlyMode = false;
   newOnlyMode = false;
   favoriteOnlyMode = false;
   reviewOnlyMode = false;
@@ -16469,6 +16608,7 @@ function buildCardCriteriaContext(overrides = {{}}) {{
     similarOnly: Boolean(pick("similarOnly", similarOnlyMode)),
     similarKind: normalizeSimilarKind(pick("similarKind", similarKindMode)),
     exactDuplicateOnly: Boolean(pick("exactDuplicateOnly", exactDuplicateOnlyMode)),
+    updateOnly: Boolean(pick("updateOnly", updateOnlyMode)),
     newOnly: Boolean(pick("newOnly", newOnlyMode)),
     favoriteOnly: Boolean(pick("favoriteOnly", favoriteOnlyMode)),
     reviewOnly: Boolean(pick("reviewOnly", reviewOnlyMode)),
@@ -16481,7 +16621,7 @@ function cardMatchesCriteria(card, overrides = {{}}, criteria = null) {{
   const ctx = criteria || buildCardCriteriaContext(overrides);
   const {{
     parsedQuery, decisions, progressStates, vehicles, makes, years, creators, paintCountValues,
-    vinylMin, vinylMax, tagValues, tagMode, similarOnly, similarKind, exactDuplicateOnly,
+    vinylMin, vinylMax, tagValues, tagMode, similarOnly, similarKind, exactDuplicateOnly, updateOnly,
     newOnly, favoriteOnly, reviewOnly, selectedOnly
   }} = ctx;
 
@@ -16541,6 +16681,7 @@ function cardMatchesCriteria(card, overrides = {{}}, criteria = null) {{
     if (similarKind !== "all" && String(card.dataset.similarKind || "") !== similarKind) return false;
   }}
   if (exactDuplicateOnly && card.dataset.exactDuplicate !== "1") return false;
+  if (updateOnly && !card.dataset.updateRole) return false;
   if (newOnly && card.dataset.isNew !== "1") return false;
   if (favoriteOnly && !meta.favorite) return false;
   if (reviewOnly && !meta.reviewLater) return false;
@@ -16673,6 +16814,8 @@ function updateDynamicFilterCounts() {{
   const exactDuplicateCards = baseWithoutExactDuplicate.filter(c => c.dataset.exactDuplicate === "1");
   const exactDuplicateCount = exactDuplicateCards.length;
   const exactDuplicateGroups = new Set(exactDuplicateCards.map(c => String(c.dataset.exactDuplicateGroup || "")).filter(Boolean)).size;
+  const updateCards = matchingCards({{updateOnly:false}}).filter(c => Boolean(c.dataset.updateRole));
+  const updateGroups = new Set(updateCards.map(c => String(c.dataset.updateGroup || "")).filter(Boolean)).size;
   const baseWithoutSelected = matchingCards({{selectedOnly:false}});
   const selectedCount = baseWithoutSelected.filter(c => selectedKeys.has(c.dataset.key)).length;
 
@@ -16683,6 +16826,14 @@ function updateDynamicFilterCounts() {{
   document.getElementById("similarImageOnly").textContent = `画像一致のみ (${{similarImageCount}}件)`;
   document.getElementById("similarContentOnly").textContent = `中身が近いのみ (${{similarContentCount}}件)`;
   document.getElementById("exactDuplicateOnly").textContent = `再DL重複のみ (${{exactDuplicateGroups}}組 / ${{exactDuplicateCount}}件)`;
+  const updateButton = document.getElementById("updateOnly");
+  if (updateButton) updateButton.textContent = `更新版の組のみ (${{updateGroups}}組 / ${{updateCards.length}}件)`;
+  const olderButton = document.getElementById("bulkOlderVersions");
+  if (olderButton) {{
+    const olderVisible = cards.filter(c => !c.classList.contains("hidden") && c.dataset.updateRole === "older").length;
+    olderButton.textContent = `表示中の古い版${{olderVisible}}件→削除候補`;
+    olderButton.disabled = olderVisible === 0;
+  }}
   const exactStatValue = document.getElementById("statExactDuplicate");
   if (exactStatValue) exactStatValue.textContent = `${{exactDuplicateGroups}}組`;
   document.getElementById("selectedOnly").textContent = `選択中のみ (${{selectedCount}}件)`;
@@ -16817,6 +16968,9 @@ function updateSimilarityFilterUi() {{
   const exactButton = document.getElementById("exactDuplicateOnly");
   exactButton?.classList.toggle("active", exactDuplicateOnlyMode);
   exactButton?.setAttribute("aria-pressed", exactDuplicateOnlyMode ? "true" : "false");
+  const updateOnlyButton = document.getElementById("updateOnly");
+  updateOnlyButton?.classList.toggle("active", updateOnlyMode);
+  updateOnlyButton?.setAttribute("aria-pressed", updateOnlyMode ? "true" : "false");
   const exactStat = document.getElementById("exactDuplicateStatAction");
   exactStat?.classList.toggle("active", exactDuplicateOnlyMode);
   exactStat?.setAttribute("aria-pressed", exactDuplicateOnlyMode ? "true" : "false");
@@ -17101,6 +17255,7 @@ document.getElementById("deleteReview").addEventListener("click", () => {{
   similarOnlyMode = false;
   similarKindMode = "all";
   exactDuplicateOnlyMode = false;
+  updateOnlyMode = false;
   newOnlyMode = false;
   setFilterValues(tagFilter, []);
   document.getElementById("similarOnly").classList.remove("active");
@@ -17137,6 +17292,29 @@ function toggleExactDuplicateOnlyFilter() {{
   exactDuplicateOnlyMode = !exactDuplicateOnlyMode;
   applyAndPersist();
 }}
+function toggleUpdateOnlyFilter() {{
+  updateOnlyMode = !updateOnlyMode;
+  applyAndPersist();
+}}
+// 表示中の「更新版あり」（古い版）だけを削除候補にする（元に戻すで戻せる。選択は変えない）
+function markVisibleOlderVersionsForDelete() {{
+  const older = cards.filter(card => !card.classList.contains("hidden") && card.dataset.updateRole === "older");
+  if (!older.length) {{
+    alert("表示中のカードに「更新版あり」（古い版）がありません。");
+    return;
+  }}
+  if (!confirm(`表示中の古い版 ${{older.length}}件を削除候補にしますか？\n（Organizer の判定だけです。FH6 のペイントは消えません）`)) return;
+  const items = [];
+  older.forEach(card => {{
+    const previous = getState(card);
+    if (previous !== "delete") items.push({{type:"state", key:card.dataset.key, previous}});
+    storageSet(stateKey(card), "delete");
+    paintState(card);
+  }});
+  if (items.length) pushUndo({{type:"bulk", items, label:`表示中の古い版${{older.length}}件→削除候補`}});
+  applyFilters();
+  saveUiState();
+}}
 function toggleNewOnlyFilter() {{
   newOnlyMode = !newOnlyMode;
   applyAndPersist();
@@ -17156,6 +17334,8 @@ document.getElementById("similarImageOnly")?.addEventListener("click", () => tog
 document.getElementById("similarContentOnly")?.addEventListener("click", () => toggleSimilarKindFilter("content"));
 document.getElementById("similarStatAction")?.addEventListener("click", toggleSimilarStatFilter);
 document.getElementById("exactDuplicateOnly")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
+document.getElementById("updateOnly")?.addEventListener("click", toggleUpdateOnlyFilter);
+document.getElementById("bulkOlderVersions")?.addEventListener("click", markVisibleOlderVersionsForDelete);
 document.getElementById("exactDuplicateStatAction")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
 document.getElementById("newOnly").addEventListener("click", toggleNewOnlyFilter);
 document.getElementById("newStatAction")?.addEventListener("click", toggleNewOnlyFilter);
@@ -19385,6 +19565,7 @@ document.getElementById("clearFilters").addEventListener("click", () => {{
   similarOnlyMode = false;
   similarKindMode = "all";
   exactDuplicateOnlyMode = false;
+  updateOnlyMode = false;
   newOnlyMode = false;
   favoriteOnlyMode = false;
   reviewOnlyMode = false;
@@ -20157,6 +20338,7 @@ function currentUiState() {{
     similarOnly: similarOnlyMode,
     similarKind: similarKindMode,
     exactDuplicateOnly: exactDuplicateOnlyMode,
+    updateOnly: updateOnlyMode,
     newOnly: newOnlyMode,
     favoriteOnly: favoriteOnlyMode,
     reviewOnly: reviewOnlyMode,
@@ -20214,6 +20396,7 @@ function applyFilterState(state) {{
   similarOnlyMode = Boolean(state.similarOnly);
   similarKindMode = similarOnlyMode ? normalizeSimilarKind(state.similarKind) : "all";
   exactDuplicateOnlyMode = Boolean(state.exactDuplicateOnly);
+  updateOnlyMode = Boolean(state.updateOnly);
   newOnlyMode = Boolean(state.newOnly);
   favoriteOnlyMode = Boolean(state.favoriteOnly);
   reviewOnlyMode = Boolean(state.reviewOnly);
@@ -20351,6 +20534,7 @@ function renderActiveFilterChips() {{
     () => {{similarOnlyMode=false; similarKindMode="all";}}
   );
   if (exactDuplicateOnlyMode) add("再DL重複のみ", () => {{exactDuplicateOnlyMode=false;}});
+  if (updateOnlyMode) add("更新版の組のみ", () => {{updateOnlyMode=false;}});
   if (favoriteOnlyMode) add("お気に入りのみ", () => {{favoriteOnlyMode=false;}});
   if (reviewOnlyMode) add("後で確認のみ", () => {{reviewOnlyMode=false;}});
   if (selectedOnlyMode) add("選択中のみ", () => {{selectedOnlyMode=false;}});
@@ -20386,6 +20570,7 @@ function updateMobileFilterSummary() {{
   if (selectedFilterValues(tagFilter).length > 1) parts.push(`タグ: ${{tagMatchMode.toUpperCase()}}`);
   if (similarOnlyMode) parts.push(similarKindMode === "all" ? "類似候補のみ" : `類似:${{SIMILAR_KIND_LABELS[similarKindMode]}}`);
   if (exactDuplicateOnlyMode) parts.push("再DL重複のみ");
+  if (updateOnlyMode) parts.push("更新版の組のみ");
   if (favoriteOnlyMode) parts.push("お気に入りのみ");
   if (reviewOnlyMode) parts.push("後で確認のみ");
   if (selectedOnlyMode) parts.push("選択中のみ");
