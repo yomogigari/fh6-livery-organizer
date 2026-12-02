@@ -226,6 +226,29 @@ class OrganizerIntegrationUiTests(unittest.TestCase):
                 self.assertIn(key, en.STRINGS if hasattr(en, "STRINGS") else en.TEXT)
 
 
+class OrganizerTextWrapTests(unittest.TestCase):
+    """窓の説明の文：日本語の文を字の間で折り返し、英数字の続きと禁則を守る（2026-12-02）。"""
+
+    def test_japanese_wraps_between_characters_not_before_space(self) -> None:
+        text = "★が代表名です（FH6 の画面で読んだ今の名前、無ければ取得日時が一番新しい名前）。"
+        lines = organizer.wrap_text_lines(text, len, 12).split("\n")
+        self.assertEqual("".join(lines).replace(" ", ""), text.replace(" ", ""))
+        self.assertTrue(all(len(line) <= 13 for line in lines), lines)
+        # 1 行目は幅いっぱいまで使い、「（FH6」の前の空白で早く切らない
+        self.assertGreaterEqual(len(lines[0]), 11)
+
+    def test_words_and_numbers_stay_whole_and_kinsoku(self) -> None:
+        lines = organizer.wrap_text_lines("Navigator Bridge が FH6 で移動したときに、画面の名前を読みます。", len, 10).split("\n")
+        self.assertIn("Navigator", lines[0])
+        self.assertFalse(any(line.startswith(("、", "。", "）")) for line in lines), lines)
+        self.assertFalse(any(line.endswith(("（", "「")) for line in lines), lines)
+        joined = " ".join(lines)
+        self.assertIn("FH6", joined)
+
+    def test_keeps_existing_newlines_and_short_text(self) -> None:
+        self.assertEqual(organizer.wrap_text_lines("短い文\n次の行", len, 40), "短い文\n次の行")
+
+
 class OrganizerIntegrationPathWrapTests(unittest.TestCase):
     """連携の窓の場所の表示：区切りの後ろで改行し、名前の途中で切らない（2026-11-22）。"""
 

@@ -2375,6 +2375,46 @@ def wrap_path_lines(text: object, measure, width: int) -> str:
     lines.append(current)
     return "\n".join(lines)
 
+# 行の頭に来てはいけない字・行の終わりに来てはいけない字（日本語の禁則。表示の文ではないので、字の番号で持つ）
+_WRAP_NO_LINE_START = {chr(code) for code in (
+    0x3001, 0x3002, 0xFF0C, 0xFF0E, 0x30FB, 0xFF1A, 0xFF1B, 0xFF1F, 0xFF01, 0x30FC, 0x2026, 0xFF09, 0x300D, 0x300F, 0x3011, 0x3015, 0xFF3D, 0xFF5D, 0x3009, 0x300B, 0x3041, 0x3043, 0x3045, 0x3047, 0x3049, 0x3063, 0x3083, 0x3085, 0x3087, 0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9, 0x30C3, 0x30E3, 0x30E5, 0x30E7, 0x0029, 0x005D, 0x007D, 0x002C, 0x002E, 0x003A, 0x003B, 0x003F, 0x0021, 0x0025,
+)}
+_WRAP_NO_LINE_END = {chr(code) for code in (
+    0xFF08, 0x300C, 0x300E, 0x3010, 0x3014, 0xFF3B, 0xFF5B, 0x3008, 0x300A, 0x0028, 0x005B, 0x007B,
+)}
+
+
+def wrap_text_lines(text: object, measure, width: int) -> str:
+    """文を、どの行も幅 width に収まるように改行します（日本語の文の途中でも折り返す。2026-12-02）。
+
+    Tk のラベルは空白の所でしか折り返さないため、日本語の文は「（FH6」のように、半角の空白の前で
+    不自然に切れます。英数字の続き（単語・数）は途中で切らず、日本語は字の間で切り、句読点や閉じ括弧を
+    行の頭に置きません。元の改行はそのまま残します。measure は文字列の幅を返す関数です（窓では Tk の字の
+    measure、試験では len）。
+    """
+    out: list[str] = []
+    for paragraph in str(text).split("\n"):
+        tokens = re.findall(r"[A-Za-z0-9_@#%&+\-.'/]+|\s+|.", paragraph)
+        line = ""
+        for token in tokens:
+            if not line and token.isspace():
+                continue
+            if line and measure(line + token) > width:
+                # 行の頭に来てはいけない字は、前の行に付ける
+                if token[0] in _WRAP_NO_LINE_START:
+                    line += token
+                    continue
+                carry = ""
+                while line and line[-1] in _WRAP_NO_LINE_END:
+                    carry = line[-1] + carry
+                    line = line[:-1]
+                out.append(line.rstrip())
+                line = carry + ("" if token.isspace() else token)
+            else:
+                line += token
+        out.append(line.rstrip())
+    return "\n".join(out)
+
 
 def native_path_text(value: object) -> str:
     """表示用の円サイン区切りをWindows本来のバックスラッシュへ戻します。"""
@@ -21543,9 +21583,18 @@ class App:
             pass
         outer = ttk.Frame(win, padding=14)
         outer.pack(fill="both", expand=True)
+
+        def wrapped(text: str, style: str, width: int) -> str:
+            # 日本語の文が半角の空白の前で切れないよう、字の幅を測って先に改行しておく
+            try:
+                font = tkfont.Font(root=win, font=ttk.Style(win).lookup(style, "font") or "TkDefaultFont")
+                return wrap_text_lines(text, font.measure, width)
+            except Exception:
+                return text
+
         ttk.Label(outer, text=tr("creator_links.title"),
                   font=(GUI_FONT_FAMILY, GUI_HEADING_FONT_SIZE, "bold")).pack(anchor="w")
-        ttk.Label(outer, text=tr("creator_links.intro"), wraplength=900, justify="left").pack(anchor="w", pady=(3, 6))
+        ttk.Label(outer, text=wrapped(tr("creator_links.intro"), "TLabel", 900), wraplength=900, justify="left").pack(anchor="w", pady=(3, 6))
         status_var = tk.StringVar(value=tr("creator_links.loading"))
         ttk.Label(outer, textvariable=status_var, style="Muted.TLabel", wraplength=900,
                   justify="left").pack(anchor="w", pady=(0, 8))
@@ -21581,7 +21630,8 @@ class App:
         left_buttons.grid(row=2, column=0, sticky="ew", padx=(0, 10), pady=(6, 10))
         link_button = ttk.Button(left_buttons, text=tr("creator_links.link_selected"))
         link_button.pack(side="left")
-        ttk.Label(left_buttons, text=tr("creator_links.link_hint"), style="Muted.TLabel", wraplength=300,
+        ttk.Label(left_buttons, text=wrapped(tr("creator_links.link_hint"), "Muted.TLabel", 300),
+                  style="Muted.TLabel", wraplength=300,
                   justify="left").pack(side="left", padx=(8, 0))
 
         # 右：結び付けた作成者（名前を選んで外す）
@@ -21593,7 +21643,8 @@ class App:
         right_buttons.grid(row=2, column=1, sticky="ew", pady=(6, 10))
         unlink_button = ttk.Button(right_buttons, text=tr("creator_links.unlink_selected"))
         unlink_button.pack(side="left")
-        ttk.Label(right_buttons, text=tr("creator_links.representative_note"), style="Muted.TLabel",
+        ttk.Label(right_buttons, text=wrapped(tr("creator_links.representative_note"), "Muted.TLabel", 300),
+                  style="Muted.TLabel",
                   wraplength=300, justify="left").pack(side="left", padx=(8, 0))
 
         # 下：同じ作成者かもしれない候補
@@ -21601,7 +21652,8 @@ class App:
         candidates_head.grid(row=3, column=0, columnspan=2, sticky="new")
         ttk.Label(candidates_head, text=tr("creator_links.candidates"),
                   font=(GUI_FONT_FAMILY, GUI_FONT_SIZE, "bold")).pack(anchor="w")
-        ttk.Label(candidates_head, text=tr("creator_links.candidates_note"), style="Muted.TLabel", wraplength=900,
+        ttk.Label(candidates_head, text=wrapped(tr("creator_links.candidates_note"), "Muted.TLabel", 900),
+                  style="Muted.TLabel", wraplength=900,
                   justify="left").pack(anchor="w", pady=(0, 4))
         candidates_frame, candidates_box = list_box(candidates_head, 6, "browse")
         candidates_box.configure(width=110)
@@ -21613,7 +21665,8 @@ class App:
 
         bottom = ttk.Frame(outer)
         bottom.pack(fill="x", pady=(12, 0))
-        ttk.Label(bottom, text=tr("creator_links.saved_note", path=display_path_text(settings_path())),
+        ttk.Label(bottom, text=wrapped(tr("creator_links.saved_note", path=display_path_text(settings_path())),
+                                       "Muted.TLabel", 700),
                   style="Muted.TLabel", wraplength=700, justify="left").pack(side="left")
         ttk.Button(bottom, text=tr("button.close"), command=win.destroy).pack(side="right")
 

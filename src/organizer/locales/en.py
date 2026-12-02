@@ -28,7 +28,7 @@ STRINGS = {
     "button.integration": "Integration…",
     "button.creator_links": "Creator links…",
     "creator_links.title": "Creator Links",
-    "creator_links.intro": "When a creator changes their name, paints you downloaded earlier keep the old name. Link the names of the same person to count them as one creator in the report's creator list, filters, and search; cards show \"Representative (formerly: …)\". The representative name is chosen automatically from the paint acquired most recently. The original creator names are kept.",
+    "creator_links.intro": "When a creator changes their name, paints you downloaded earlier keep the old name. Link the names of the same person to count them as one creator in the report's creator list, filters, and search; cards show \"Representative (formerly: …)\". The representative name is chosen automatically: the current name Navigator Bridge read on the FH6 screen if there is one, otherwise the creator name of the paint acquired most recently. The original creator names are kept.",
     "creator_links.loading": "Reading paints in the save folder (GameSave is read only)…",
     "creator_links.loaded": "Read {creators} creators and {paints} paints.",
     "creator_links.load_failed": "Could not read the paints: {error}",
