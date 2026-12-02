@@ -4992,6 +4992,69 @@ def creator_link_candidates(records: list, groups: list[list[str]], *, limit: in
     return result[:limit]
 
 
+# Navigator Bridge が、FH6 の画面の枠で読んだ作成者の名前（今のゲーマータグ）と、header の名前の違いの記録。
+# 移動の設定（navigator-bridge-settings.json）と同じフォルダーにあり、Organizer は読むだけです。
+#   {"version": 1, "sightings": [{"header": 名前, "screen": 名前, "count": 読んだ回数, "first_seen", "last_seen", ...}]}
+# 文字の読み違いを候補にしないため、同じ組を CREATOR_SIGHTING_MIN_COUNT 回以上読んだ物だけを候補に出します
+# （読み違いに見える組は、Bridge が数えません）。自動では結び付けません。
+CREATOR_SIGHTINGS_FILE = "navigator-bridge-creator-sightings.json"
+CREATOR_SIGHTINGS_VERSION = 1
+CREATOR_SIGHTING_MIN_COUNT = 2
+
+
+def creator_sightings_path() -> Path:
+    return navigator_shared_settings_path().with_name(CREATOR_SIGHTINGS_FILE)
+
+
+def load_creator_sightings(path: Optional[Path] = None) -> list[dict]:
+    """Bridge の作成者の名前の記録を読みます。無い・読めない・知らない版は空にします。"""
+    path = path or creator_sightings_path()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return []
+    if not isinstance(raw, dict) or raw.get("version") != CREATOR_SIGHTINGS_VERSION:
+        return []
+    items = raw.get("sightings")
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def creator_sighting_candidates(records: list, groups: list[list[str]], sightings: Optional[list[dict]] = None,
+                                *, min_count: int = CREATOR_SIGHTING_MIN_COUNT) -> list[dict]:
+    """「header の名前 → FH6 の画面の名前」の候補（同じ作成者かもしれない組）を返します。
+
+    header の名前が今の保存領域のペイントにあり、同じ組を min_count 回以上読み、まだ結び付けていない物だけです。
+    戻り値は {"names": (header の名前, 画面の名前), "count", "last_seen", "screen_known"（画面の名前のペイントもある）}
+    の並びで、読んだ回数の多い順です。
+    """
+    if sightings is None:
+        sightings = load_creator_sightings()
+    present = {str(getattr(record, "creator", "") or "") for record in records}
+    linked: dict[str, int] = {}
+    for index, group in enumerate(groups):
+        for name in group:
+            linked[name] = index
+    found: dict[tuple[str, str], dict] = {}
+    for item in sightings:
+        header, screen = item.get("header"), item.get("screen")
+        if not isinstance(header, str) or not isinstance(screen, str) or not header.strip() or not screen.strip():
+            continue
+        try:
+            count = int(item.get("count") or 0)
+        except (TypeError, ValueError):
+            continue
+        if count < min_count or header not in present or header.casefold() == screen.casefold():
+            continue
+        if header in linked and linked.get(screen) == linked[header]:
+            continue
+        key = (header, screen)
+        entry = found.setdefault(key, {"names": key, "count": 0, "last_seen": "", "screen_known": screen in present})
+        entry["count"] += count
+        entry["last_seen"] = max(entry["last_seen"], str(item.get("last_seen") or ""))
+    return sorted(found.values(), key=lambda value: (-value["count"], value["names"][0].casefold(),
+                                                      value["names"][1].casefold()))
+
+
 def apply_creator_links(records: Iterable, groups: list[list[str]]) -> dict[str, str]:
     """記録に代表名（creator_representative）と、同じ人の名前の一覧（creator_aliases）を入れます。"""
     records = list(records)
@@ -5011,13 +5074,14 @@ def apply_creator_links(records: Iterable, groups: list[list[str]]) -> dict[str,
     return representatives
 
 
-def creator_links_overview(records: list, groups: list[list[str]]) -> dict:
+def creator_links_overview(records: list, groups: list[list[str]], sightings: Optional[list[dict]] = None) -> dict:
     """作成者のまとめの画面に出す一覧を作ります（窓を使わない部分。試験から呼べるようにしています）。
 
     戻り値：
       creators：[{name, count, latest, representative}]（ペイントの多い順）
       links：[{representative, names: [{name, count, latest}]}]（結び付けた組。ペイントが無い名前は count 0）
       candidates：creator_link_candidates の戻り値
+      screen_candidates：creator_sighting_candidates の戻り値（Bridge が FH6 の画面で読んだ名前）
     latest は、その名前のペイントの取得日時（timestamp_local_guess）の一番新しい物です。
     """
     representatives = creator_representatives(records, groups)
@@ -5050,7 +5114,8 @@ def creator_links_overview(records: list, groups: list[list[str]]) -> dict:
             ],
         })
     links.sort(key=lambda item: (item["representative"].casefold(), item["representative"]))
-    return {"creators": creators, "links": links, "candidates": creator_link_candidates(records, groups)}
+    return {"creators": creators, "links": links, "candidates": creator_link_candidates(records, groups),
+            "screen_candidates": creator_sighting_candidates(records, groups, sightings)}
 
 
 def _report_groups_marker() -> str:
@@ -21376,7 +21441,14 @@ class App:
                 state["link_rows"].append(None)
             candidates_box.delete(0, "end")
             state["candidate_rows"] = []
-            for candidate in overview["candidates"]:
+            # Bridge が FH6 の画面で読んだ今の名前（header の名前 → 画面の名前）を先に出す
+            for candidate in overview.get("screen_candidates") or []:
+                header, screen = candidate["names"]
+                candidates_box.insert("end", tr(
+                    "creator_links.screen_candidate_row", header=header, screen=screen, count=candidate["count"],
+                    last_seen=(candidate["last_seen"] or "—").replace("T", " "),
+                ))
+                state["candidate_rows"].append(candidate["names"])
                 first, second = candidate["names"]
                 example = " / ".join(f"{a or '—'} ⇔ {b or '—'}" for a, b in candidate["examples"][:1])
                 candidates_box.insert("end", tr(
@@ -21387,12 +21459,13 @@ class App:
                     example=example,
                 ))
                 state["candidate_rows"].append(candidate["names"])
-            if not overview["candidates"]:
+            if not overview["candidates"] and not overview.get("screen_candidates"):
                 candidates_box.insert("end", tr("creator_links.no_candidates"))
                 state["candidate_rows"].append(None)
             link_button.configure(state="normal")
             unlink_button.configure(state="normal")
-            candidate_button.configure(state="normal" if overview["candidates"] else "disabled")
+            candidate_button.configure(
+                state="normal" if overview["candidates"] or overview.get("screen_candidates") else "disabled")
 
         def link_selected() -> None:
             names = [state["creator_rows"][index] for index in creators_box.curselection()
