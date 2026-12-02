@@ -12531,7 +12531,7 @@ body.dark-theme .creator-color-palette {{
     </div>
 
     <div id="helpOrganizePane" class="help-pane hidden" role="tabpanel" aria-labelledby="helpOrganizeTab">
-      <section class="help-section">
+      <section class="help-section help-section-wide">
         <h4>カードの見方と整理</h4>
         <p>
           各カードには、サムネイル、車両情報、タイトル、説明、作成者、アップロード日、取得日時、バイナル数などを表示します。
@@ -12585,7 +12585,7 @@ body.dark-theme .creator-color-palette {{
         </div>
       </section>
 
-      <section class="help-section">
+      <section class="help-section help-section-wide">
         <h4>選択・一括操作・Undo / Redo</h4>
         <p>
           カード左上のチェックは、一括操作の対象を選ぶために使います。
