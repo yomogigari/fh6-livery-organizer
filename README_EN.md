@@ -24,7 +24,7 @@ This repository and the release package contain three tools:
 ### Livery Organizer for FH6: creator links and speed
 
 - **Creator links** is added to the main window to treat a creator who changed their name as one person. Select the names of the same person in the creator list and link them; the report then counts them as one creator in the creator list, the creator count, filters, search (`c:` also matches the former names), and creator colors.
-- The representative name is chosen automatically: the creator name of the linked livery with the newest download time. Cards show "Representative (formerly: …)", and the original creator names are kept (CSV and Excel gain a last column, the representative creator).
+- The representative name is chosen automatically: the current name Navigator Bridge read on the FH6 screen if the group has one, otherwise the creator name of the linked livery with the newest download time. Cards show "Representative (formerly: …)", and the original creator names are kept (CSV and Excel gain a last column, the representative creator).
 - Under the similar candidate reason "similar paint content", pairs with different creators but close content are listed as **Possibly the same creator**. They are linked only when you choose to (never automatically).
 - Report generation is faster (the results are the same). With 999 liveries on the development PC: the Python version goes from about 81 to about 26 seconds without the cache and from about 14 to about 6 seconds with it, and the EXE's first run goes from about 53 to about 29 seconds.
 

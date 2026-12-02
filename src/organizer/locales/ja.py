@@ -49,7 +49,7 @@ STRINGS = {
     "creator_links.link_hint": "Ctrl・Shift を押しながら\n2 つ以上の名前を選びます。",
     "creator_links.links": "結び付けた作成者",
     "creator_links.unlink_selected": "選んだ名前を外す",
-    "creator_links.representative_note": "★が代表名です\n（取得日時が一番新しい名前）。",
+    "creator_links.representative_note": "★が代表名です\n（FH6 の画面で読んだ今の名前、無ければ取得日時が一番新しい名前）。",
     "creator_links.candidates": "同じ作成者かもしれない候補",
     "creator_links.candidates_note": "「→」の行は、Navigator Bridge が FH6 で移動したときに、画面の枠の作成者（今のゲーマータグ）が保存データの名前と違って読めた組です（2 回以上読んだ物だけ）。「⇔」の行は、ペイントの中身が近いのに作成者名が違う組です。他人の作品の再投稿や文字の読み違いも当たるため、自動では結び付けません。確かめてから結び付けてください。",
     "creator_links.link_candidate": "選んだ候補を結び付ける",

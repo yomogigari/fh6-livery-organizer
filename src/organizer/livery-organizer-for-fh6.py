@@ -4849,8 +4849,9 @@ def write_excel_report(
 # settings.json の creator_links：
 #   {"version": 1, "groups": [["名前A", "名前B"], ...]}
 # 名前は header の作成者名をそのまま（大文字・小文字も区別して）使います。重なる組は1つにつなぎます。
-# 代表名は自動で決めます：組の名前のうち、そのペイントの取得日時（Liveryフォルダー名の日時。
-# timestamp_raw、UTC）が一番新しい物の名前です。同じ日時なら名前の順（casefoldの小さい方）にします。
+# 代表名は自動で決めます：組の中に Navigator Bridge が FH6 の画面で読んだ名前があれば、それ（最後に読んだ物）です。
+# 無ければ、組の名前のうち、そのペイントの取得日時（Liveryフォルダー名の日時。timestamp_raw、UTC）が
+# 一番新しい物の名前です。同じ日時なら名前の順（casefoldの小さい方）にします。
 CREATOR_LINKS_SETTINGS_KEY = "creator_links"
 CREATOR_LINKS_VERSION = 1
 CREATOR_LINK_CANDIDATE_LIMIT = 50
@@ -4918,8 +4919,23 @@ def _creator_acquired_key(record) -> str:
     return raw if len(raw) == 14 and raw.isdigit() else ""
 
 
-def creator_representatives(records: Iterable, groups: list[list[str]]) -> dict[str, str]:
-    """結び付けた名前ごとの代表名です（その組のペイントが1件も無ければ、組の名前は入りません）。"""
+def creator_representatives(records: Iterable, groups: list[list[str]],
+                            sightings: Optional[list[dict]] = None) -> dict[str, str]:
+    """結び付けた名前ごとの代表名です（その組のペイントが1件も無ければ、組の名前は入りません）。
+
+    組の中に、Navigator Bridge が FH6 の画面で読んだ名前（記録の screen）があれば、それを代表名にします。
+    画面の名前は、FH6 がサーバーから受け取った今の名前なので、ペイントの取得日時より新しい情報です。
+    画面で読んだ名前が組に 2 つ以上あるときは、最後に読んだ物にします。
+    無ければ、その組のペイントのうち取得日時が一番新しい物の名前です。
+    """
+    if sightings is None:
+        sightings = load_creator_sightings()
+    screen_seen: dict[str, str] = {}
+    for item in sightings:
+        screen = item.get("screen")
+        if isinstance(screen, str) and screen.strip():
+            seen = str(item.get("last_seen") or "")
+            screen_seen[screen] = max(screen_seen.get(screen, ""), seen)
     group_of: dict[str, int] = {}
     for index, group in enumerate(groups):
         for name in group:
@@ -4939,6 +4955,11 @@ def creator_representatives(records: Iterable, groups: list[list[str]]) -> dict[
             best[index] = (acquired, (name.casefold(), name), name)
     result: dict[str, str] = {}
     for index, (_acquired, _order, representative) in best.items():
+        on_screen = [name for name in groups[index] if name in screen_seen]
+        if on_screen:
+            # 最後に読んだ物、同じなら名前の順で小さい物（max は同じ値のとき先の物を返す）
+            on_screen.sort(key=lambda name: (name.casefold(), name))
+            representative = max(on_screen, key=lambda name: screen_seen[name])
         for name in groups[index]:
             result[name] = representative
     return result
@@ -12748,7 +12769,7 @@ body.dark-theme .creator-color-palette {{
           <li><b>タグ・メモ</b>：任意の分類と自由記述です。どちらも検索対象になります。</li>
           <li><b>作成方法監査</b>：保存済みの C_livery から 5 項目の統計的特徴を確認し、条件に一致した項目数を <b>0/5～5/5</b> で表示します。監査スコアは作成方法の判定結果ではありません。次回以降は解析結果をキャッシュから読み込み、監査ロジックのバージョンが変わった場合は再計算します。</li>
           <li><b>作成者カラー</b>：作成者名の横にある色ボタンから設定します。同じ作成者名の全カードへ反映し、現在のペイントが 0 件になっても設定を保持します。</li>
-          <li><b>作成者のまとめ</b>：名前を変えた作成者は、Organizer の「作成者のまとめ」で名前を結び付けると、作成者の一覧・絞り込み・検索で 1 人として数えます。カードには代表名（取得日時が一番新しいペイントの作成者名）と旧名を出し、作成者カラーは代表名の色になります。CSV・Excel の最後の列に代表名を出します。</li>
+          <li><b>作成者のまとめ</b>：名前を変えた作成者は、Organizer の「作成者のまとめ」で名前を結び付けると、作成者の一覧・絞り込み・検索で 1 人として数えます。カードには代表名（Navigator Bridge が FH6 の画面で読んだ今の名前、無ければ取得日時が一番新しいペイントの作成者名）と旧名を出し、作成者カラーは代表名の色になります。CSV・Excel の最後の列に代表名を出します。</li>
         </ul>
         <div class="help-tip">
           <b>作成者カラー管理</b>：

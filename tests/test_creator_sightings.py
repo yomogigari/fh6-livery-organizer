@@ -40,6 +40,23 @@ class CreatorSightingTests(unittest.TestCase):
         self.assertEqual([item["names"] for item in found], [("OldName1", "NewName9")])
         self.assertEqual((found[0]["count"], found[0]["screen_known"]), (2, False))
 
+    def test_screen_name_becomes_representative(self):
+        records = [self.rec("OldName1", "20261101000000"), self.rec("MidName5", "20261120000000")]
+        groups = [["MidName5", "NewName9", "OldName1"]]
+        # 画面で読んだ記録が無ければ、取得日時の新しいペイントの名前
+        self.assertEqual(self.o.creator_representatives(records, groups, [])["OldName1"], "MidName5")
+        # 画面で読んだ名前（ペイントが無くても）を代表名にする
+        sightings = [self.sighting("OldName1", "NewName9", 2)]
+        reps = self.o.creator_representatives(records, groups, sightings)
+        self.assertEqual({reps[name] for name in groups[0]}, {"NewName9"})
+        # 画面の名前が 2 つあれば、最後に読んだ物
+        groups = [["MidName5", "NewName9", "OldName1", "Latest77"]]
+        sightings = [self.sighting("OldName1", "NewName9", 2, "2026-12-01T10:00:00"),
+                     self.sighting("MidName5", "Latest77", 2, "2026-12-02T09:00:00")]
+        self.assertEqual(self.o.creator_representatives(records, groups, sightings)["OldName1"], "Latest77")
+        # 組のペイントが 1 件も無ければ、今までどおり何もしない
+        self.assertEqual(self.o.creator_representatives([], groups, sightings), {})
+
     def test_linked_pairs_are_not_candidates(self):
         records = [self.rec("OldName1"), self.rec("NewName9")]
         sightings = [self.sighting("OldName1", "NewName9", 3)]
