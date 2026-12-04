@@ -247,9 +247,7 @@ STRINGS.update({
     "progress.cache.rebuild": "車両DBキャッシュ再構築: {reason}",
     "progress.cache.saved": "車両DBキャッシュ保存: {path}",
     "progress.cache.save_failed": "車両DBキャッシュ保存失敗: 次回は再度FH6本体を走査します。",
-    "progress.applied.paused": "適用Livery参照探索: 一時停止中（セーブデータ復号・構造解析の進展後に再検討）",
-    "progress.applied.files": "適用Livery参照探索: {files:,}ファイル",
-    "progress.applied.complete": "適用Livery参照探索完了: 適用 {applied} / 未検出 {not_found} / 不明 {unknown}",
+    "progress.applied.complete": "車に使用中のペイント: {applied}件 / 未使用 {not_found}件 / 不明 {unknown}件",
     "progress.livery.parse": "ペイントフォルダー解析: {current:,}/{total:,}件",
     "progress.livery.complete": "ペイント探索完了: {folders:,} folders → {paints:,}件のペイント / {vehicles:,}車種 / 完全一致再DL {duplicates:,}件を別表示",
 })

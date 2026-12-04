@@ -2845,178 +2845,106 @@ def extract_livery_reference_id(path: Path) -> tuple[str, list[str]]:
     return value.hex(), warnings
 
 
-def _preferred_containers_root(save_root: Path) -> Optional[Path]:
-    """
-    古い履歴スナップショットによって削除済み・適用済みLiveryを現行と誤認しないよう、
-    <...>/current/ContainersRootを優先します。currentがない場合だけ最大番号の
-    数値スナップショットへフォールバックします。
-    """
-    current_candidates: list[Path] = []
-    numeric_candidates: list[tuple[int, Path]] = []
-
-    for dirpath, dirnames, _ in os.walk(save_root):
-        for name in dirnames:
-            if name.lower() != "containersroot":
-                continue
-            p = Path(dirpath) / name
-            parent = p.parent.name
-            if parent.lower() == "current":
-                current_candidates.append(p)
-            elif parent.isdigit():
-                numeric_candidates.append((int(parent), p))
-
-    if current_candidates:
-        return sorted(current_candidates, key=lambda p: str(p).lower())[0]
-    if numeric_candidates:
-        numeric_candidates.sort(key=lambda x: x[0], reverse=True)
-        return numeric_candidates[0][1]
-    return None
+# 車に貼っているペイント：FH6 が作る、車の縮小画像の一覧（CacheThumbnails/.manifest）から見分けます。読むだけです。
+# 一覧は「画像の表」の後に「今の車の表」があり、今の車の表の名前に、貼ってあるペイントの識別番号が入っています。
+# 画像の表には外したペイントも残るので使いません。
+THUMBNAIL_CACHE_NAME_RE = re.compile(r"^\d+_[0-9a-f]{16}u([0-9a-hjkmnp-tv-z]{26})_bigThumb\.webp$")
+LIVERY_TOKEN_LETTERS = "0123456789abcdefghjkmnpqrstvwxyz"
 
 
-def skip_applied_livery_reference_scan(
+def livery_token(reference: bytes) -> str:
+    """ペイントの識別番号（16 バイト）を、一覧の名前と同じ 26 文字にします。"""
+    bits = int.from_bytes(reference, "big") << 2
+    return "".join(LIVERY_TOKEN_LETTERS[(bits >> shift) & 31] for shift in range(125, -1, -5))
+
+
+def thumbnail_manifest_paths() -> list[Path]:
+    """一覧の場所の候補を、新しい順に返します。"""
+    base = os.environ.get("LOCALAPPDATA")
+    if not base:
+        return []
+    found = [Path(base) / "ForzaHorizon6" / "LocalStorage_Cache" / "CacheThumbnails" / ".manifest"]
+    try:
+        found += (Path(base) / "Packages").glob(
+            "Microsoft.ForteBaseGame_*/LocalCache/Local/LocalStorage_Cache/CacheThumbnails/.manifest")
+        return sorted((path for path in found if path.is_file()), key=lambda path: path.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+
+
+def read_applied_tokens(path: Path) -> set[str]:
+    """今の車の表から、貼ってあるペイントの識別番号を返します。知らない形のときは ValueError です。"""
+    data = path.read_bytes()
+    position = 0
+
+    def number() -> int:
+        nonlocal position
+        if position + 4 > len(data):
+            raise ValueError("thumbnail manifest: truncated")
+        position += 4
+        return int.from_bytes(data[position - 4:position], "little")
+
+    def name() -> str:
+        nonlocal position
+        size = number()
+        if size > 512 or position + size > len(data):
+            raise ValueError("thumbnail manifest: bad name")
+        position += size
+        return data[position - size:position].decode("utf-8")
+
+    if number() != 2:
+        raise ValueError("thumbnail manifest: unknown version")
+    for _ in range(number()):
+        name()
+        position += 16
+    if number() != 1:
+        raise ValueError("thumbnail manifest: unknown table")
+    position += 8
+    names = [name() for _ in range(number())]
+    if not names:
+        raise ValueError("thumbnail manifest: no cars")
+    return {match[1] for match in map(THUMBNAIL_CACHE_NAME_RE.match, names) if match}
+
+
+def mark_applied_liveries(
     records: list[LiveryRecord],
     progress: Optional[Callable[[str], None]] = None,
+    manifests: Optional[list[Path]] = None,
 ) -> dict:
-    """通常生成では未確定の適用Livery参照探索を一時停止します。"""
-    for record in records:
-        record.applied_state = "unknown"
-        record.applied_reference_paths.clear()
-    stats = {
-        "enabled": False,
-        "paused": True,
-        "reason": "save-data decryption/structure analysis pending",
-        "containers_root": "",
-        "reference_ids": 0,
-        "applied": 0,
-        "not_found": 0,
-        "unknown": len(records),
-        "files_scanned": 0,
-    }
-    if progress:
-        progress(tr("progress.applied.paused"))
-    return stats
+    """各ペイントの applied_state を決めます。
 
-
-def detect_applied_livery_references(
-    save_root: Path,
-    records: list[LiveryRecord],
-    progress: Optional[Callable[[str], None]] = None,
-) -> dict:
+    applied は車に使用中、not_found は使っていない、unknown は一覧が無い・読めない・別のアカウントの物とみられるときです。
     """
-    現在のセーブスナップショットから、各Liveryの推定16バイト参照IDが
-    Livery_*フォルダ外に完全一致で存在するか検索します。
-
-    状態の意味:
-      applied    : Livery_*フォルダ外で参照を検出
-      not_found  : IDは抽出できたが現行スナップショット外部に参照なし
-      unknown    : 利用可能な参照IDがない、またはcurrent ContainersRootがない
-
-    appliedは強い推定結果ですが、FH6の公式なシリアライズ仕様として確定したものではありません。
-    検証用に参照元パスを保持します。
-    """
-    containers_root = _preferred_containers_root(save_root)
-    stats = {
-        "containers_root": normpath(containers_root) if containers_root else "",
-        "reference_ids": 0,
-        "applied": 0,
-        "not_found": 0,
-        "unknown": 0,
-        "files_scanned": 0,
-    }
-
-    token_to_records: dict[bytes, list[LiveryRecord]] = {}
-    for record in records:
-        if not record.livery_reference_id:
-            record.applied_state = "unknown"
-            stats["unknown"] += 1
-            continue
+    states: dict[str, str] = {}
+    source = ""
+    for path in thumbnail_manifest_paths() if manifests is None else manifests:
         try:
-            token = bytes.fromhex(record.livery_reference_id)
-        except ValueError:
-            record.applied_state = "unknown"
-            stats["unknown"] += 1
+            tokens = read_applied_tokens(path)
+        except (OSError, ValueError):
             continue
-        if len(token) != 16:
-            record.applied_state = "unknown"
-            stats["unknown"] += 1
-            continue
-        token_to_records.setdefault(token, []).append(record)
-
-    stats["reference_ids"] = sum(len(v) for v in token_to_records.values())
-
-    if containers_root is None:
-        for records_for_token in token_to_records.values():
-            for record in records_for_token:
-                record.applied_state = "unknown"
-                stats["unknown"] += 1
-        return stats
-
-    if not token_to_records:
-        return stats
-
-    # 1つの正規表現でファイル内の候補トークンをまとめて探し、候補数×ファイル数の走査を避けます。
-    token_pattern = re.compile(
-        b"|".join(re.escape(token) for token in token_to_records)
-    )
-
-    for dirpath, dirnames, filenames in os.walk(containers_root):
-        # 保存済みLiveryフォルダ内には自己参照が想定されるため、内部へは降りません。
-        dirnames[:] = [
-            d for d in dirnames
-            if not d.lower().startswith("livery_")
-        ]
-
-        for filename in filenames:
-            path = Path(dirpath) / filename
-            stats["files_scanned"] += 1
-            if progress and stats["files_scanned"] % 250 == 0:
-                progress(tr("progress.applied.files", files=stats["files_scanned"]))
-
-            try:
-                # セーブデータは大きい場合があります。mmapも候補ですが、可搬性を優先して
-                # 上限付きの通常読込を使い、256 MiBを超えるファイルはスキップします。
-                size = path.stat().st_size
-                if size > 256 * 1024 * 1024:
-                    continue
-                data = path.read_bytes()
-            except OSError:
-                continue
-
-            seen_in_file: set[bytes] = set()
-            for match in token_pattern.finditer(data):
-                token = match.group(0)
-                if token in seen_in_file:
-                    continue
-                seen_in_file.add(token)
+        for record in records:
+            reference = record.livery_reference_id
+            if not reference and record.header_path:
+                # 自分で作ったペイントは、識別番号が header の末尾に 1 回だけ入っている
                 try:
-                    rel = str(path.relative_to(containers_root))
-                except ValueError:
-                    rel = str(path)
-                for record in token_to_records[token]:
-                    if rel not in record.applied_reference_paths:
-                        record.applied_reference_paths.append(rel)
-
-    # 最終状態を確定します。
-    stats["applied"] = stats["not_found"] = stats["unknown"] = 0
+                    reference = Path(record.header_path).read_bytes()[-16:].hex()
+                except OSError:
+                    reference = ""
+            if len(reference) == 32:
+                states[record.header_path or record.livery_id] = (
+                    "applied" if livery_token(bytes.fromhex(reference)) in tokens else "not_found")
+        if tokens and "applied" not in states.values():
+            states = {}
+            continue
+        source = normpath(path)
+        break
     for record in records:
-        if not record.livery_reference_id:
-            record.applied_state = "unknown"
-            stats["unknown"] += 1
-        elif record.applied_reference_paths:
-            record.applied_state = "applied"
-            stats["applied"] += 1
-        else:
-            record.applied_state = "not_found"
-            stats["not_found"] += 1
-
+        record.applied_state = states.get(record.header_path or record.livery_id, "unknown")
+    counts = collections.Counter(record.applied_state for record in records)
+    stats = {"source": source, **{state: counts[state] for state in ("applied", "not_found", "unknown")}}
     if progress:
-        progress(tr(
-            "progress.applied.complete",
-            applied=stats["applied"],
-            not_found=stats["not_found"],
-            unknown=stats["unknown"],
-        ))
-
+        progress(tr("progress.applied.complete", applied=stats["applied"],
+                    not_found=stats["not_found"], unknown=stats["unknown"]))
     return stats
 
 
@@ -5874,7 +5802,7 @@ def write_report(
             search_text = " ".join([
                 str(r.car_id), r.vehicle_display_name, r.vehicle_make,
                 r.vehicle_model, r.vehicle_asset, r.title, r.description,
-                r.creator, creator_of(r), *r.creator_aliases, r.applied_state, r.timestamp_raw,
+                r.creator, creator_of(r), *r.creator_aliases, r.timestamp_raw,
                 str(r.vinyl_count or ""), r.livery_id, r.source_dir,
                 audit_display, "作成方法監査"
             ]).lower()
@@ -5919,6 +5847,10 @@ def write_report(
                 )
             else:
                 update_badge_html = ""
+            applied_badge_html = (
+                '<span class="pill applied-badge" title="このペイントは、今の車に貼ってあります（レポートを作った時点）">車に使用中</span>'
+                if r.applied_state == "applied" else ""
+            )
             preview_uri = preview_launch_uris.get(record_key, "")
             preview_link_html = ""
             if preview_uri:
@@ -6049,6 +5981,7 @@ def write_report(
         {f'<button class="pill exact-duplicate open-exact-duplicate" type="button" title="再DL重複グループを比較して残す1件を選択">再DL重複 {exact_duplicate_count}件</button>' if exact_duplicate_count >= 2 else ''}
         {f'<button class="pill similar compare-similar" type="button" title="{html.escape(similar_badge_title)}">{html.escape(similar_badge_text)}</button>' if similar_count >= 2 else ''}
         {update_badge_html}
+        {applied_badge_html}
         {dup}
       </span>
     </div>
@@ -10077,6 +10010,16 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-normal-upload-date-row {
   background:color-mix(in srgb, #b45309 15%, Canvas);
   font-weight:800;
 }}
+/* 車に使用中のペイント。削除候補にしたときは赤で目立たせる */
+.pill.applied-badge {{
+  border-color:color-mix(in srgb, #2563eb 55%, transparent);
+  background:color-mix(in srgb, #2563eb 14%, Canvas);
+  font-weight:750;
+}}
+.card[data-decision="delete"] .pill.applied-badge {{
+  border-color:#c94b4b;
+  background:color-mix(in srgb, #c94b4b 22%, Canvas);
+}}
 /* 更新版（同じ作成者が出し直したペイント）。古い版は灰色、最新は緑 */
 .pill.update-older {{
   border-color:color-mix(in srgb, #64748b 55%, transparent);
@@ -12243,6 +12186,8 @@ body.dark-theme .creator-color-palette {{
           <button id="similarContentOnly" type="button" title="ペイントの中身が近い類似候補だけを表示">中身が近いのみ</button>
           <button id="exactDuplicateOnly" type="button" title="現在のFH6に同一内容で複数スロット存在する再ダウンロード重複だけを表示">再DL重複のみ</button>
           <button id="updateOnly" type="button" title="同じ作成者が出し直したペイント（同じ題名か中身が近く、同じ車種）の組だけを表示">更新版の組のみ</button>
+          <button id="appliedOnly" type="button" title="今の車に貼ってあるペイントだけを表示">車に使用中のみ</button>
+          <button id="unappliedOnly" type="button" title="今の車に貼っていないペイントだけを表示">車に未使用のみ</button>
           <button id="favoriteOnly" type="button">お気に入りのみ</button>
           <button id="reviewOnly" type="button">後で確認のみ</button>
         </div>
@@ -12877,6 +12822,9 @@ body.dark-theme .creator-color-palette {{
           で組だけを表示し、
           <span class="help-path">選択・一括 → 表示中の古い版→削除候補</span>
           で古い版をまとめて削除候補にできます（元に戻すで戻せます）。
+        </p>
+        <p>
+          <b>車に使用中</b>：今の車に貼ってあるペイントの印です。FH6 がこのパソコンに作る、車の縮小画像の一覧から調べます（読むだけです）。レポートを作った時点の状態なので、貼り替えた後はレポートを作り直してください。一覧が無いときは印を付けず、絞り込みも使えません。
         </p>
       </section>
 
@@ -13529,6 +13477,7 @@ const CREATOR_COLOR_DEFS = Object.freeze({{
   cyan:"#0891b2", blue:"#5873f6", purple:"#8a63e8", pink:"#d84f93"
 }});
 const cards = [...document.querySelectorAll(".card")];
+const appliedStateKnown = cards.some(card => card.dataset.applied !== "unknown");
 
 function sanitizeCreatorColorMap(value) {{
   const result = {{}};
@@ -13676,6 +13625,7 @@ let similarOnlyMode = false;
 let similarKindMode = "all";
 let exactDuplicateOnlyMode = false;
 let updateOnlyMode = false;
+let appliedMode = "all";  // all・applied（車に使用中）・not_found（車に未使用）
 const SIMILAR_KIND_LABELS = Object.freeze({{
   all:"すべて",
   image:"画像一致",
@@ -13886,6 +13836,7 @@ function clearCriteriaForVehicleFocus() {{
   similarKindMode = "all";
   exactDuplicateOnlyMode = false;
   updateOnlyMode = false;
+  appliedMode = "all";
   newOnlyMode = false;
   favoriteOnlyMode = false;
   reviewOnlyMode = false;
@@ -14341,8 +14292,15 @@ function getState(card) {{
   return storageGet(stateKey(card)) || "undecided";
 }}
 
+// 車に使用中のペイントを新しく削除候補にするときだけ確かめる。やめたら false
+function confirmAppliedDelete(targets) {{
+  const used = targets.filter(card => card.dataset.applied === "applied" && getState(card) !== "delete");
+  return !used.length || confirm(`車に使用中のペイントが ${{used.length}}件あります。削除候補にしますか？`);
+}}
+
 function setState(card, state, recordUndo = true) {{
   const previous = getState(card);
+  if (state === "delete" && !confirmAppliedDelete([card])) return false;
   if (recordUndo && previous !== state) {{
     const labels = {{keep:"残す", delete:"削除候補", undecided:"未決定"}};
     pushUndo({{type:"state", key:card.dataset.key, previous, label:`${{labels[state] || state}}に変更`}});
@@ -14354,6 +14312,7 @@ function setState(card, state, recordUndo = true) {{
   }}
   paintState(card);
   refreshOrganizerUi({{persist:true}});
+  return true;
 }}
 
 function paintState(card) {{
@@ -16493,6 +16452,7 @@ function bulkSetState(state) {{
   const labels = {{keep:"残す", delete:"削除候補", undecided:"未決定"}};
   const selected = selectedCardsForBulk(labels[state] || "一括操作");
   if (!selected.length) return;
+  if (state === "delete" && !confirmAppliedDelete(selected)) return;
 
   const items = [];
   selected.forEach(card => {{
@@ -16686,6 +16646,7 @@ function buildCardCriteriaContext(overrides = {{}}) {{
     similarKind: normalizeSimilarKind(pick("similarKind", similarKindMode)),
     exactDuplicateOnly: Boolean(pick("exactDuplicateOnly", exactDuplicateOnlyMode)),
     updateOnly: Boolean(pick("updateOnly", updateOnlyMode)),
+    applied: pick("applied", appliedMode),
     newOnly: Boolean(pick("newOnly", newOnlyMode)),
     favoriteOnly: Boolean(pick("favoriteOnly", favoriteOnlyMode)),
     reviewOnly: Boolean(pick("reviewOnly", reviewOnlyMode)),
@@ -16698,7 +16659,7 @@ function cardMatchesCriteria(card, overrides = {{}}, criteria = null) {{
   const ctx = criteria || buildCardCriteriaContext(overrides);
   const {{
     parsedQuery, decisions, progressStates, vehicles, makes, years, creators, paintCountValues,
-    vinylMin, vinylMax, tagValues, tagMode, similarOnly, similarKind, exactDuplicateOnly, updateOnly,
+    vinylMin, vinylMax, tagValues, tagMode, similarOnly, similarKind, exactDuplicateOnly, updateOnly, applied,
     newOnly, favoriteOnly, reviewOnly, selectedOnly
   }} = ctx;
 
@@ -16759,6 +16720,7 @@ function cardMatchesCriteria(card, overrides = {{}}, criteria = null) {{
   }}
   if (exactDuplicateOnly && card.dataset.exactDuplicate !== "1") return false;
   if (updateOnly && !card.dataset.updateRole) return false;
+  if (applied !== "all" && card.dataset.applied !== applied) return false;
   if (newOnly && card.dataset.isNew !== "1") return false;
   if (favoriteOnly && !meta.favorite) return false;
   if (reviewOnly && !meta.reviewLater) return false;
@@ -16905,6 +16867,15 @@ function updateDynamicFilterCounts() {{
   document.getElementById("exactDuplicateOnly").textContent = `再DL重複のみ (${{exactDuplicateGroups}}組 / ${{exactDuplicateCount}}件)`;
   const updateButton = document.getElementById("updateOnly");
   if (updateButton) updateButton.textContent = `更新版の組のみ (${{updateGroups}}組 / ${{updateCards.length}}件)`;
+  const appliedCards = matchingCards({{applied:"all"}});
+  [["appliedOnly", "applied", "車に使用中のみ"], ["unappliedOnly", "not_found", "車に未使用のみ"]].forEach(([id, state, label]) => {{
+    const button = document.getElementById(id);
+    if (!button) return;
+    button.textContent = `${{label}} (${{appliedCards.filter(c => c.dataset.applied === state).length}}件)`;
+    button.disabled = !appliedStateKnown;
+    button.classList.toggle("active", appliedMode === state);
+    button.setAttribute("aria-pressed", appliedMode === state ? "true" : "false");
+  }});
   const olderButton = document.getElementById("bulkOlderVersions");
   if (olderButton) {{
     const olderVisible = cards.filter(c => !c.classList.contains("hidden") && c.dataset.updateRole === "older").length;
@@ -17333,6 +17304,7 @@ document.getElementById("deleteReview").addEventListener("click", () => {{
   similarKindMode = "all";
   exactDuplicateOnlyMode = false;
   updateOnlyMode = false;
+  appliedMode = "all";
   newOnlyMode = false;
   setFilterValues(tagFilter, []);
   document.getElementById("similarOnly").classList.remove("active");
@@ -17369,6 +17341,10 @@ function toggleExactDuplicateOnlyFilter() {{
   exactDuplicateOnlyMode = !exactDuplicateOnlyMode;
   applyAndPersist();
 }}
+function toggleAppliedFilter(state) {{
+  appliedMode = appliedMode === state ? "all" : state;
+  applyAndPersist();
+}}
 function toggleUpdateOnlyFilter() {{
   updateOnlyMode = !updateOnlyMode;
   applyAndPersist();
@@ -17381,6 +17357,7 @@ function markVisibleOlderVersionsForDelete() {{
     return;
   }}
   if (!confirm(`表示中の古い版 ${{older.length}}件を削除候補にしますか？\n（Organizer の判定だけです。FH6 のペイントは消えません）`)) return;
+  if (!confirmAppliedDelete(older)) return;
   const items = [];
   older.forEach(card => {{
     const previous = getState(card);
@@ -17412,6 +17389,8 @@ document.getElementById("similarContentOnly")?.addEventListener("click", () => t
 document.getElementById("similarStatAction")?.addEventListener("click", toggleSimilarStatFilter);
 document.getElementById("exactDuplicateOnly")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
 document.getElementById("updateOnly")?.addEventListener("click", toggleUpdateOnlyFilter);
+document.getElementById("appliedOnly")?.addEventListener("click", () => toggleAppliedFilter("applied"));
+document.getElementById("unappliedOnly")?.addEventListener("click", () => toggleAppliedFilter("not_found"));
 document.getElementById("bulkOlderVersions")?.addEventListener("click", markVisibleOlderVersionsForDelete);
 document.getElementById("exactDuplicateStatAction")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
 document.getElementById("newOnly").addEventListener("click", toggleNewOnlyFilter);
@@ -19099,6 +19078,7 @@ function chooseExactDuplicateKeeper(keeperKey) {{
   const members = cards.filter(card => card.dataset.exactDuplicateGroup === activeExactDuplicateGroup);
   const keeper = members.find(card => card.dataset.key === keeperKey);
   if (!keeper || members.length < 2) return;
+  if (!confirmAppliedDelete(members.filter(card => card !== keeper))) return;
   const items = [];
   members.forEach(card => {{
     const desired = card === keeper ? "keep" : "delete";
@@ -19472,8 +19452,7 @@ document.addEventListener("keydown",event=>{{
   if(key==="n"){{goToNextUndecided(target);event.preventDefault();return;}}
   if(key==="k" || key==="d"){{
     const next = sequentialReviewMode ? findNextVisibleUndecided(target) : null;
-    setState(target, key==="k" ? "keep" : "delete");
-    if (next) focusKeyboardCard(next);
+    if (setState(target, key==="k" ? "keep" : "delete") && next) focusKeyboardCard(next);
     event.preventDefault();
     return;
   }}
@@ -19643,6 +19622,7 @@ document.getElementById("clearFilters").addEventListener("click", () => {{
   similarKindMode = "all";
   exactDuplicateOnlyMode = false;
   updateOnlyMode = false;
+  appliedMode = "all";
   newOnlyMode = false;
   favoriteOnlyMode = false;
   reviewOnlyMode = false;
@@ -20416,6 +20396,7 @@ function currentUiState() {{
     similarKind: similarKindMode,
     exactDuplicateOnly: exactDuplicateOnlyMode,
     updateOnly: updateOnlyMode,
+    applied: appliedMode,
     newOnly: newOnlyMode,
     favoriteOnly: favoriteOnlyMode,
     reviewOnly: reviewOnlyMode,
@@ -20474,6 +20455,7 @@ function applyFilterState(state) {{
   similarKindMode = similarOnlyMode ? normalizeSimilarKind(state.similarKind) : "all";
   exactDuplicateOnlyMode = Boolean(state.exactDuplicateOnly);
   updateOnlyMode = Boolean(state.updateOnly);
+  appliedMode = appliedStateKnown && ["applied", "not_found"].includes(state.applied) ? state.applied : "all";
   newOnlyMode = Boolean(state.newOnly);
   favoriteOnlyMode = Boolean(state.favoriteOnly);
   reviewOnlyMode = Boolean(state.reviewOnly);
@@ -20612,6 +20594,7 @@ function renderActiveFilterChips() {{
   );
   if (exactDuplicateOnlyMode) add("再DL重複のみ", () => {{exactDuplicateOnlyMode=false;}});
   if (updateOnlyMode) add("更新版の組のみ", () => {{updateOnlyMode=false;}});
+  if (appliedMode !== "all") add(appliedMode === "applied" ? "車に使用中のみ" : "車に未使用のみ", () => {{appliedMode="all";}});
   if (favoriteOnlyMode) add("お気に入りのみ", () => {{favoriteOnlyMode=false;}});
   if (reviewOnlyMode) add("後で確認のみ", () => {{reviewOnlyMode=false;}});
   if (selectedOnlyMode) add("選択中のみ", () => {{selectedOnlyMode=false;}});
@@ -20648,6 +20631,7 @@ function updateMobileFilterSummary() {{
   if (similarOnlyMode) parts.push(similarKindMode === "all" ? "類似候補のみ" : `類似:${{SIMILAR_KIND_LABELS[similarKindMode]}}`);
   if (exactDuplicateOnlyMode) parts.push("再DL重複のみ");
   if (updateOnlyMode) parts.push("更新版の組のみ");
+  if (appliedMode !== "all") parts.push(appliedMode === "applied" ? "車に使用中のみ" : "車に未使用のみ");
   if (favoriteOnlyMode) parts.push("お気に入りのみ");
   if (reviewOnlyMode) parts.push("後で確認のみ");
   if (selectedOnlyMode) parts.push("選択中のみ");
@@ -20787,9 +20771,7 @@ def scan_and_report(
     if creator_links is None:
         creator_links = normalize_creator_links(load_settings().get(CREATOR_LINKS_SETTINGS_KEY))
     apply_creator_links([*records, *fh6_records], creator_links)
-    applied_stats = skip_applied_livery_reference_scan(
-        records, progress=progress
-    )
+    applied_stats = mark_applied_liveries(records, progress=progress)
     stats = dict(stats)
     stats["applied_detection"] = applied_stats
 
@@ -22248,7 +22230,7 @@ class App:
                     progress=lambda text: self.master.after(0, self.log, text),
                 )
                 apply_creator_links([*records, *fh6_records], creator_links)
-                applied_stats = skip_applied_livery_reference_scan(
+                applied_stats = mark_applied_liveries(
                     records,
                     progress=lambda text: self.master.after(0, self.log, text),
                 )
