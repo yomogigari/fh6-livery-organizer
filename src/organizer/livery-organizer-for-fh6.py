@@ -12831,6 +12831,9 @@ body.dark-theme .creator-color-palette {{
           で古い版をまとめて削除候補にできます（元に戻すで戻せます）。
         </p>
         <p>
+          <b>3Dで並べて比べる</b>：比較の画面の「2件を3Dで並べる」を押すと、Livery Viewer for FH6 で左右に並べて表示します。片方を動かすと、もう片方も同じ向きになります。3件以上を比べているときは、2件を選択してから押してください。
+        </p>
+        <p>
           <b>控えを残す</b>：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果の知らせを確かめてから、FH6 で消してください。
         </p>
         <p>
@@ -13246,6 +13249,7 @@ body.dark-theme .creator-color-palette {{
       <button id="compareSelectOlder" type="button">古い候補を選択（最新以外）</button>
       <button id="compareSelectAll" type="button">比較候補をすべて選択</button>
       <button id="compareClearSelection" type="button">比較候補の選択解除</button>
+      <button id="compareSideBySide" type="button" disabled title="2件のペイントを、Livery Viewer for FH6 で左右に並べて3D表示します（3件以上のときは、2件を選択してください）">2件を3Dで並べる</button>
       <button id="compareFh6Move" type="button" disabled aria-keyshortcuts="F" title="Fキーでも実行できます">FH6で選択デザインへ移動</button>
       <span id="compareSelectionCount" class="small compare-selection-count"></span>
     </div>
@@ -18840,6 +18844,19 @@ function updateCompareSelectionUi() {{
     const button = item.querySelector("[data-compare-toggle]");
     if (button) button.textContent = selected ? "選択解除" : "選択";
   }});
+  const sideBySide = document.getElementById("compareSideBySide");
+  if (sideBySide) sideBySide.disabled = compareSideBySidePair().length !== 2;
+}}
+// 3D で並べる 2 件（比較が 2 件ならその 2 件、3 件以上なら選択中の 2 件）
+function compareSideBySidePair() {{
+  const pair = activeCompareMembers.length === 2
+    ? activeCompareMembers : activeCompareMembers.filter(card => selectedKeys.has(card.dataset.key));
+  return pair.length === 2 && pair.every(card => card.dataset.previewUri) ? pair : [];
+}}
+function openCompareSideBySide() {{
+  const [left, right] = compareSideBySidePair().map(card => card.dataset.previewUri);
+  if (!right) return;
+  window.location.href = left.replace("://open?", "://compare?") + right.slice(right.lastIndexOf("&record="));
 }}
 function setCompareSelection(members, selected) {{
   members.forEach(card => {{
@@ -19182,6 +19199,7 @@ document.getElementById("compareSelected")?.addEventListener("click", () => {{
 }});
 
 document.getElementById("compareSelectAll")?.addEventListener("click", () => setCompareSelection(activeCompareMembers, true));
+document.getElementById("compareSideBySide")?.addEventListener("click", openCompareSideBySide);
 document.getElementById("compareClearSelection")?.addEventListener("click", () => setCompareSelection(activeCompareMembers, false));
 document.getElementById("compareSelectOlder")?.addEventListener("click", () => {{
   if (activeCompareMode !== "similar" || activeCompareMembers.length < 2) return;
