@@ -212,6 +212,15 @@ def build_launch_uris(manifest_path: str | Path, record_ids: dict[str, str]) -> 
     }
 
 
+def build_keep_uri(manifest_path: str | Path, record_ids: Iterable[str]) -> str:
+    """選んだペイントの控えを残す依頼の URI です。レポートが、選んだ番号（set）を後ろに付けます。
+
+    check は目録の並びの印です。目録が作り直されて番号がずれたときに、Viewer が気付くために使います。
+    """
+    check = hashlib.sha256("\n".join(record_ids).encode("utf-8")).hexdigest()[:16]
+    return f"{URI_SCHEME}://keep?" + urlencode({"manifest": str(Path(manifest_path).resolve()), "check": check})
+
+
 def parse_launch_uri(uri: str) -> tuple[Path, str]:
     parsed = urlparse(uri)
     if parsed.scheme.casefold() != URI_SCHEME.casefold() or parsed.netloc.casefold() != URI_HOST:

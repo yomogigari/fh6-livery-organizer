@@ -83,8 +83,10 @@ from xml.sax.saxutils import escape as xml_escape
 from typing import Callable, Iterable, NamedTuple, Optional
 
 try:
+    from .organizer_preview_handoff import build_keep_uri
     from .organizer_preview_report_integration import build_report_preview_manifest
 except ImportError:
+    from organizer_preview_handoff import build_keep_uri
     from organizer_preview_report_integration import build_report_preview_manifest
 
 try:
@@ -5738,6 +5740,9 @@ def write_report(
             preview_manifest_path = None
             stats["experimental_3d_preview_enabled"] = False
             stats["experimental_3d_preview_error"] = f"{type(preview_exc).__name__}: {preview_exc}"
+    # 控えを残す依頼（目録の何件目かで選ぶ）
+    preview_index = {key: index for index, key in enumerate(preview_launch_uris)}
+    keep_copies_uri = build_keep_uri(preview_manifest_path, preview_index) if preview_index else ""
 
     # 仮削除状態は生成したHTML単位で分離します。新しくHTMLを生成すれば別スコープになり、
     # 古い仮削除状態を意図せず引き継ぎません。同じHTMLの再読込ではlocalStorageから復元します。
@@ -5961,6 +5966,7 @@ def write_report(
          data-update-reason="{html.escape(str(update_info.get("reason") or ""))}"
          data-preview-3d="{1 if preview_uri else 0}"
          data-preview-uri="{html.escape(preview_uri, quote=True)}"
+         data-preview-index="{preview_index.get(record_key, "")}"
          data-is-new="0"
          data-tags=""
          data-applied="{html.escape(r.applied_state)}">
@@ -12220,6 +12226,7 @@ body.dark-theme .creator-color-palette {{
             <button id="bulkDelete" type="button">選択→削除候補</button>
             <button id="bulkUndecided" type="button">選択→未決定</button>
             <button id="bulkOlderVersions" type="button" title="表示中のカードのうち「更新版あり」（古い版）だけを削除候補にします。元に戻すで戻せます">表示中の古い版→削除候補</button>
+            <button id="bulkKeepCopies" type="button" title="選択中のペイントを保存データの外へコピーします。FH6 で消した後も、Livery Viewer for FH6 で見られます">選択→控えを残す</button>
           </div>
         </section>
 
@@ -12822,6 +12829,9 @@ body.dark-theme .creator-color-palette {{
           で組だけを表示し、
           <span class="help-path">選択・一括 → 表示中の古い版→削除候補</span>
           で古い版をまとめて削除候補にできます（元に戻すで戻せます）。
+        </p>
+        <p>
+          <b>控えを残す</b>：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果の知らせを確かめてから、FH6 で消してください。
         </p>
         <p>
           <b>車に使用中</b>：今の車に貼ってあるペイントの印です。FH6 がこのパソコンに作る、車の縮小画像の一覧から調べます（読むだけです）。レポートを作った時点の状態なので、貼り替えた後はレポートを作り直してください。一覧が無いときは印を付けず、絞り込みも使えません。
@@ -16448,6 +16458,21 @@ function selectedCardsForBulk(actionLabel) {{
   return [];
 }}
 
+// 選択中のペイントの控えを残すよう、Livery Viewer for FH6 に頼む。番号はビットで並べて渡す（URL に数百件を収めるため）
+const KEEP_COPIES_URI = {json.dumps(keep_copies_uri)};
+function keepSelectedCopies() {{
+  if (!KEEP_COPIES_URI) {{
+    alert("このレポートでは控えを残せません（FH6本体のインストール先を確認できたレポートで使えます）。");
+    return;
+  }}
+  const indexes = selectedCardsForBulk("控えを残す").map(card => card.dataset.previewIndex).filter(value => value !== "").map(Number);
+  if (!indexes.length) return;
+  const bytes = new Uint8Array(Math.floor(Math.max(...indexes) / 8) + 1);
+  indexes.forEach(index => {{ bytes[index >> 3] |= 1 << (index & 7); }});
+  const chosen = btoa(String.fromCharCode(...bytes)).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+  window.location.href = `${{KEEP_COPIES_URI}}&set=${{chosen}}`;
+}}
+
 function bulkSetState(state) {{
   const labels = {{keep:"残す", delete:"削除候補", undecided:"未決定"}};
   const selected = selectedCardsForBulk(labels[state] || "一括操作");
@@ -17725,6 +17750,7 @@ document.getElementById("invertSelection").addEventListener("click", () => {{
 }});
 document.getElementById("bulkKeep").addEventListener("click",()=>bulkSetState("keep"));
 document.getElementById("bulkDelete").addEventListener("click",()=>bulkSetState("delete"));
+document.getElementById("bulkKeepCopies").addEventListener("click", keepSelectedCopies);
 document.getElementById("bulkUndecided").addEventListener("click",()=>bulkSetState("undecided"));
 
 document.getElementById("bulkFavorite").addEventListener("click", () => {{
