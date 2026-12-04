@@ -40,6 +40,11 @@ class CreatorSightingTests(unittest.TestCase):
         self.assertEqual([item["names"] for item in found], [("OldName1", "NewName9")])
         self.assertEqual((found[0]["count"], found[0]["screen_known"]), (2, False))
 
+    def test_lookalike_readings_are_one_candidate(self):
+        found = self.o.creator_sighting_candidates([self.rec("OldName1")], [], [
+            self.sighting("OldName1", "NEWlD 13", 4), self.sighting("OldName1", "NEWID 13", 9)])
+        self.assertEqual([(item["names"], item["count"]) for item in found], [(("OldName1", "NEWID 13"), 13)])
+
     def test_screen_name_becomes_representative(self):
         records = [self.rec("OldName1", "20261101000000"), self.rec("MidName5", "20261120000000")]
         groups = [["MidName5", "NewName9", "OldName1"]]

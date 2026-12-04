@@ -85,7 +85,7 @@ import threading
 import uuid
 import time
 import tkinter as tk
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from tkinter import ttk
 import tkinter.font as tkfont
 
@@ -370,6 +370,26 @@ BRIDGE_EN = {
     "FH6 の画面でマイバイナルグループの選択の枠を見つけられなかったため、キーは送信していません。\nFH6 でマイバイナルグループの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。": "The selection frame of My Vinyl Groups was not found on the FH6 screen, so no keys were sent.\nOpen the My Vinyl Groups screen in FH6, select any group, and try again.",
     "開き直した後の選択が #1 ではありませんでした（画面で読み取った位置: {0}）。移動のキーは送信していません。\nマイバイナルグループは、開き直しても前の位置のままになるのかもしれません。FH6 の画面を確かめてください。": "After reopening, the selection was not on #1 (position read from the screen: {0}). No movement keys were sent.\nMy Vinyl Groups may keep the previous position when reopened. Check the FH6 screen.",
     "マイバイナルグループの画面（#1 の選択の枠）を {0:.0f} 秒待っても確認できなかったため、移動キーは送信していません。\nFH6 の画面を確かめてから、もう一度実行してください。": "The My Vinyl Groups screen (the selection frame on #1) did not appear within {0:.0f} seconds, so no movement keys were sent.\nCheck the FH6 screen and try again.",
+    "マイデザインの全件確認": "Check all My Designs",
+    "閉じる": "Close",
+    "FH6 のマイデザインを #1 から最後まで見て回ります。終わるまで FH6 を操作しないでください。": "Going through My Designs in FH6 from #1 to the end. Do not use FH6 until it finishes.",
+    "{0} / {1} 件（残り約 {2} 分 {3} 秒）。終わるまで FH6 を操作しないでください。": "{0} / {1} (about {2} min {3} s left). Do not use FH6 until it finishes.",
+    "中止しました。もう一度始めると、#1 からやり直します。": "Cancelled. Starting again begins from #1.",
+    "全件確認が終わりました。": "The full check is finished.",
+    "全件確認が途中で止まりました。": "The full check stopped partway.",
+    "FH6 が前面にならないため、キーは送信していません。": "FH6 did not come to the front, so no keys were sent.",
+    "FH6 が前面でなくなったため、止めました。": "Stopped because FH6 is no longer in front.",
+    "FH6 の画面でマイデザインの選択の枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。": "The selection frame was not found on the My Designs screen, so no keys were sent.\nOpen My Designs in FH6 and try again.",
+    "#{0} の辺りで、FH6 の画面のペイントを読み取れませんでした。": "Could not read the paints on the FH6 screen around #{0}.",
+    "#{0} の辺りで、右キーを送っても FH6 の画面が進みませんでした。": "The FH6 screen did not move when the right key was sent around #{0}.",
+    "途中で止まりました。": "Stopped partway.",
+    "{0} 件を確かめました（{1} 分 {2} 秒）。": "Checked {0} paints ({1} min {2} s).",
+    "並び：保存データと同じでした。": "Order: same as the save data.",
+    "並びがずれた所：{0}": "Order shifts at: {0}",
+    "画面で見つからなかったペイント（{0} 件）：{1}": "Paints not found on the screen ({0}): {1}",
+    "題名・日付を読み取れなかったペイント（{0} 件）：{1}": "Paints whose title or date could not be read ({0}): {1}",
+    "名前が変わった作成者（{0} 組）。Organizer の「作成者のまとめ」の候補に出ます：": "Creators whose name changed ({0}). They appear as candidates in Creator Links in Organizer:",
+    "名前が変わった作成者は見つかりませんでした。": "No creators with a changed name were found.",
 }
 # 今の画面の色（apply_gui_theme が設定）。ダイアログのタイトルバーに使います。
 ACTIVE_GUI_PALETTE: dict | None = None
@@ -1689,7 +1709,7 @@ def clear_stale_ipc_commands(max_age_s: float = 60.0) -> None:
 def _args_to_ipc_payload(args: argparse.Namespace) -> dict:
     has_move = bool(str(getattr(args, "target", "") or "").strip()) or bool(getattr(args, "autostart", False))
     return {
-        "action": "move" if has_move else "activate",
+        "action": "check" if getattr(args, "check_all", False) else "move" if has_move else "activate",
         "target": str(getattr(args, "target", "") or ""),
         "last_slot": getattr(args, "last_slot", None),
         "livery": normalize_livery_id(getattr(args, "livery", "")),
@@ -1936,6 +1956,8 @@ SCREEN_READY_EXTRA_S = 0.15
 SCREEN_SETTLE_TIMEOUT_S = 2.0
 # 最後のキーの後、並びの流れが始まる・終わるのを待ってから見始める
 VERIFY_SETTLE_DELAY_S = 0.25
+# 行き先と違う位置に見えたとき、送り直す前に、もう一度読むまでの待ち
+VERIFY_RECHECK_DELAY_S = 0.6
 # 画面を見られないときの、RET の後の待ちの下限（実測で、枠が出るまで 1.17〜1.32 秒かかった）
 SCREEN_FALLBACK_RET_DELAY_S = 1.5
 # 補正
@@ -2033,6 +2055,7 @@ def screen_profile(key: object) -> ScreenProfile:
 
 _YELLOW_HIGH_TABLE = bytes(1 if value > 200 else 0 for value in range(256))
 _YELLOW_LOW_TABLE = bytes(1 if value < 90 else 0 for value in range(256))
+_LIGHT_TABLE = bytes(1 if value >= 128 else 0 for value in range(256))
 _FRAME_COLOR_TABLES: dict[FrameColor, tuple[bytes, bytes, bytes]] = {}
 
 
@@ -2259,8 +2282,15 @@ class SelectionSight:
             return title
         return stack_images(title, self.date_band(), max(4, title.height // 6))
 
-    def stability_key(self) -> tuple:
-        return (self.row, self.client_frame, hash(self.title_band().data))
+    def same_view(self, other: "SelectionSight | None") -> bool:
+        """前に見た時と同じ中身か。止まっている画面でも文字の縁はわずかに揺れるので、明暗の違う画素が少なければ同じとする。"""
+        if other is None or (self.row, self.client_frame) != (other.row, other.client_frame):
+            return False
+        mine, theirs = self._title_bits(), other._title_bits()
+        return (mine ^ theirs).bit_count() <= self.title_band().width * 0.2
+
+    def _title_bits(self) -> int:
+        return int.from_bytes(self.title_band().data[1::4].translate(_LIGHT_TABLE), "little")
 
 
 def look_for_selection(image: ScreenImage | None, layout: TileLayout, rect: tuple[int, int, int, int]) -> SelectionSight | None:
@@ -3291,9 +3321,8 @@ class ScreenAssist:
             sight = look_for_selection(self.capture.grab(rect), layout, rect)
             if sight is not None:
                 latest = sight
-                key = sight.stability_key()
-                stable = stable + 1 if key == previous else 1
-                previous = key
+                stable = stable + 1 if sight.same_view(previous) else 1
+                previous = sight
                 if stable >= SCREEN_STABLE_COUNT:
                     return sight
             else:
@@ -3362,22 +3391,25 @@ class ScreenAssist:
         expected_row = "U" if expected % 2 == 0 else "D"
         row_fix_used = False
         for attempt in range(VERIFY_MAX_CORRECTIONS + 1):
-            if not sleep(VERIFY_SETTLE_DELAY_S):
-                outcome.status = "aborted"
-                return outcome
-            sight = self._settle(sleep)
-            if sight == "aborted":
-                outcome.status = "aborted"
-                return outcome
-            if sight is None:
-                outcome.reason = _("FH6 の画面から選択の枠を見つけられませんでした")
-                return outcome
-            text = self._read(sight)
-            location = locate_selection(text, sight.row, entries, expected)
-            self._log(
-                f"verify: attempt={attempt} row={sight.row} date={text.date if text else ''!r} "
-                f"lines={len(text.lines) if text else 0} result={location.status} index={location.index} {location.detail}"
-            )
+            for delay in (VERIFY_SETTLE_DELAY_S, VERIFY_RECHECK_DELAY_S):
+                if not sleep(delay):
+                    outcome.status = "aborted"
+                    return outcome
+                sight = self._settle(sleep)
+                if sight == "aborted":
+                    outcome.status = "aborted"
+                    return outcome
+                if sight is None:
+                    outcome.reason = _("FH6 の画面から選択の枠を見つけられませんでした")
+                    return outcome
+                text = self._read(sight)
+                location = locate_selection(text, sight.row, entries, expected)
+                self._log(
+                    f"verify: attempt={attempt} row={sight.row} date={text.date if text else ''!r} "
+                    f"lines={len(text.lines) if text else 0} result={location.status} index={location.index} {location.detail}"
+                )
+                if location.status != "elsewhere":
+                    break  # 違う位置に見えたら、流れの途中かもしれないので、もう一度だけ読む
             if location.status == "match":
                 outcome.status = "corrected" if outcome.corrections else "match"
                 self._note_creator(text, entries[expected])
@@ -3438,6 +3470,262 @@ class ScreenAssist:
             except Exception:
                 pass
             self.ocr = None
+
+
+# =====================================================================
+# マイデザインの全件確認（#1 から最後まで見て回り、保存データの並び・作成者の今の名前と比べる）
+# =====================================================================
+# 選んだペイントは左端の列に来て、その右にも 3 列が全部見える。1 画面で 4 列 × 上下 2 段＝8 枚を読み、
+# 右キーを 4 回送って次の 8 枚へ進む。読んだ題名・日付から今の位置を割り出すので、キーの取りこぼしがあっても続けられる。
+CHECK_COLUMNS = 4
+CHECK_COLUMN_PITCH = 276.7  # 列の間（中身 1600 の幅の窓での値）
+CHECK_BASE_WINDOW = 8  # 行き先の前後、この枚数までのずれは、いつも比べる
+CHECK_WIDE_WINDOW = 80
+CHECK_SPLIT_WINDOW = 3  # 画面の途中のずれとして見る枚数
+CHECK_SPLIT_COST = 1.0
+CHECK_RETRY_DELAY_S = 0.3
+CHECK_MAX_STALLS = 3
+
+
+@dataclass
+class CheckResult:
+    """全件確認の結果。番号は保存データの並びの位置（0 始まり）。"""
+    total: int = 0
+    seen: set[int] = field(default_factory=set)  # 画面の題名・日付が合ったペイント
+    unread: set[int] = field(default_factory=set)  # 画面のその位置にあるが、文字が読めない・合わないペイント
+    shifts: list[int] = field(default_factory=list)  # 画面の並びが保存データとずれた所
+    renamed: list[tuple[str, str, str]] = field(default_factory=list)  # (header の名前, 画面の名前, フォルダーの名前)
+    error: str = ""
+    aborted: bool = False
+
+    @property
+    def missing(self) -> list[int]:
+        """保存データにあるのに、画面で見つからなかったペイント。"""
+        return [index for index in range(self.total) if index not in self.seen and index not in self.unread]
+
+    @property
+    def renamed_creators(self) -> list[tuple[str, str]]:
+        # I と l のような読み違いは、多く読めたほうの 1 つにまとめる
+        counts: dict[tuple[str, str], dict[str, int]] = {}
+        for header, screen, _item in self.renamed:
+            names = counts.setdefault((header, confusable_fold(screen)), {})
+            names[screen] = names.get(screen, 0) + 1
+        return sorted(((header, max(names, key=lambda name: names[name])) for (header, _fold), names in counts.items()),
+                      key=lambda pair: (pair[0].casefold(), pair[1].casefold()))
+
+
+def check_grid_rect(layout: TileLayout) -> tuple[int, int, int, int]:
+    """左の 4 列（上下 2 段）の範囲。"""
+    left, top, right, bottom = layout.column_rect()
+    return left, top, min(layout.client_width, int(right + (CHECK_COLUMNS - 1) * CHECK_COLUMN_PITCH * layout.scale)), bottom
+
+
+def check_tile_images(image: ScreenImage, layout: TileLayout, *, inset_ratio: float = 0.03,
+                      with_date: bool = True) -> list[ScreenImage]:
+    """check_grid_rect を撮った画像から、8 枚の題名・作成者（と日付）の帯を、並びの順に切り出します。"""
+    origin_x, origin_y, _right, _bottom = check_grid_rect(layout)
+    size, profile = layout.frame_size, layout.profile
+    inset = size * inset_ratio
+    images = []
+    for column in range(CHECK_COLUMNS):
+        for row in ("U", "D"):
+            left, top, _r, _b = layout.frame_rect(row)
+            left += column * CHECK_COLUMN_PITCH * layout.scale - origin_x
+            top -= origin_y
+            title = image.crop(left + inset, top + inset, left + size - inset, top + size * profile.title_band_ratio)
+            if with_date:
+                date = image.crop(left + inset, top + size * (1.0 - profile.date_band_ratio),
+                                  left + size - inset, top + size - inset)
+                title = stack_images(title, date, max(4, title.height // 6))
+            images.append(title)
+    return images
+
+
+def align_tiles(texts: list[TileText | None], entries: list[DesignEntry], expected: int) -> tuple[tuple[int, int] | None, dict[int, int]]:
+    """読んだ 8 枚が、並びのどこから始まるか（画面の前半・後半。ずれが無ければ同じ）と、合った枚の {何枚目: 並びの位置}。
+
+    分からなければ None。
+    """
+    scores: dict[tuple[int, int], EntryScore] = {}
+
+    def score(number: int, index: int) -> EntryScore | None:
+        text = texts[number]
+        if text is None or not text.lines or not 0 <= index < len(entries):
+            return None
+        if (number, index) not in scores:
+            scores[number, index] = score_entry(text, entries[index])
+        return scores[number, index]
+
+    def fit(base: int) -> tuple[int, float]:
+        found = [value for value in (score(number, base + number) for number in range(len(texts)))
+                 if value is not None and value.confident]
+        return len(found), sum(value.total for value in found)
+
+    # 後で出る候補より、行き先に近い物を選ぶ（同じ点のとき）
+    def best_of(bases) -> int:
+        return max(bases, key=lambda base: (round(fit(base)[1], 1), -abs(base - expected)))
+
+    readable = sum(1 for text in texts if text is not None and text.lines)
+    if not readable:
+        return None, {}
+    best = expected
+    for window in (CHECK_BASE_WINDOW, CHECK_WIDE_WINDOW):
+        best = best_of(range(expected - window, expected + window + 1))
+        in_range = sum(1 for number in range(len(texts)) if score(number, best + number) is not None)
+        if fit(best)[0] * 2 > min(readable, in_range or readable):
+            break
+    if not fit(best)[0]:
+        return None, {}
+    # 画面の途中から並びがずれていないか：前半と後半で違う始まりにしたほうが、はっきり良く合うなら分ける
+    def points(base: int, numbers: range) -> float:
+        values = (score(number, base + number) for number in numbers)
+        return sum(value.total for value in values if value is not None and value.confident)
+
+    count = len(texts)
+    choices = [(points(best, range(count)), 0, best, best)]
+    near = range(best - CHECK_SPLIT_WINDOW, best + CHECK_SPLIT_WINDOW + 1)
+    choices += [(points(first, range(split)) + points(last, range(split, count)) - CHECK_SPLIT_COST, -split, first, last)
+                for split in range(1, count) for first in near for last in near if first != last]
+    _points, split, first, last = max(choices, key=lambda choice: (round(choice[0], 2), -abs(choice[2] - expected), choice[1]))
+    matched: dict[int, int] = {}
+    for number in range(count):
+        index = (first if number < -split else last) + number
+        value = score(number, index)
+        if value is not None and value.confident and index not in matched.values():
+            matched[number] = index
+    return (first, last), matched
+
+
+class FullCheck:
+    """#1 が選ばれている状態から、最後のペイントまで見て回ります。送るのは左・右だけです。"""
+
+    def __init__(self, assist: "ScreenAssist", press, sleep, interval_s: float, progress=None) -> None:
+        self.assist = assist
+        self.press = press
+        self.sleep = sleep
+        self.interval_s = interval_s
+        self.progress = progress or (lambda _done, _total: None)
+
+    def _read_tiles(self) -> list[TileText | None] | str | None:
+        """並びの流れが止まるのを待って、8 枚を読みます。"aborted"・None（枠が見つからない）・読んだ文字。"""
+        assist = self.assist
+        sight = assist._settle(self.sleep)
+        if sight == "aborted":
+            return "aborted"
+        layout = assist.layout
+        image = assist.capture.grab(check_grid_rect(layout)) if sight is not None and sight.row == "U" else None
+        if image is None:
+            return None
+        self._image = image
+        return [tile_text_from_lines(assist.ocr.read(tile)) for tile in check_tile_images(image, layout)]
+
+    def _note_names(self, texts, matched: dict[int, int], entries: list[DesignEntry], result: CheckResult) -> None:
+        """画面の作成者の名前が header と違うとき、別の切り出し方でもう一度読み、同じ名前に読めた物だけを残します。"""
+        again: list[ScreenImage] | None = None
+        for number, index in matched.items():
+            entry = entries[index]
+            if index in result.seen or texts[number] is None:
+                continue
+            name = screen_creator_name(texts[number].lines, entry)
+            if not name:
+                continue
+            if again is None:
+                again = check_tile_images(self._image, self.assist.layout, inset_ratio=0.02, with_date=False)
+            if screen_creator_name(self.assist.ocr.read(again[number]) or [], entry) == name:
+                result.renamed.append((entry.creator, name, entry.livery_id))
+
+    def run(self) -> CheckResult:
+        entries = self.assist._wait_entries()
+        result = CheckResult(total=len(entries))
+        if not entries:
+            result.error = _("保存データの場所が分からないか、読めませんでした（Organizer でレポートを一度作ると設定されます）")
+            return result
+        expected, previous, stalls, stepped_back = 0, None, 0, False
+        while True:
+            for attempt in range(2):
+                texts = self._read_tiles()
+                if texts == "aborted":
+                    result.aborted = True
+                    return result
+                bases, matched = align_tiles(texts, entries, expected) if texts else (None, {})
+                if bases == (expected, expected) and len(matched) >= min(len(texts), len(entries) - expected):
+                    break
+                # 流れの途中や、文字が出そろう前かもしれないので、1 回だけ読み直す
+                if attempt == 0 and not self.sleep(CHECK_RETRY_DELAY_S):
+                    result.aborted = True
+                    return result
+            if bases is None:
+                result.error = _("#{0} の辺りで、FH6 の画面のペイントを読み取れませんでした。").format(expected + 1)
+                return result
+            base, last = bases
+            self.assist._log(f"full check: expected={expected} base={base},{last} matched={len(matched)}")
+            self._note_names(texts, matched, entries, result)
+            result.seen.update(matched.values())
+            for number in range(len(texts)):
+                if number not in matched and 0 <= last + number < len(entries) and texts[number] is not None:
+                    result.unread.add(last + number)
+            result.unread -= result.seen
+            self.progress(min(len(entries), last + len(texts)), len(entries))
+            # 読んでいない所を飛び越えていたら、1 回だけ左へ戻って読み直す
+            gap = [index for index in range(max(0, expected), min(base, len(entries)))
+                   if index not in result.seen and index not in result.unread]
+            if gap and not stepped_back:
+                stepped_back = True
+                key, presses = "LEFT", min(CHECK_COLUMNS, (base - gap[0] + 1) // 2)
+                expected = base - presses * 2
+            else:
+                if (base - expected) % 2:
+                    result.shifts.append(max(0, min(base, expected)))
+                if base != last:
+                    result.shifts.append(next((index for number, index in matched.items() if index - number == last), base))
+                stepped_back = False
+                if last + len(texts) >= len(entries):
+                    return result
+                stalls = stalls + 1 if last == previous else 0
+                if stalls >= CHECK_MAX_STALLS:
+                    result.error = _("#{0} の辺りで、右キーを送っても FH6 の画面が進みませんでした。").format(last + 1)
+                    return result
+                previous = last
+                key, presses = "RIGHT", CHECK_COLUMNS
+                expected = last + presses * 2
+            for _step in range(presses):
+                self.press(key)
+                if not self.sleep(self.interval_s):
+                    result.aborted = True
+                    return result
+            if not self.sleep(VERIFY_SETTLE_DELAY_S):
+                result.aborted = True
+                return result
+
+
+def check_number_list(indexes: list[int], limit: int = 30) -> str:
+    text = ", ".join(f"#{index + 1}" for index in indexes[:limit])
+    return text + (" …" if len(indexes) > limit else "")
+
+
+def check_report(result: CheckResult, seconds: float) -> str:
+    """全件確認の結果の文。"""
+    if result.error:
+        return _("途中で止まりました。") + "\n" + result.error
+    lines = [_("{0} 件を確かめました（{1} 分 {2} 秒）。").format(result.total, int(seconds) // 60, int(seconds) % 60), ""]
+    missing, unread = result.missing, sorted(result.unread)
+    if not missing and not result.shifts:
+        lines.append(_("並び：保存データと同じでした。"))
+    else:
+        if result.shifts:
+            lines.append(_("並びがずれた所：{0}").format(check_number_list(result.shifts)))
+        if missing:
+            lines.append(_("画面で見つからなかったペイント（{0} 件）：{1}").format(len(missing), check_number_list(missing)))
+    if unread:
+        lines.append(_("題名・日付を読み取れなかったペイント（{0} 件）：{1}").format(len(unread), check_number_list(unread)))
+    renamed = result.renamed_creators
+    lines.append("")
+    if renamed:
+        lines.append(_("名前が変わった作成者（{0} 組）。Organizer の「作成者のまとめ」の候補に出ます：").format(len(renamed)))
+        lines += [f"  {header} → {screen}" for header, screen in renamed]
+    else:
+        lines.append(_("名前が変わった作成者は見つかりませんでした。"))
+    return "\n".join(lines)
 
 
 def reopen_timeout_message(assist: "ScreenAssist | None") -> str:
@@ -3567,7 +3855,9 @@ class NavigatorApp:
         self.refresh_protocol_status()
         self.update_preview()
         self.root.after(IPC_POLL_MS, self._poll_ipc_commands)
-        if bool(getattr(args, "autostart", False)):
+        if bool(getattr(args, "check_all", False)):
+            self.root.after(350, self.start_full_check)
+        elif bool(getattr(args, "autostart", False)):
             self.root.after(350, self.start_move)
 
     def _poll_ipc_commands(self) -> None:
@@ -3603,6 +3893,12 @@ class NavigatorApp:
                 self.root.focus_force()
             except tk.TclError:
                 pass
+            return
+
+        if action == "check":
+            # Organizer の「作成者のまとめ」から。動いている間は何もしない（ボタンと同じ）
+            self.root.lift()
+            self.start_full_check()
             return
 
         if self.running:
@@ -3865,10 +4161,12 @@ class NavigatorApp:
 
         self.preview_button = ttk.Button(btns, text=_("移動計画を確認"), command=self.update_preview)
         self.preview_button.grid(row=0, column=0, sticky="w")
+        self.check_button = ttk.Button(btns, text=_("マイデザインの全件確認"), command=self.start_full_check)
+        self.check_button.grid(row=0, column=1, padx=(8, 0))
         self.start_button = ttk.Button(btns, text=_("FH6へ移動"), command=self.start_move)
-        self.start_button.grid(row=0, column=1, padx=(8, 0))
+        self.start_button.grid(row=0, column=2, padx=(8, 0))
         self.abort_button = ttk.Button(btns, text=_("中止"), command=self.request_abort, state="disabled")
-        self.abort_button.grid(row=0, column=2, padx=(8, 0))
+        self.abort_button.grid(row=0, column=3, padx=(8, 0))
 
         # 状態の行も、長い知らせは窓を横に広げず折り返す
         self._follow_width(ttk.Label(
@@ -4182,6 +4480,7 @@ class NavigatorApp:
         state = "disabled" if running else "normal"
         self.start_button.configure(state=state)
         self.preview_button.configure(state=state)
+        self.check_button.configure(state=state)
         self.abort_button.configure(state="normal" if running else "disabled")
 
     def request_abort(self) -> None:
@@ -4447,6 +4746,143 @@ class NavigatorApp:
 
         except Exception as exc:
             self._finish(_("エラー: {0}").format(exc), error=True)
+
+    # --- マイデザインの全件確認 ---
+    def _open_check_window(self) -> None:
+        """全件確認の進み具合と結果の窓（閉じても、確認は続く）。"""
+        window = getattr(self, "_check_window", None)
+        if window is not None and window.winfo_exists():
+            window.destroy()
+        win = self._check_window = tk.Toplevel(self.root)
+        win.withdraw()
+        win.title(_("マイデザインの全件確認"))
+        set_app_icon(win)
+        frame = ttk.Frame(win, padding=14)
+        frame.pack(fill="both", expand=True)
+        self._check_status = tk.StringVar(value=_("FH6 のマイデザインを #1 から最後まで見て回ります。終わるまで FH6 を操作しないでください。"))
+        ttk.Label(frame, textvariable=self._check_status, wraplength=560, justify="left").pack(anchor="w")
+        self._check_bar = ttk.Progressbar(frame, length=560, maximum=100)
+        self._check_bar.pack(fill="x", pady=10)
+        holder = ttk.Frame(frame)
+        holder.pack(fill="both", expand=True)
+        text = self._check_text = tk.Text(holder, height=14, width=70, wrap="word", state="disabled",
+                                          font="TkTextFont", padx=8, pady=8)
+        bar = ttk.Scrollbar(holder, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(buttons, text=_("閉じる"), command=win.destroy).pack(side="right")
+        self._check_abort = ttk.Button(buttons, text=_("中止"), command=self.request_abort)
+        self._check_abort.pack(side="right", padx=(0, 8))
+        win.update_idletasks()
+        position_app_dialog(win, self.root, win.winfo_reqwidth(), win.winfo_reqheight())
+        win.deiconify()
+
+    def _update_check_window(self, status: str, percent: float | None = None, report: str | None = None) -> None:
+        def update() -> None:
+            self.status_var.set(status)
+            if not self._check_window.winfo_exists():
+                return
+            self._check_status.set(status)
+            if percent is not None:
+                self._check_bar.configure(value=percent)
+            if report is not None:
+                self._check_abort.configure(state="disabled")
+                self._check_text.configure(state="normal")
+                self._check_text.delete("1.0", "end")
+                self._check_text.insert("1.0", report)
+                self._check_text.configure(state="disabled")
+                self._check_window.deiconify()
+                self._check_window.lift()
+        self.root.after(0, update)
+
+    def start_full_check(self) -> None:
+        if self.running:
+            return
+        if not IS_WINDOWS:
+            show_app_error(self.root, _("このユーティリティはWindows専用です。"))
+            return
+        self._save_shared_settings_now()
+        try:
+            hwnd, _title = select_unique_fh6_window(find_fh6_windows())
+        except RuntimeError as exc:
+            show_app_error(self.root, str(exc))
+            return
+        self.abort_requested = False
+        self.set_running(True)
+        self._open_check_window()
+        try:
+            activate_fh6_window(hwnd)
+        except Exception as exc:
+            self._check_window.destroy()
+            self.set_running(False)
+            show_app_error(self.root, _("FH6を前面へ切り替えられませんでした。\n{0}").format(exc))
+            return
+        assist = ScreenAssist(hwnd, build_plan("1", 1), screen_wait=True, verify=True, log=bridge_log,
+                              ocr=self._shared_ocr_worker())
+        threading.Thread(target=self._full_check_worker, args=(assist, hwnd, load_shared_move_settings()), daemon=True).start()
+
+    def _full_check_worker(self, assist: ScreenAssist, hwnd: int, settings: dict) -> None:
+        started = time.perf_counter()
+
+        def progress(done: int, total: int) -> None:
+            elapsed = time.perf_counter() - started
+            remaining = int(elapsed * (total - done) / max(1, done))
+            self._update_check_window(
+                _("{0} / {1} 件（残り約 {2} 分 {3} 秒）。終わるまで FH6 を操作しないでください。").format(
+                    done, total, remaining // 60, remaining % 60), 100.0 * done / max(1, total))
+
+        result = CheckResult()
+        try:
+            result = self._run_full_check(assist, hwnd, settings, progress)
+        except Exception as exc:
+            result.error = str(exc) or type(exc).__name__
+        finally:
+            assist.close()
+        if result.aborted:
+            status, report = _("中止しました。"), _("中止しました。もう一度始めると、#1 からやり直します。")
+        else:
+            status = _("全件確認が終わりました。") if not result.error else _("全件確認が途中で止まりました。")
+            report = check_report(result, time.perf_counter() - started)
+            if not result.error:
+                for header, screen, item in result.renamed:
+                    # 2 通りの切り出し方で同じ名前に読めた物なので、2 回読んだとして数える
+                    for _time in range(2):
+                        record_creator_sighting(header, screen, item, assist.screen.key)
+        bridge_log(f"full check finished: {time.perf_counter() - started:.0f}s total={result.total} seen={len(result.seen)} "
+                   f"missing={len(result.missing)} unread={len(result.unread)} shifts={len(result.shifts)} "
+                   f"renamed={len(result.renamed_creators)} aborted={result.aborted} error={bool(result.error)}")
+        self._update_check_window(status, None if result.error or result.aborted else 100.0, report)
+        self._finish(status, alert=not result.aborted)
+
+    def _run_full_check(self, assist: ScreenAssist, hwnd: int, settings: dict, progress) -> CheckResult:
+        """マイデザインを開き直して #1 に戻し、最後まで見て回ります。キーは FH6 が前面のときだけ送ります。"""
+        sleep = self._sleep_abortable
+
+        def stopped(error: str = "") -> CheckResult:
+            return CheckResult(error=error, aborted=not error)
+
+        assist.start_background()
+        if not sleep(settings["switch_delay_ms"] / 1000.0):
+            return stopped()
+        if not is_foreground_fh6_window(hwnd):
+            return stopped(_("FH6 が前面にならないため、キーは送信していません。"))
+        if not assist.probe(sleep):
+            return stopped() if self._should_abort() else stopped(
+                _("FH6 の画面でマイデザインの選択の枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。"))
+        for key, wait in (("ESC", settings["reset_esc_delay_ms"] / 1000.0), ("RET", 0.0)):
+            if not is_foreground_fh6_window(hwnd):
+                return stopped(_("FH6 が前面でなくなったため、止めました。"))
+            send_origin_reset_step(key)
+            if not sleep(wait):
+                return stopped()
+        waited = wait_after_reopen(assist, settings["reset_ret_delay_ms"] / 1000.0, sleep)
+        if waited != "ok":
+            return stopped() if waited == "aborted" else stopped(reopen_timeout_message(assist))
+        return FullCheck(assist, lambda name: send_fh6_movement_key(hwnd, key_name_to_vk(name)), sleep,
+                         settings["interval_ms"] / 1000.0, progress).run()
 
     def _set_status_threadsafe(self, text: str) -> None:
         self.root.after(0, self.status_var.set, text)
@@ -4769,6 +5205,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--screen", choices=tuple(SCREEN_PROFILES), default=MY_DESIGNS_SCREEN.key, help=argparse.SUPPRESS)
     p.add_argument("--group", default="", help=argparse.SUPPRESS)
     p.add_argument("--autostart", action="store_true", help=argparse.SUPPRESS)
+    # Organizer の「作成者のまとめ」から：窓を出して、マイデザインの全件確認を始める
+    p.add_argument("--check-all", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--protocol-self-test-output", help=argparse.SUPPRESS)
     p.add_argument("--protocol-self-test-diagnostics-output", help=argparse.SUPPRESS)
     # Organizer の「まとめて登録・解除」から使う（窓を出さない。2026-11-21）

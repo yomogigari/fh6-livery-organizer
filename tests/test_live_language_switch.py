@@ -357,6 +357,20 @@ class BridgeLiveLanguageTests(unittest.TestCase):
         self.app._on_language_selected()
         self.root.update_idletasks()
 
+    def test_full_check_window_shows_progress_and_report(self) -> None:
+        with mock.patch.object(bridge.tk.Toplevel, "deiconify"), mock.patch.object(bridge.tk.Toplevel, "lift"):
+            self.app._open_check_window()
+            self.app._update_check_window("12 / 40", 30.0, "結果の文")
+            self.root.update()
+            self.assertEqual(self.app._check_text.get("1.0", "end").strip(), "結果の文")
+            self.assertEqual(self.app._check_status.get(), "12 / 40")
+            self.assertEqual(str(self.app._check_abort.cget("state")), "disabled")
+            # 閉じた後に届いた知らせでも止まらない
+            self.app._check_window.destroy()
+            self.app._update_check_window("40 / 40", 100.0, "終わり")
+            self.root.update()
+        self.assertEqual(self.app.status_var.get(), "40 / 40")
+
     def test_widgets_switch_and_values_are_kept(self) -> None:
         if bridge.SUITE_TK_THEME is None:
             self.skipTest("共有のテーマの部品が無い（言語の欄が出ない）")

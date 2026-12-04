@@ -5065,6 +5065,9 @@ CREATOR_SIGHTINGS_VERSION = 1
 CREATOR_SIGHTING_MIN_COUNT = 2
 
 
+_SIGHTING_LOOKALIKES = str.maketrans({"i": "1", "l": "1", "o": "0"})
+
+
 def creator_sightings_path() -> Path:
     return navigator_shared_settings_path().with_name(CREATOR_SIGHTINGS_FILE)
 
@@ -5110,8 +5113,12 @@ def creator_sighting_candidates(records: list, groups: list[list[str]], sighting
             continue
         if header in linked and linked.get(screen) == linked[header]:
             continue
-        key = (header, screen)
-        entry = found.setdefault(key, {"names": key, "count": 0, "last_seen": "", "screen_known": screen in present})
+        # I と l、O と 0 のような読み違いは、多く読めたほうの 1 つにまとめる
+        key = (header, screen.casefold().translate(_SIGHTING_LOOKALIKES))
+        entry = found.setdefault(key, {"names": (header, screen), "count": 0, "last_seen": "",
+                                       "screen_known": screen in present, "most": 0})
+        if count > entry["most"]:
+            entry.update(names=(header, screen), screen_known=screen in present, most=count)
         entry["count"] += count
         entry["last_seen"] = max(entry["last_seen"], str(item.get("last_seen") or ""))
     return sorted(found.values(), key=lambda value: (-value["count"], value["names"][0].casefold(),
@@ -21665,6 +21672,8 @@ class App:
         candidate_buttons.pack(fill="x", pady=(6, 0))
         candidate_button = ttk.Button(candidate_buttons, text=tr("creator_links.link_candidate"))
         candidate_button.pack(side="left")
+        ttk.Button(candidate_buttons, text=tr("creator_links.full_check"),
+                   command=lambda: start_full_check()).pack(side="right")
 
         bottom = ttk.Frame(outer)
         bottom.pack(fill="x", pady=(12, 0))
@@ -21769,6 +21778,30 @@ class App:
             self._set_creator_links(groups, tr("creator_links.log_linked", names=" / ".join(names)))
             refresh()
 
+        def start_full_check() -> None:
+            if not messagebox.askokcancel(tr("creator_links.title"), tr("creator_links.full_check_confirm"), parent=win):
+                return
+            try:
+                start_bridge_full_check()
+            except OSError as exc:
+                messagebox.showerror(tr("creator_links.title"), tr("creator_links.full_check_failed", error=exc), parent=win)
+
+        def sightings_stamp() -> int:
+            try:
+                return creator_sightings_path().stat().st_mtime_ns
+            except OSError:
+                return 0
+
+        def watch_sightings(previous: int) -> None:
+            # Bridge が名前の記録を書いたら、候補を出し直す
+            if not win.winfo_exists():
+                return
+            current = sightings_stamp()
+            if current != previous:
+                refresh()
+            win.after(2000, watch_sightings, current)
+
+        win.after(2000, watch_sightings, sightings_stamp())
         link_button.configure(command=link_selected)
         unlink_button.configure(command=unlink_selected)
         candidate_button.configure(command=link_candidate)
@@ -22578,6 +22611,15 @@ def integration_targets() -> dict:
                    "command": bridge_command, "register": "--register-integration",
                    "unregister": "--unregister-integration"},
     }
+
+
+def start_bridge_full_check() -> None:
+    """同じ配布の Navigator Bridge を開き、マイデザインの全件確認を始めます（起動中なら、その Bridge で始まります）。"""
+    import subprocess
+    target = integration_targets()["bridge"]
+    if not Path(target["path"]).exists():
+        raise FileNotFoundError(str(target["path"]))
+    subprocess.Popen(list(target["command"]) + ["--check-all"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def registered_integration_command(scheme: str) -> str:

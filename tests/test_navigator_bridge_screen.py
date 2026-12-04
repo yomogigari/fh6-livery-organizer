@@ -637,7 +637,7 @@ class SettingsAndHandoffTests(unittest.TestCase):
     def test_corrections_go_through_the_guarded_sender(self):
         source = BRIDGE_PATH.read_text(encoding="utf-8")
         # 送り直しも、移動と同じ「前面を確かめてから送る」関数と、左・右・下だけの変換を通す
-        self.assertEqual(source.count("lambda name: send_fh6_movement_key(hwnd, key_name_to_vk(name))"), 2)
+        self.assertEqual(source.count("lambda name: send_fh6_movement_key(hwnd, key_name_to_vk(name))"), 3)
         section = source[source.index("class ScreenAssist"):source.index("def _work_area_rect")]
         for forbidden in ("SendInput", "_send_allowed_vk", "send_origin_reset_step", "VK_UP"):
             self.assertNotIn(forbidden, section)
