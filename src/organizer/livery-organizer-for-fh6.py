@@ -7019,7 +7019,8 @@ body.dark-theme input,body.dark-theme select,body.dark-theme button,body.dark-th
 
 /* 2件を選んだときだけ、画面の下の真ん中に出す「選んだ2件を3Dで並べる」 */
 .side-by-side-float {{
-  position:fixed; left:50%; bottom:48px; z-index:85; transform:translateX(-50%);
+  /* 真ん中に置く（transform を使うと、ボタンの :hover の動きに上書きされて横へずれる） */
+  position:fixed; left:0; right:0; bottom:48px; z-index:85; width:max-content; margin:0 auto;
   padding:10px 18px; border-radius:999px; font-weight:800;
   box-shadow:0 6px 18px rgba(0,0,0,.28); pointer-events:auto;
 }}
