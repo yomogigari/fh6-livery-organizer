@@ -7017,13 +7017,18 @@ body.dark-theme input,body.dark-theme select,body.dark-theme button,body.dark-th
 }}
 
 
-/* 2件を選んだときだけ、画面の下の真ん中に出す「選んだ2件を3Dで並べる」 */
-.side-by-side-float {{
+/* 選んでいるときだけ、画面の下の真ん中に出す帯（「選んだ2件を3Dで並べる」は2件のとき・「選択解除」は1件以上のとき） */
+.selection-float {{
   /* 真ん中に置く（transform を使うと、ボタンの :hover の動きに上書きされて横へずれる） */
   position:fixed; left:0; right:0; bottom:48px; z-index:85; width:max-content; margin:0 auto;
-  padding:10px 18px; border-radius:999px; font-weight:800;
-  box-shadow:0 6px 18px rgba(0,0,0,.28); pointer-events:auto;
+  display:flex; gap:10px;
 }}
+.selection-float.hidden {{ display:none; }}
+.side-by-side-float {{
+  padding:10px 18px; border-radius:999px; font-weight:800;
+  box-shadow:0 6px 18px rgba(0,0,0,.28);
+}}
+.selection-clear-float {{ font-weight:700; }}
 .keyboard-guide {{
   position:fixed; right:12px; bottom:12px; z-index:80;
   display:flex; gap:6px; flex-wrap:wrap; max-width:470px; justify-content:flex-end;
@@ -12627,8 +12632,11 @@ body.dark-theme .creator-color-palette {{
 </main>
 
 <div id="emptyState" class="empty-state">条件に一致するペイントがありません。検索条件や絞り込みを変更してください。</div>
-<div class="keyboard-guide">
+<div id="selectionFloat" class="selection-float hidden" role="group" aria-label="選んでいるペイントの操作">
   <button id="sideBySideFloat" class="side-by-side-float hidden" type="button" title="選んだ2件を、Livery Viewer for FH6 で左右に並べて3D表示します（C キー）">選んだ2件を3Dで並べる</button>
+  <button id="selectionClearFloat" class="side-by-side-float selection-clear-float" type="button" title="選んでいるペイントの選択を、すべて外します（Esc キー）">選択解除</button>
+</div>
+<div class="keyboard-guide">
   <a class="keyboard-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©yomogigari</a><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>C 3Dで並べる</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span>
 </div>
 <nav class="mobile-bottom-nav" aria-label="スマホ用ナビゲーション">
@@ -12863,6 +12871,9 @@ body.dark-theme .creator-color-palette {{
         </p>
         <p>
           <b>3Dで並べて比べる</b>：カードを2件選んで、画面の下に出る「選んだ2件を3Dで並べる」か C キーを押す（比較の画面の「2件を3Dで並べる」でも）と、Livery Viewer for FH6 で左右に並べて表示します。片方を動かすと、もう片方も同じ向きになります。3件以上を比べているときは、2件を選択してから押してください。
+        </p>
+        <p>
+          <b>選択を外す</b>：カードを選んでいる間は、画面の下に「選択解除」が出ます。押すか、何も開いていないときに Esc キーを押すと、選択をすべて外します。
         </p>
         <p>
           <b>控えを残す</b>：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果の知らせを確かめてから、FH6 で消してください。
@@ -13131,7 +13142,7 @@ body.dark-theme .creator-color-palette {{
           <span><kbd>Ctrl</kbd> + <kbd>Z</kbd> 元に戻す</span>
           <span><kbd>Ctrl</kbd> + <kbd>Y</kbd> やり直す</span>
           <span><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> やり直す</span>
-          <span><kbd>Esc</kbd> 開いている操作パネル / ダイアログを閉じる</span>
+          <span><kbd>Esc</kbd> 開いている操作パネル / ダイアログを閉じる（何も開いていないときは、選択をすべて外す）</span>
         </div>
         <div class="help-tip">
           ダイアログを開くと、フォーカスはダイアログ内へ移動します。
@@ -16527,8 +16538,11 @@ function updateSelectionUi() {{
     compareSelected.disabled = count < 2;
     compareSelected.title = count < 2 ? "2件以上選択すると比較できます" : `選択中の${{count}}件を比較します`;
   }}
-  // ちょうど2件を選んだら、画面の下に「選んだ2件を3Dで並べる」を出す
+  // 選んでいるときは画面の下に帯を出す。「選んだ2件を3Dで並べる」はちょうど2件のときだけ
+  document.getElementById("selectionFloat")?.classList.toggle("hidden", count === 0);
   document.getElementById("sideBySideFloat")?.classList.toggle("hidden", selectedSideBySidePair().length !== 2);
+  const clearFloat = document.getElementById("selectionClearFloat");
+  if (clearFloat) clearFloat.textContent = `選択解除 (${{count}}件)`;
   cards.forEach(card => {{
     const box = card.querySelector(".card-select");
     if (box) box.checked = selectedKeys.has(card.dataset.key);
@@ -17812,11 +17826,18 @@ document.getElementById("selectVisible").addEventListener("click",()=>{{
   visible.forEach(c=>selectedKeys.add(c.dataset.key));
   applyFilters();
 }});
-document.getElementById("clearSelection").addEventListener("click",()=>{{
+// 選択をすべて外す（「選択解除」・画面の下の帯の「選択解除」・Esc キー）
+function clearAllSelection() {{
   selectedKeys.clear();
-  if (selectedOnlyMode) selectedOnlyMode = false;
-  applyFilters();
-}});
+  if (selectedOnlyMode) {{
+    selectedOnlyMode = false;
+    applyFilters();
+  }} else {{
+    updateSelectionUi();
+  }}
+}}
+document.getElementById("clearSelection").addEventListener("click", clearAllSelection);
+document.getElementById("selectionClearFloat")?.addEventListener("click", clearAllSelection);
 document.getElementById("selectedOnly").addEventListener("click", () => {{
   if (!selectedKeys.size && !selectedOnlyMode) {{
     alert("選択中のペイントがありません。");
@@ -18398,10 +18419,19 @@ document.addEventListener("keydown", e => {{
     return;
   }}
 
+  // 何も開いておらず、入力欄で打っている途中でもなければ、選択をすべて外す（開いている物があれば、閉じるだけ）
+  const anyOpen = [statQuickFilterPanel, filterPanel, secondaryActions, reportInfoPanel, creatorColorPalette]
+    .some(element => element && !element.classList.contains("hidden"))
+    || Boolean(document.getElementById("lightbox")?.classList.contains("open"));
+  const typing = Boolean(e.target?.closest?.("input, textarea, select, [contenteditable='true']"));
   setStatQuickFilterOpen(null);
   setFilterPanelOpen(false);
   setSecondaryActionsOpen(false);
   setReportInfoOpen(false);
+  if (!anyOpen && !typing && selectedKeys.size) {{
+    clearAllSelection();
+    e.preventDefault();
+  }}
 }});
 
 function duplicateTextValues(values) {{

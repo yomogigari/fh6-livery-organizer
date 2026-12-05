@@ -38,7 +38,7 @@ This repository and the release package contain three tools:
 - Liveries applied to your current cars get an **"In use on a car"** mark, with "In use on a car only" / "Not in use only" filters, and a confirmation before marking them as delete candidates. This is read (never changed) from the car thumbnail list that FH6 keeps on this PC.
 - **"Selected → Save copies"** copies the selected liveries outside the save data, so you can still view them in Livery Viewer for FH6 after deleting them in FH6.
 - When liveries are added or deleted after the report was generated, the Organizer window shows how many.
-- Report actions (decisions, filters, sorting, selection, and so on) are faster.
+- Report actions (decisions, filters, sorting, selection, and so on) are faster. While cards are selected, "Clear selection" appears at the bottom of the screen, and `Esc` also clears the selection.
 
 ### Navigator Bridge for FH6: check all My Designs
 

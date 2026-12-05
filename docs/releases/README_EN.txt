@@ -264,6 +264,8 @@ responsibility and check the game's terms of use.
 - 3D view of a livery from each report card with Livery Viewer for FH6
 - Side-by-side 3D comparison of two selected liveries ("Compare the 2 selected
   in 3D" or the C key)
+- "Clear selection" at the bottom of the screen while cards are selected, and Esc
+  to clear the selection when nothing is open
 - "In use on a car" marks for liveries applied to your current cars, with
   in-use / not-in-use filters
 - "Selected -> Save copies" keeps copies of selected liveries outside the save
