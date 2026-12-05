@@ -1,15 +1,14 @@
-Navigator Bridge for FH6 v0.8.0
+Navigator Bridge for FH6 v0.8.2
 
-公開日: 2026-12-03
+公開日: 2026-12-05
 
-Navigator Bridge for FH6 v0.8.0 は、Livery Organizer for FH6・Livery Viewer for FH6 と
+Navigator Bridge for FH6 v0.8.2 は、Livery Organizer for FH6・Livery Viewer for FH6 と
 同じ版の番号です（3つのツールは、v0.5.0から同じ版の番号で公開しています。v0.5.0の前の公開は v0.0.28）。
-Livery Viewer for FH6 と同じ版で使ってください。v0.7.0以前のBridgeは、Viewerの「FH6で移動」
-（マイバイナルグループ）の頼みを、マイデザインの移動として扱ってしまいます。
+Livery Viewer for FH6 と同じ版で使ってください。
 
-v0.8.0では、FH6の画面を見て、RETの後に選択の枠が出るまで待ち、移動の後に位置を確かめて直す
-「画面の確認」を足しました（下の「画面の確認と、ゲーム内部を読まないこと」）。Livery Viewer for FH6 の
-「バイナルグループを見る」から、FH6「マイバイナルグループ」の位置へ移動できるようにしました。
+v0.8.2では、FH6のマイデザインを #1 から最後まで見て回る「マイデザインの全件確認」を足しました
+（下の「マイデザインの全件確認」）。v0.8.0から、FH6の画面を見て、RETの後に選択の枠が出るまで待ち、
+移動の後に位置を確かめて直します（下の「画面の確認と、ゲーム内部を読まないこと」）。
 
 Livery Organizer for FH6・Livery Viewer for FH6 と言語・表示テーマ（システム設定 / ライト / ダーク）の
 設定を共有し、画面の言語（日本語 / 英語）と表示テーマを切り替えられます（v0.5.0から）。
@@ -194,6 +193,17 @@ FH6の画面の枠の作成者は、オンラインの今のゲーマータグ�
 Organizerの「作成者のまとめ」は、同じ組を2回以上読んだ物だけを候補に出します。自動では結び付けません。
 
 
+■ マイデザインの全件確認
+
+Bridgeの画面の「マイデザインの全件確認」（またはOrganizerの「作成者のまとめ」から）で、FH6の
+マイデザインを #1 から最後まで見て回り、1画面で8枚ずつ題名・作成者・日付を読みます
+（約1,000件で2〜3分）。先にFH6でマイデザインの画面を開いておいてください。
+  ・並びが保存データと同じか（ずれ・抜け）と、名前が変わった作成者を知らせます。
+  ・名前の組は、Organizerの「作成者のまとめ」の候補に出します（自動では結び付けません）。
+  ・送るキーは左・右と、最初に #1 へ戻す固定の ESC・RET だけです。
+  ・途中で止めたときは、次に #1 からやり直します。
+
+
 ■ マイバイナルグループでの移動（Livery Viewer for FH6 から）
 
 Livery Viewer for FH6 の「バイナルグループ」の道具で「FH6で移動」（または F キー）を押すと、
@@ -304,8 +314,8 @@ navigatorbridgeforfh6:// のWindows登録にはBridge本体の絶対パスが保
 通常は再登録不要:
 - 同じフォルダー・同じファイル名のEXEを新しい版で上書きした
 
-例: v0.8.0の配布ZIP（Livery-Organizer-for-FH6-v0.8.0-preview.zip）は、展開すると
-版の名前のフォルダー（Livery-Organizer-for-FH6-v0.8.0-preview\）ができ、その中にBridgeが入ります。
+例: v0.8.2の配布ZIP（Livery-Organizer-for-FH6-v0.8.2-preview.zip）は、展開すると
+版の名前のフォルダー（Livery-Organizer-for-FH6-v0.8.2-preview\）ができ、その中にBridgeが入ります。
 フォルダーの名前は版ごとに変わります（v0.4.62までの配布ZIPには、このフォルダーはありませんでした）。
 そのため、前の版と同じ場所に展開しても、Bridgeの場所が変わります。新しいフォルダーのNavigator-Bridge-for-FH6.exeを単独起動し、
 「連携を登録」をやり直してください。

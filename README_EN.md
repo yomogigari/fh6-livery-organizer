@@ -14,40 +14,38 @@ This repository and the release package contain three tools:
 | **Livery Viewer for FH6** (optional) | Shows a report's livery in 3D on the FH6 car body. Bundled starting with v0.5.0. |
 | **Navigator Bridge for FH6** (optional) | Moves the FH6 My Designs cursor to a livery position selected in Organizer. It also moves in My Vinyl Groups to a vinyl group selected in the Viewer. |
 
-**v0.8.0 Preview** (release date 2026-12-03) adds **View vinyl groups** to **Livery Viewer for FH6**, which lists your saved vinyl groups and shows one as a flat picture, and lets **Navigator Bridge for FH6** move to a vinyl group in FH6's My Vinyl Groups. Navigator Bridge now watches the FH6 screen to wait and checks the position after a move. Organizer adds marks for liveries that the same creator published again.
+**v0.8.2 Preview** (release date 2026-12-05) lets **Livery Viewer for FH6** choose liveries from a thumbnail list, a ZIP, or by drag and drop, and adds a side-by-side 3D comparison of two liveries and a view of a vinyl group on the car. Body kits are handled better, and without the GameDB the car's own wheels with generic tires are shown. Organizer adds an "In use on a car" mark, saved copies before deleting in FH6, and a notice of paints added after the report.
 
 > [!IMPORTANT]
 > This is a Preview release. FH6's internal save-data and asset formats are not public specifications, and some parsing behavior is based on observations from real data. The 3D rendering of Livery Viewer for FH6 does not exactly match the in-game appearance.
 
-## What's new in v0.8.0 Preview
+## What's new in v0.8.2 Preview
 
 > [!IMPORTANT]
-> **Use Navigator Bridge for FH6 and Livery Viewer for FH6 of the same version (v0.8.0).** An older Navigator Bridge (v0.7.0 and earlier) treats the Viewer's **Move in FH6** request (My Vinyl Groups) as a My Designs move. Replace the three tools together.
+> **Replace the three tools with v0.8.2 together.** "Selected → Save copies" and "Compare 2 in 3D" in the report work with Livery Viewer for FH6 v0.8.2. After replacing them, run "Register all" in Organizer's integration window.
 
-### Livery Viewer for FH6: vinyl groups and help
+### Livery Viewer for FH6: choosing liveries, side-by-side comparison, body kits
 
-- **View vinyl groups** in the settings window lists the vinyl groups in your save data and shows the selected one as a flat picture (drawn the same way as livery designs). The list starts in **FH6 order** (the same order as My Vinyl Groups in the game) and shows the position in FH6 such as `#3 / #2U`. It can also show a horizontal list that looks like the game.
-- It shows similar vinyl groups (70% or more of the content is the same), liveries that probably use the vinyl group (**Preview** opens the 3D view), and the shape breakdown with a weight estimate. You can save the picture as a PNG with a transparent background.
-- **Move in FH6** (the `F` key) above the picture has Navigator Bridge move to the position in FH6's My Vinyl Groups screen.
-- The **?** button at the top right of the 3D preview, the settings window, and the vinyl group window (or the `?` key) shows short help.
-- For a car with no selectable body kits or parts, **Body & parts** now says so. A car opened for the first time is complete sooner.
+- In the settings window, **Choose** next to "Paint" opens a thumbnail list (search by title, creator, or car, and sort). A ZIP with one livery can also be chosen, and you can drag a livery onto the settings window or the 3D view.
+- **Two liveries can be shown side by side** in 3D ("Compare 2 in 3D" in Organizer's comparison window). Moving one view moves the other to the same angle.
+- **A vinyl group can be shown on the car** (from View vinyl groups).
+- The **body kit is chosen from the livery title** (Rocket Bunny, LB, WB, WIDEBODY, and so on). Kit names show the manufacturer, and wide-body parts, tire widths, and wheel positions follow the kit. Kits that have no shape in the game can no longer be chosen.
+- **Without the GameDB**, the car's own wheels with generic tires are shown, sized from the game files. "Use GameDB" can be switched in the settings window.
+- Preparing a car for the first time is faster.
 
-### Navigator Bridge for FH6: watching the screen and checking the position
+### Livery Organizer for FH6: in-use mark, saved copies, notice
 
-- After `RET`, Bridge waits for the selection frame to appear on the FH6 screen instead of a fixed time. After a move, it reads the title, creator, and date of the selected tile, compares them with the target, and resends keys if they differ (up to twice). Both checks are on by default and can be turned off in the Bridge window. Captured images are neither saved nor sent.
-- Bridge moves to a vinyl group in FH6's My Vinyl Groups screen from Livery Viewer for FH6.
-- Bridge records the creator's current name read on the screen, and Organizer's Creator links uses it as a candidate.
+- Liveries applied to your current cars get an **"In use on a car"** mark, with "In use on a car only" / "Not in use only" filters, and a confirmation before marking them as delete candidates. This is read (never changed) from the car thumbnail list that FH6 keeps on this PC.
+- **"Selected → Save copies"** copies the selected liveries outside the save data, so you can still view them in Livery Viewer for FH6 after deleting them in FH6.
+- When liveries are added or deleted after the report was generated, the Organizer window shows how many.
 
-### Livery Organizer for FH6: newer versions, Creator links, and language
+### Navigator Bridge for FH6: check all My Designs
 
-- Liveries that the same creator published again get **Newer version exists** / **Latest version** marks. A filter for these groups and a bulk action that marks the shown older versions as delete candidates (undoable) are added.
-- Creator links offers the current name Navigator Bridge read on the FH6 screen as a candidate and prefers it as the representative name.
-- In Organizer and Navigator Bridge, choosing a language changes the screen immediately without restarting.
-- The report help and the first-use guide now describe Bridge's screen check and Creator links.
+- **"Check all My Designs"** goes through My Designs in FH6 from #1 to the end and checks whether the order matches the save data and which creators changed their name (about 2–3 minutes for 1,000 liveries).
 
 ### Version number
 
-Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.8.0** (since v0.5.0, the three tools share the same version number). The bundled vehicle metadata is the same as in v0.7.0: **2026-11 update / 667 vehicles / package revision 4**.
+Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.8.2** (since v0.5.0, the three tools share the same version number). The bundled vehicle metadata is the same as in v0.8.0: **2026-11 update / 667 vehicles / package revision 4**.
 
 See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the detailed change history.
 
@@ -128,8 +126,9 @@ The first time you open a 3D preview, the Viewer downloads three.js (MIT License
 With the FH6 GameDB (a decrypted SQLite file of the game's database), liveries are shown more accurately. Without the GameDB, liveries can still be shown in 3D, with the following differences:
 
 - Game logo stickers: their images are looked up in the GameDB. Without it, they are omitted.
-- Wheels and tires: the game's wheel and tire placement, sizes, and types come from the GameDB. Without it, simplified wheels and tires are shown.
-- When something is omitted or simplified because the GameDB is missing, the Viewer shows a notice at the top of the screen.
+- Wheels and tires: the game's wheel and tire placement, sizes, and types come from the GameDB. Without it, the placement and sizes are estimated from the game files, and the car's own wheels with generic tires are shown (simplified wheels for cars that cannot be estimated).
+- When something is omitted or estimated because the GameDB is missing, the Viewer shows a notice at the top of the screen.
+- Unchecking **Use GameDB** in the Viewer settings window shows liveries without the GameDB while keeping it in place.
 
 The GameDB is not included in the distribution or in this repository, and Organizer and the Viewer do not create, decrypt, copy, or modify it. A GameDB that the user has prepared locally is used, read-only, when it is placed at the following location (for other ways to specify it, see [docs/3D-PREVIEW-GAMEDB.md](docs/3D-PREVIEW-GAMEDB.md), Japanese):
 
@@ -221,10 +220,10 @@ It also does not inspect the FH6 screen with image recognition, read the game's 
 
 ## Release package
 
-GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v0.8.0-preview.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
+GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v0.8.2-preview.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
 
 ```text
-Livery-Organizer-for-FH6-v0.8.0-preview\
+Livery-Organizer-for-FH6-v0.8.2-preview\
   Livery-Organizer-for-FH6.exe
   Navigator-Bridge-for-FH6.exe
   Livery-Viewer-for-FH6\

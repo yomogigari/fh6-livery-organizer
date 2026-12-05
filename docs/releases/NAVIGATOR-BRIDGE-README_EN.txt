@@ -1,18 +1,16 @@
-Navigator Bridge for FH6 v0.8.0
+Navigator Bridge for FH6 v0.8.2
 ===============================
-Release date: 2026-12-03
+Release date: 2026-12-05
 
-Navigator Bridge for FH6 v0.8.0 shares the version number with Livery
+Navigator Bridge for FH6 v0.8.2 shares the version number with Livery
 Organizer for FH6 and Livery Viewer for FH6 (the three tools have shared one
 version number since v0.5.0; the release before v0.5.0 was v0.0.28). Use it
-with Livery Viewer for FH6 of the same version. Bridge (v0.7.0 and earlier)
-treats the Viewer's "Move in FH6" request (My Vinyl Groups) as a My Designs
-move.
+with Livery Viewer for FH6 of the same version.
 
-v0.8.0 adds the screen check: Bridge watches the FH6 screen, waits after RET
-until the selection frame appears, and checks and fixes the position after a
-move. It also moves to a vinyl group in FH6's My Vinyl Groups from View vinyl
-groups in Livery Viewer for FH6.
+v0.8.2 adds "Check all My Designs", which goes through My Designs in FH6 from
+#1 to the end (see "Check all My Designs" below). Since v0.8.0, Bridge watches
+the FH6 screen, waits after RET until the selection frame appears, and checks
+and fixes the position after a move.
 
 Bridge shares the language and theme (Follow system / Light / Dark) settings
 with Livery Organizer for FH6 and Livery Viewer for FH6, and lets you switch the
@@ -206,6 +204,21 @@ Creator Links in the Organizer offers only pairs read at least twice as
 candidates. It never links them automatically.
 
 
+■ Check all My Designs
+
+"Check all My Designs" in the Bridge window (or from "Creator Links" in
+Organizer) goes through My Designs in FH6 from #1 to the end and reads the
+title, creator, and date of eight liveries per screen (about 2-3 minutes for
+1,000 liveries). Open the My Designs screen in FH6 first.
+  - It reports whether the order matches the save data (shifts or gaps) and
+    which creators changed their name.
+  - The name pairs appear as candidates in Organizer's "Creator Links" (they
+    are never linked automatically).
+  - It only sends Left and Right, plus the fixed ESC and RET that return to #1
+    at the start.
+  - If it is stopped partway, the next run starts again from #1.
+
+
 ■ Moving in My Vinyl Groups (from Livery Viewer for FH6)
 
 Press "Move in FH6" (or the F key) in the Vinyl Groups tool of Livery Viewer
@@ -290,9 +303,9 @@ If an EXE is replaced by a newer version at the same folder and filename, the
 absolute path does not change and registration normally does not need to be
 repeated.
 
-Example: the v0.8.0 release ZIP (Livery-Organizer-for-FH6-v0.8.0-preview.zip)
+Example: the v0.8.2 release ZIP (Livery-Organizer-for-FH6-v0.8.2-preview.zip)
 extracts into a folder named after the version
-(Livery-Organizer-for-FH6-v0.8.0-preview\), and Bridge is inside that folder.
+(Livery-Organizer-for-FH6-v0.8.2-preview\), and Bridge is inside that folder.
 The folder name changes with each version from v0.5.0 on, and release ZIPs up to
 v0.4.62 did not have this folder, so Bridge's path changes even
 if you extract the new ZIP to the same place as before. Start

@@ -1,7 +1,7 @@
-Livery Organizer for FH6 v0.8.0 Preview
+Livery Organizer for FH6 v0.8.2 Preview
 =======================================
 
-Release date: 2026-12-03
+Release date: 2026-12-05
 
 Livery Organizer for FH6 is a Windows tool for listing, searching, and organizing
 paint designs (liveries) downloaded in the PC version of Forza Horizon 6.
@@ -18,42 +18,38 @@ This distribution contains three tools:
 
 This release is a preview version.
 
-In v0.8.0, Livery Viewer for FH6 adds View vinyl groups. From the settings
-window, it lists the vinyl groups in your save data and shows the selected one
-as a flat picture. It shows the FH6 order, the position in FH6, similar groups,
-liveries that probably use the group, and the shape breakdown, and "Move in
-FH6" has Navigator Bridge move to the group in FH6's My Vinyl Groups screen.
-The "?" button at the top right of the 3D preview, the settings window, and the
-vinyl group window shows short help. The rendering of Livery Viewer for FH6
-does not exactly match the in-game appearance.
+In v0.8.2, the Livery Viewer for FH6 settings window lets you choose liveries
+from a thumbnail list, a ZIP, or by drag and drop. It adds a side-by-side 3D
+comparison of two liveries (from Organizer's comparison window) and a view of a
+vinyl group on the car. The body kit is chosen from the livery title (WB,
+WIDEBODY, and so on), and kit names show the manufacturer. Without the GameDB,
+the car's own wheels with generic tires are shown. The rendering of Livery
+Viewer for FH6 does not exactly match the in-game appearance.
 
-Navigator Bridge now watches the FH6 screen: after RET it waits for the
-selection frame, and after a move it checks the position and fixes it (on by
-default; captured images are neither saved nor sent). Organizer marks liveries
-that the same creator published again ("Newer version exists" / "Latest
-version"), and Creator links offers the current name Bridge read on the screen
-as a candidate. In Organizer and Navigator Bridge, choosing a language changes
-the screen immediately.
+Organizer marks liveries applied to your current cars ("In use on a car") and
+can save copies of selected liveries outside the save data (you can still view
+them in the Viewer after deleting them in FH6). When liveries are added or
+deleted after the report, the Organizer window shows a notice.
+Navigator Bridge adds "Check all My Designs".
 
-All three tools are v0.8.0. They share settings such as the language, theme
+All three tools are v0.8.2. They share settings such as the language, theme
 (Follow system / Light / Dark), and the FH6 installation and GameSave folders.
-Use Navigator Bridge and Livery Viewer for FH6 of the same version. Navigator
-Bridge (v0.7.0 and earlier) treats the Viewer's "Move in FH6" request (My Vinyl
-Groups) as a My Designs move. Replace the three tools together.
+Replace the three tools together. "Selected -> Save copies" and "Compare 2 in
+3D" in the report work with Livery Viewer for FH6 v0.8.2.
 
 The release ZIP contains only the EXEs and the files they need to run. The Python
 version (python folder) is not included. The source code is published in the
 GitHub repository.
 
-The bundled vehicle metadata is the same as in v0.7.0: the 2026-11 update with
+The bundled vehicle metadata is the same as in v0.8.0: the 2026-11 update with
 667 vehicles and metadata package revision 4. See the bundled CHANGELOG.md
 (Japanese) for the detailed change history.
 
 
 ■ Release files
 
-Extracting the release ZIP (Livery-Organizer-for-FH6-v0.8.0-preview.zip) creates
-a folder named after the version (Livery-Organizer-for-FH6-v0.8.0-preview) that
+Extracting the release ZIP (Livery-Organizer-for-FH6-v0.8.2-preview.zip) creates
+a folder named after the version (Livery-Organizer-for-FH6-v0.8.2-preview) that
 contains the following files:
 
 Livery-Organizer-for-FH6.exe
@@ -201,9 +197,12 @@ can still be shown in 3D, with the following differences:
 - Game logo stickers: their images are looked up in the GameDB. Without it,
   they are omitted.
 - Wheels and tires: the game's wheel and tire placement, sizes, and types come
-  from the GameDB. Without it, simplified wheels and tires are shown.
-When something is omitted or simplified because the GameDB is missing, the
-Viewer shows a notice at the top of the screen.
+  from the GameDB. Without it, the placement and sizes are estimated from the
+  game files, and the car's own wheels with generic tires are shown (simplified
+  wheels for cars that cannot be estimated).
+When something is omitted or estimated because the GameDB is missing, the
+Viewer shows a notice at the top of the screen. Unchecking "Use GameDB" in the
+Viewer settings window shows liveries without the GameDB while keeping it.
 
 The GameDB is not included in the distribution, and Organizer and the Viewer do
 not create, decrypt, copy, or modify it. A GameDB that the user has prepared
