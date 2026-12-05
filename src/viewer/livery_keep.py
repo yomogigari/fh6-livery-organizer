@@ -45,9 +45,18 @@ def keep_request_uri(argv: list[str]) -> str:
     """起動の引数が控えの依頼（--uri liveryorganizerpreviewforfh6://keep?…）なら、その URI。違えば空。"""
     for index, value in enumerate(argv):
         uri = argv[index + 1] if value == "--uri" and index + 1 < len(argv) else value[6:] if value.startswith("--uri=") else ""
-        if uri.casefold().startswith(f"{URI_SCHEME}://{URI_HOST}?"):
+        if is_request(uri, URI_HOST):
             return uri
     return ""
+
+
+def is_request(uri: str, host: str) -> bool:
+    """URI がこの依頼か。ブラウザーは「…://keep?…」を「…://keep/?…」に直して渡すので、後ろの / は見ない。"""
+    try:
+        parts = urlsplit(uri)
+    except ValueError:
+        return False
+    return parts.scheme.casefold() == URI_SCHEME and parts.netloc.casefold() == host and parts.path in ("", "/")
 
 
 def requested_folders(uri: str) -> list[Path]:

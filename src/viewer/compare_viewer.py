@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-from organizer_preview_handoff import URI_SCHEME
+from livery_keep import is_request
 
 URI_HOST = "compare"
 TITLE_BAR = 36
@@ -24,7 +24,7 @@ def requested_records(argv: list[str]) -> tuple[Path, list[str]] | None:
     """起動の引数が並べて比べる依頼なら、(目録, 記録の番号 2 つ)。違えば None。"""
     for index, value in enumerate(argv):
         uri = argv[index + 1] if value == "--uri" and index + 1 < len(argv) else value[6:] if value.startswith("--uri=") else ""
-        if uri.casefold().startswith(f"{URI_SCHEME}://{URI_HOST}?"):
+        if is_request(uri, URI_HOST):
             query = parse_qs(urlsplit(uri).query)
             records = query.get("record") or []
             if len(query.get("manifest") or []) != 1 or len(records) != 2:

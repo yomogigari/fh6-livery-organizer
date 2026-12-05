@@ -1468,6 +1468,26 @@ class LiveryInspectorServer:
             self._remember_body_trim_bc7(trim.get("groups"))
             self._send(request, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
             return
+        if relative.startswith("api/local-body-kit-meta/"):
+            # ボディキットだけにある部品（専用の前照灯・フェンダーなど）の材質の色と灯の光り（2026-12-05）。
+            # 標準の車体の記録には入っていないので、部品の選択肢と同じく、キットの重ね合わせの GLB から求める
+            payload = {"body_trim_groups": {}}
+            options = self._part_options
+            try:
+                mesh = self._local_body_kit_variant_mesh(int(relative.rsplit("/", 1)[-1]))
+                if mesh is not None and options:
+                    from .body_trim_default_color import cached_body_trim_colors
+                    texture_dir = self._local_render.get("body_trim_texture_dir") or (
+                        options["vehicle_cache_root"] / "body-trim-textures")
+                    trim, _hit = cached_body_trim_colors(
+                        mesh, content_root=options["content_root"], vehicle_archive=options["asset"].archive_path,
+                        cache_root=options["vehicle_cache_root"] / "vehicle-analysis", texture_dir=texture_dir)
+                    payload["body_trim_groups"] = trim.get("groups") or {}
+                    self._remember_body_trim_bc7(trim.get("groups"))
+            except Exception as exc:  # noqa: BLE001  色が求められなくてもキットは描ける（中立色）。
+                payload["error"] = f"{type(exc).__name__}: {exc}"
+            self._send(request, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json")
+            return
         if relative.startswith("api/local-body-kit-mesh/"):
             try:
                 part_id = int(relative.rsplit("/", 1)[-1])

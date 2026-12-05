@@ -4351,9 +4351,9 @@ function scaleColorNumber(color, factor) {
 //   CHE_CorvetteZR1_09 の 32：ゲームでは模様の暗い所まで白く飽和する）が、3960（2.8）と同じ弱さになり、点いて見えな
 //   かった。3960 は今のまま。
 const LAMP_LOOK = Object.freeze({
-  litTriggers: new Map([[13, 0.6], [71, 0.6], [69, 1.6], [32, 1.6]]),
+  litTriggers: new Map([[13, 1.2], [71, 1.2], [69, 1.6], [32, 1.6]]),
   headFallbackTriggers: [15, 70],
-  headFallbackIntensity: 0.6,
+  headFallbackIntensity: 1.2,
   headReferenceIntensity: 2.828,
   headStrengthMax: 6,
   projectorGlow: 0.5,
@@ -11929,7 +11929,11 @@ async function loadPackage() {
             item.scene.name = `body-kit overlay ${bodyKitOverlay.body_kit_part_id || ''}`.trim();
             item.scene.userData.lo4_body_kit_overlay = true;
             trackObjectResources(item.scene);
-            return item;
+            // キットだけにある部品の色と灯の光り（2026-12-05）。読めなくてもキットは描く
+            const meta = String(bodyKitOverlay.endpoint).replace('api/local-body-kit-mesh/', 'api/local-body-kit-meta/');
+            return meta === bodyKitOverlay.endpoint ? item
+              : fetch(`./${meta}`, {signal: loadAbort.signal}).then(response => (response.ok ? response.json() : null))
+                .catch(() => null).then(info => { item.bodyKitMeta = info; return item; });
           })
         : Promise.resolve(null),
       loadPartOptionOverlays(activePartOptions, loadAbort.signal),
@@ -11937,6 +11941,7 @@ async function loadPackage() {
     await bodyTrimTexturePreload;
     // 部品の選択肢の重ね合わせの部品の色を契約へ加え、そのTextureも先に読む（読み済みは読み直さない）。
     mergePartOptionBodyTrim(loadResults[loadResults.length - 1]);
+    mergePartOptionBodyTrim([{meta: loadResults[loadResults.length - 2]?.bodyKitMeta}]);
     await preloadSourceBodyTrimTextures();
     reportViewerStage('assets_ready');
     if (viewerDisposed) return;
