@@ -585,7 +585,7 @@ https://yomogigari.github.io/fh6-livery-organizer/fh6-livery-organizer-demo.html
 デモは公開用のダミーデータを使用しています。
 実際のGameSave、作成者、タイトル、説明、サムネイル等は公開デモへ使用しません。
 安全のため、デモではNavigator Bridgeの起動とFH6へのキー入力を無効にしています。
-3Dプレビュー（Livery Viewer for FH6）は、デモでは使えません。デモの画面は、v0.8.0で生成したものです。
+3Dプレビュー（Livery Viewer for FH6）は、デモでは使えません。デモの画面は、v0.8.2で生成したものです。
 
 
 ■ 困ったときは（Livery Viewer for FH6）

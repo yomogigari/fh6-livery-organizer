@@ -285,7 +285,7 @@ A public demo generated from anonymized/dummy data is available here:
 
 https://yomogigari.github.io/fh6-livery-organizer/fh6-livery-organizer-demo.html
 
-For safety, the public demo disables launching Navigator Bridge and sending keys to FH6. The 3D preview (Livery Viewer for FH6) is not available in the public demo. The demo was generated with v0.8.0.
+For safety, the public demo disables launching Navigator Bridge and sending keys to FH6. The 3D preview (Livery Viewer for FH6) is not available in the public demo. The demo was generated with v0.8.2.
 
 ## Supported environment
 

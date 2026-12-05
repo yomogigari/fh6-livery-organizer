@@ -6,7 +6,7 @@
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>Livery Organizer for FH6 Demo v0.8.0</title>
+<title>Livery Organizer for FH6 Demo v0.8.2</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -886,6 +886,13 @@ body.dark-theme input,body.dark-theme select,body.dark-theme button,body.dark-th
 }
 
 
+/* 2件を選んだときだけ、画面の下の真ん中に出す「選んだ2件を3Dで並べる」 */
+.side-by-side-float {
+  /* 真ん中に置く（transform を使うと、ボタンの :hover の動きに上書きされて横へずれる） */
+  position:fixed; left:0; right:0; bottom:48px; z-index:85; width:max-content; margin:0 auto;
+  padding:10px 18px; border-radius:999px; font-weight:800;
+  box-shadow:0 6px 18px rgba(0,0,0,.28); pointer-events:auto;
+}
 .keyboard-guide {
   position:fixed; right:12px; bottom:12px; z-index:80;
   display:flex; gap:6px; flex-wrap:wrap; max-width:470px; justify-content:flex-end;
@@ -3908,6 +3915,16 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-normal-upload-date-row {
   background:color-mix(in srgb, #b45309 15%, Canvas);
   font-weight:800;
 }
+/* 車に使用中のペイント。削除候補にしたときは赤で目立たせる */
+.pill.applied-badge {
+  border-color:color-mix(in srgb, #2563eb 55%, transparent);
+  background:color-mix(in srgb, #2563eb 14%, Canvas);
+  font-weight:750;
+}
+.card[data-decision="delete"] .pill.applied-badge {
+  border-color:#c94b4b;
+  background:color-mix(in srgb, #c94b4b 22%, Canvas);
+}
 /* 更新版（同じ作成者が出し直したペイント）。古い版は灰色、最新は緑 */
 .pill.update-older {
   border-color:color-mix(in srgb, #64748b 55%, transparent);
@@ -5831,7 +5848,7 @@ body.dark-theme .creator-color-palette {
 <header>
   <section class="hero card-first-hero">
     <div class="hero-brand">
-      <h1>Livery Organizer for FH6 DEMO <span class="pill strong">v0.8.0</span></h1>
+      <h1>Livery Organizer for FH6 DEMO <span class="pill strong">v0.8.2</span></h1>
       <div class="hero-sub">デモ用ダミーデータ - 実際のGameSave情報ではありません</div>
     </div>
     <div class="stats-grid" aria-label="ペイント統計">
@@ -6074,6 +6091,8 @@ body.dark-theme .creator-color-palette {
           <button id="similarContentOnly" type="button" title="ペイントの中身が近い類似候補だけを表示">中身が近いのみ</button>
           <button id="exactDuplicateOnly" type="button" title="現在のFH6に同一内容で複数スロット存在する再ダウンロード重複だけを表示">再DL重複のみ</button>
           <button id="updateOnly" type="button" title="同じ作成者が出し直したペイント（同じ題名か中身が近く、同じ車種）の組だけを表示">更新版の組のみ</button>
+          <button id="appliedOnly" type="button" title="今の車に貼ってあるペイントだけを表示">車に使用中のみ</button>
+          <button id="unappliedOnly" type="button" title="今の車に貼っていないペイントだけを表示">車に未使用のみ</button>
           <button id="favoriteOnly" type="button">お気に入りのみ</button>
           <button id="reviewOnly" type="button">後で確認のみ</button>
         </div>
@@ -6106,6 +6125,7 @@ body.dark-theme .creator-color-palette {
             <button id="bulkDelete" type="button">選択→削除候補</button>
             <button id="bulkUndecided" type="button">選択→未決定</button>
             <button id="bulkOlderVersions" type="button" title="表示中のカードのうち「更新版あり」（古い版）だけを削除候補にします。元に戻すで戻せます">表示中の古い版→削除候補</button>
+            <button id="bulkKeepCopies" type="button" title="選択中のペイントを保存データの外へコピーします。FH6 で消した後も、Livery Viewer for FH6 で見られます">選択→控えを残す</button>
           </div>
         </section>
 
@@ -6151,10 +6171,10 @@ body.dark-theme .creator-color-palette {
               <dt>履歴コピー</dt><dd><b>0</b>件を非表示</dd>
               <dt>再DL完全一致</dt><dd><b>1</b>組 / 2件（余分 1件）</dd>
               <dt>車両DB</dt><dd>705件 / C:¥Demo¥FH6¥Forza Horizon 6</dd>
-              <dt>最終スキャン</dt><dd>2026-12-03 19:22:17</dd>
+              <dt>最終スキャン</dt><dd>2026-12-05 16:12:56</dd>
               <dt>解析データ</dt><dd>未出力（通常モード）</dd>
               <dt>サムネイル</dt><dd>HTML内に埋め込み</dd>
-              <dt>ビルド</dt><dd>v0.8.0</dd>
+              <dt>ビルド</dt><dd>v0.8.2</dd>
               <dt>UI状態</dt><dd><span id="uiStatus">初期化中</span></dd>
               <dt>保存方式</dt><dd><span id="storageStatus">確認中</span></dd>
             </dl>
@@ -6345,7 +6365,7 @@ body.dark-theme .creator-color-palette {
     <span id="organizationCompletionCounts" class="organization-completion-detail">残す 0件 / 削除候補 0件</span>
     <span id="organizationCompletionBackup" class="organization-completion-backup" data-state="none">バックアップ 未保存</span>
   </div>
-  <div id="demoDataBanner" role="note" style="margin:3px 1px 5px;padding:6px 9px;border:1px solid currentColor;border-radius:10px;font-size:11px;font-weight:800">DEMO DATA: v0.8.0 / 作成者・タイトル・説明・画像・識別情報は公開デモ用のダミーデータです。 FH6表示日付もダミー化し、再DL重複・類似候補をデモ用に含めています。適用Livery状態は未判定です。 Navigator Bridgeの起動とFH6へのキー入力は公開デモでは無効です。</div>
+  <div id="demoDataBanner" role="note" style="margin:3px 1px 5px;padding:6px 9px;border:1px solid currentColor;border-radius:10px;font-size:11px;font-weight:800">DEMO DATA: v0.8.2 / 作成者・タイトル・説明・画像・識別情報は公開デモ用のダミーデータです。 FH6表示日付もダミー化し、再DL重複・類似候補をデモ用に含めています。適用Livery状態は未判定です。 Navigator Bridgeの起動とFH6へのキー入力は公開デモでは無効です。</div>
   <div id="activeFilterChips" class="active-filter-chips" aria-label="現在の絞り込み条件" aria-live="polite"></div>
   <div id="fh6TempDeletedReviewGlobalHost"
     class="fh6-temp-delete-review-host fh6-temp-delete-review-global-host">
@@ -6486,7 +6506,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="68ca98695e83d073653b18cb"
-         data-search="296 1998 tvr cerbera speed 12 tvr cerbera speed 12 tvr_cerbera_98 デモペイント 001 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview design 09 preview design 09 unknown 20260110000000 10373 demolivery_0296_001 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_0296_001 0/5 作成方法監査"
+         data-search="296 1998 tvr cerbera speed 12 tvr cerbera speed 12 tvr_cerbera_98 デモペイント 001 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview design 09 preview design 09 20260110000000 10373 demolivery_0296_001 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_0296_001 0/5 作成方法監査"
          data-car="296"
          data-vehicle="1998 tvr cerbera speed 12"
          data-make="tvr"
@@ -6532,6 +6552,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -6549,6 +6570,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -6614,7 +6636,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="6a4a3362bd5d151dc01a4218"
-         data-search="513 1969 dodge charger r/t dodge charger r/t dod_chargerrt_69 デモペイント 002 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 31 demo creator 31 unknown 20260110160000 1426 demolivery_0513_002 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_0513_002 1/5 作成方法監査"
+         data-search="513 1969 dodge charger r/t dodge charger r/t dod_chargerrt_69 デモペイント 002 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 31 demo creator 31 20260110160000 1426 demolivery_0513_002 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_0513_002 1/5 作成方法監査"
          data-car="513"
          data-vehicle="1969 dodge charger r/t"
          data-make="dodge"
@@ -6660,6 +6682,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -6677,6 +6700,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -6742,7 +6766,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="b7758495619123ca2ee677c6"
-         data-search="1260 2010 lexus lfa lexus lfa lex_lfa_10 デモペイント 003 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 unknown 20260111080000 5647 demolivery_1260_003 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1260_003 2/5 作成方法監査"
+         data-search="1260 2010 lexus lfa lexus lfa lex_lfa_10 デモペイント 003 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 20260111080000 5647 demolivery_1260_003 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1260_003 2/5 作成方法監査"
          data-car="1260"
          data-vehicle="2010 lexus lfa"
          data-make="lexus"
@@ -6788,6 +6812,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -6805,6 +6830,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -6870,7 +6896,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="6611a6fec079e30e8bb4f3fc"
-         data-search="1273 1997 honda civic type r honda civic type r hon_civictyper_97 デモペイント 004 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 32 demo creator 32 unknown 20260112000000 5796 demolivery_1273_004 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1273_004 3/5 作成方法監査"
+         data-search="1273 1997 honda civic type r honda civic type r hon_civictyper_97 デモペイント 004 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 32 demo creator 32 20260112000000 5796 demolivery_1273_004 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1273_004 3/5 作成方法監査"
          data-car="1273"
          data-vehicle="1997 honda civic type r"
          data-make="honda"
@@ -6916,6 +6942,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -6933,6 +6960,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -6998,7 +7026,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="0382a6d10536cd4a02ad5845"
-         data-search="1276 1977 pontiac firebird trans am pontiac firebird trans am pon_firebirdtransam_77 デモペイント 005 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 25 demo creator 25 unknown 20260112160000 5945 demolivery_1276_005 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1276_005 4/5 作成方法監査"
+         data-search="1276 1977 pontiac firebird trans am pontiac firebird trans am pon_firebirdtransam_77 デモペイント 005 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 25 demo creator 25 20260112160000 5945 demolivery_1276_005 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1276_005 4/5 作成方法監査"
          data-car="1276"
          data-vehicle="1977 pontiac firebird trans am"
          data-make="pontiac"
@@ -7044,6 +7072,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -7061,6 +7090,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -7126,7 +7156,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="ba1ca20818bab312d22d3a84"
-         data-search="1376 1999 lotus elise series 1 sport 190 lotus elise series 1 sport 190 lot_elise_99 デモペイント 006 - レトロ プレビュー版の機能確認用ダミーデータです。テーマ: レトロ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 17 demo creator 17 unknown 20260111210000 6094 demolivery_1376_006 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1376_006 5/5 作成方法監査"
+         data-search="1376 1999 lotus elise series 1 sport 190 lotus elise series 1 sport 190 lot_elise_99 デモペイント 006 - レトロ プレビュー版の機能確認用ダミーデータです。テーマ: レトロ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 17 demo creator 17 20260111210000 6094 demolivery_1376_006 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1376_006 5/5 作成方法監査"
          data-car="1376"
          data-vehicle="1999 lotus elise series 1 sport 190"
          data-make="lotus"
@@ -7172,6 +7202,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -7189,6 +7220,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -7254,7 +7286,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="67c62476e0c2b1acbf4026f2"
-         data-search="1477 2011 ford transit supersportvan ford transit supersportvan for_transitssv_11 デモペイント 007 - シンプル プレビュー版の機能確認用ダミーデータです。テーマ: シンプル。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 34 demo creator 34 unknown 20260112130000 6243 demolivery_1477_007 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1477_007 0/5 作成方法監査"
+         data-search="1477 2011 ford transit supersportvan ford transit supersportvan for_transitssv_11 デモペイント 007 - シンプル プレビュー版の機能確認用ダミーデータです。テーマ: シンプル。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 34 demo creator 34 20260112130000 6243 demolivery_1477_007 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1477_007 0/5 作成方法監査"
          data-car="1477"
          data-vehicle="2011 ford transit supersportvan"
          data-make="ford"
@@ -7300,6 +7332,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -7317,6 +7350,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -7382,7 +7416,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="50205fe5927ca08c55215a35"
-         data-search="1662 1965 mini cooper s mini cooper s min_coopers_65 デモペイント 008 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 27 demo creator 27 unknown 20260113050000 6392 demolivery_1662_008 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1662_008 1/5 作成方法監査"
+         data-search="1662 1965 mini cooper s mini cooper s min_coopers_65 デモペイント 008 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 27 demo creator 27 20260113050000 6392 demolivery_1662_008 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_1662_008 1/5 作成方法監査"
          data-car="1662"
          data-vehicle="1965 mini cooper s"
          data-make="mini"
@@ -7428,6 +7462,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -7445,6 +7480,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -7510,7 +7546,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="785e36b5386b1857a1368a97"
-         data-search="2017 1968 abarth 595 esseesse abarth 595 esseesse fia_595ss_68 デモペイント 009 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 24 demo creator 24 unknown 20260113210000 6541 demolivery_2017_009 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2017_009 2/5 作成方法監査"
+         data-search="2017 1968 abarth 595 esseesse abarth 595 esseesse fia_595ss_68 デモペイント 009 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 24 demo creator 24 20260113210000 6541 demolivery_2017_009 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2017_009 2/5 作成方法監査"
          data-car="2017"
          data-vehicle="1968 abarth 595 esseesse"
          data-make="abarth"
@@ -7556,6 +7592,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -7573,6 +7610,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -7638,7 +7676,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="9578a4b6cb8de8b65a20b99a"
-         data-search="2164 2014 lamborghini huracán lp 610-4 lamborghini huracán lp 610-4 lam_huracan_15 デモペイント 010 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 20 demo creator 20 unknown 20260114130000 6690 demolivery_2164_010 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2164_010 3/5 作成方法監査"
+         data-search="2164 2014 lamborghini huracán lp 610-4 lamborghini huracán lp 610-4 lam_huracan_15 デモペイント 010 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 20 demo creator 20 20260114130000 6690 demolivery_2164_010 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2164_010 3/5 作成方法監査"
          data-car="2164"
          data-vehicle="2014 lamborghini huracán lp 610-4"
          data-make="lamborghini"
@@ -7684,6 +7722,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -7701,6 +7740,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -7766,7 +7806,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="a2dc0eda7f78b34a541000f2"
-         data-search="2412 1957 bmw isetta 300 export bmw isetta 300 export bmw_isetta_62 デモペイント 011 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample works 11 sample works 11 unknown 20260113180000 861 demolivery_2412_011 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2412_011 4/5 作成方法監査"
+         data-search="2412 1957 bmw isetta 300 export bmw isetta 300 export bmw_isetta_62 デモペイント 011 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample works 11 sample works 11 20260113180000 861 demolivery_2412_011 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2412_011 4/5 作成方法監査"
          data-car="2412"
          data-vehicle="1957 bmw isetta 300 export"
          data-make="bmw"
@@ -7812,6 +7852,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -7829,6 +7870,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -7894,7 +7936,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="4e9b8360a1ffb84810fdbbfc"
-         data-search="2430 2016 ariel nomad ariel nomad ari_nomad_16 デモペイント 012 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 18 demo creator 18 unknown 20260114100000 2556 demolivery_2430_012 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2430_012 5/5 作成方法監査"
+         data-search="2430 2016 ariel nomad ariel nomad ari_nomad_16 デモペイント 012 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 18 demo creator 18 20260114100000 2556 demolivery_2430_012 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2430_012 5/5 作成方法監査"
          data-car="2430"
          data-vehicle="2016 ariel nomad"
          data-make="ariel"
@@ -7940,6 +7982,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -7957,6 +8000,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -8022,7 +8066,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="87525a70cd70eac3474fd100"
-         data-search="2569 2015 ultima evolution coupe 1020 ultima evolution coupe 1020 ult_evolutioncoupe_15 デモペイント 013 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 26 demo creator 26 unknown 20260115020000 7137 demolivery_2569_013 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2569_013 0/5 作成方法監査"
+         data-search="2569 2015 ultima evolution coupe 1020 ultima evolution coupe 1020 ult_evolutioncoupe_15 デモペイント 013 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 26 demo creator 26 20260115020000 7137 demolivery_2569_013 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2569_013 0/5 作成方法監査"
          data-car="2569"
          data-vehicle="2015 ultima evolution coupe 1020"
          data-make="ultima"
@@ -8068,6 +8112,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -8085,6 +8130,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -8150,7 +8196,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="7d7a15ba163339f7a3fdba4a"
-         data-search="2613 1970 gmc jimmy gmc jimmy gmc_jimmy_70 デモペイント 014 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 29 demo creator 29 unknown 20260115180000 7286 demolivery_2613_014 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2613_014 1/5 作成方法監査"
+         data-search="2613 1970 gmc jimmy gmc jimmy gmc_jimmy_70 デモペイント 014 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 29 demo creator 29 20260115180000 7286 demolivery_2613_014 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_2613_014 1/5 作成方法監査"
          data-car="2613"
          data-vehicle="1970 gmc jimmy"
          data-make="gmc"
@@ -8196,6 +8242,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -8213,6 +8260,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -8278,7 +8326,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="e3677f0bc90b04614c6d7752"
-         data-search="3134 2018 renault megane r.s. renault megane r.s. ren_meganers_18 デモペイント 015 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 unknown 20260116100000 2895 demolivery_3134_015 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3134_015 2/5 作成方法監査"
+         data-search="3134 2018 renault megane r.s. renault megane r.s. ren_meganers_18 デモペイント 015 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 20260116100000 2895 demolivery_3134_015 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3134_015 2/5 作成方法監査"
          data-car="3134"
          data-vehicle="2018 renault megane r.s."
          data-make="renault"
@@ -8324,6 +8372,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -8341,6 +8390,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -8406,7 +8456,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="e03cba385b1e04402762305b"
-         data-search="3211 2017 aston martin vulcan amr pro aston martin vulcan amr pro ast_vulcanamrpro_19 デモペイント 016 - レトロ プレビュー版の機能確認用ダミーデータです。テーマ: レトロ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 14 demo creator 14 unknown 20260115150000 7584 demolivery_3211_016 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3211_016 3/5 作成方法監査"
+         data-search="3211 2017 aston martin vulcan amr pro aston martin vulcan amr pro ast_vulcanamrpro_19 デモペイント 016 - レトロ プレビュー版の機能確認用ダミーデータです。テーマ: レトロ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 14 demo creator 14 20260115150000 7584 demolivery_3211_016 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3211_016 3/5 作成方法監査"
          data-car="3211"
          data-vehicle="2017 aston martin vulcan amr pro"
          data-make="aston martin"
@@ -8452,6 +8502,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -8469,6 +8520,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -8534,7 +8586,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="2e210bc56acc23730bd998fc"
-         data-search="3359 2021 audi rs e-tron gt audi rs e-tron gt aud_etron_18 デモペイント 017 - シンプル プレビュー版の機能確認用ダミーデータです。テーマ: シンプル。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 21 demo creator 21 unknown 20260116070000 7733 demolivery_3359_017 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3359_017 4/5 作成方法監査"
+         data-search="3359 2021 audi rs e-tron gt audi rs e-tron gt aud_etron_18 デモペイント 017 - シンプル プレビュー版の機能確認用ダミーデータです。テーマ: シンプル。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 21 demo creator 21 20260116070000 7733 demolivery_3359_017 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3359_017 4/5 作成方法監査"
          data-car="3359"
          data-vehicle="2021 audi rs e-tron gt"
          data-make="audi"
@@ -8580,6 +8632,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -8597,6 +8650,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -8662,7 +8716,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="6346ae4ae22abb6bcaf611a4"
-         data-search="3367 2019 ferrari f8 tributo ferrari f8 tributo fer_f8tributo_20 デモペイント 018 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 13 demo creator 13 unknown 20260116230000 13314 demolivery_3367_018 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3367_018 5/5 作成方法監査"
+         data-search="3367 2019 ferrari f8 tributo ferrari f8 tributo fer_f8tributo_20 デモペイント 018 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 13 demo creator 13 20260116230000 13314 demolivery_3367_018 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3367_018 5/5 作成方法監査"
          data-car="3367"
          data-vehicle="2019 ferrari f8 tributo"
          data-make="ferrari"
@@ -8708,6 +8762,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -8725,6 +8780,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -8790,7 +8846,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="598b713db4a4ab5b2bc07d6e"
-         data-search="3523 2020 formula drift #151 toyota gr supra formula drift #151 toyota gr supra toy_151_supragrfd_20 デモペイント 019 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 33 demo creator 33 unknown 20260117150000 8031 demolivery_3523_019 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3523_019 0/5 作成方法監査"
+         data-search="3523 2020 formula drift #151 toyota gr supra formula drift #151 toyota gr supra toy_151_supragrfd_20 デモペイント 019 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 33 demo creator 33 20260117150000 8031 demolivery_3523_019 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3523_019 0/5 作成方法監査"
          data-car="3523"
          data-vehicle="2020 formula drift #151 toyota gr supra"
          data-make="formula drift"
@@ -8836,6 +8892,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -8853,6 +8910,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -8918,7 +8976,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="e2df823a5acf95578e64cc98"
-         data-search="3533 2022 volkswagen golf r volkswagen golf r vw_golfr_22 デモペイント 020 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 22 demo creator 22 unknown 20260118070000 8180 demolivery_3533_020 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3533_020 1/5 作成方法監査"
+         data-search="3533 2022 volkswagen golf r volkswagen golf r vw_golfr_22 デモペイント 020 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 22 demo creator 22 20260118070000 8180 demolivery_3533_020 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3533_020 1/5 作成方法監査"
          data-car="3533"
          data-vehicle="2022 volkswagen golf r"
          data-make="volkswagen"
@@ -8964,6 +9022,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -8981,6 +9040,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -9046,7 +9106,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="eb6be44735d60a09776064bd"
-         data-search="3554 2005 mitsubishi #1 sierra sierra enterprises lancer evolution time attack mitsubishi #1 sierra sierra enterprises lancer evolution time attack mit_1_evota_05 デモペイント 021 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 unknown 20260117120000 8329 demolivery_3554_021 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3554_021 2/5 作成方法監査"
+         data-search="3554 2005 mitsubishi #1 sierra sierra enterprises lancer evolution time attack mitsubishi #1 sierra sierra enterprises lancer evolution time attack mit_1_evota_05 デモペイント 021 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 20260117120000 8329 demolivery_3554_021 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3554_021 2/5 作成方法監査"
          data-car="3554"
          data-vehicle="2005 mitsubishi #1 sierra sierra enterprises lancer evolution time attack"
          data-make="mitsubishi"
@@ -9092,6 +9152,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -9109,6 +9170,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -9174,7 +9236,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="fdd121d0bc33e72e51d12cce"
-         data-search="3726 2023 acura integra a-spec acura integra a-spec acu_integra_23 デモペイント 022 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 unknown 20260118040000 14006 demolivery_3726_022 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3726_022 3/5 作成方法監査"
+         data-search="3726 2023 acura integra a-spec acura integra a-spec acu_integra_23 デモペイント 022 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 20260118040000 14006 demolivery_3726_022 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3726_022 3/5 作成方法監査"
          data-car="3726"
          data-vehicle="2023 acura integra a-spec"
          data-make="acura"
@@ -9220,6 +9282,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -9237,6 +9300,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -9302,7 +9366,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="b3b7c9fc52c581f28812f328"
-         data-search="3954 2024 chevrolet camaro zl1 chevrolet camaro zl1 che_camarozl1_24 デモペイント 023 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 15 demo creator 15 unknown 20260118200000 8627 demolivery_3954_023 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3954_023 4/5 作成方法監査"
+         data-search="3954 2024 chevrolet camaro zl1 chevrolet camaro zl1 che_camarozl1_24 デモペイント 023 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 15 demo creator 15 20260118200000 8627 demolivery_3954_023 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3954_023 4/5 作成方法監査"
          data-car="3954"
          data-vehicle="2024 chevrolet camaro zl1"
          data-make="chevrolet"
@@ -9348,6 +9412,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -9365,6 +9430,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -9430,7 +9496,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="77b2e4f7d3211b1b5a2f747f"
-         data-search="3960 1994 subaru vivio rx-r subaru vivio rx-r sub_viviorxr_94 デモペイント 025 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample livery 05 sample livery 05 unknown 20260120040000 8925 demolivery_3960_025 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3960_025 0/5 作成方法監査"
+         data-search="3960 1994 subaru vivio rx-r subaru vivio rx-r sub_viviorxr_94 デモペイント 025 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample livery 05 sample livery 05 20260120040000 8925 demolivery_3960_025 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3960_025 0/5 作成方法監査"
          data-car="3960"
          data-vehicle="1994 subaru vivio rx-r"
          data-make="subaru"
@@ -9476,6 +9542,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -9495,6 +9562,7 @@ body.dark-theme .creator-color-palette {
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
 
         <button class="pill similar compare-similar" type="button" title="類似候補: ペイントの中身が近い（中身 100%）">中身 100% · 2件</button>
+
 
 
       </span>
@@ -9544,7 +9612,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="3f08bde9c452410ef4f70229"
-         data-search="3960 1994 subaru vivio rx-r subaru vivio rx-r sub_viviorxr_94 デモペイント 024 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 16 demo creator 16 unknown 20260119120000 8776 demolivery_3960_024 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3960_024 5/5 作成方法監査"
+         data-search="3960 1994 subaru vivio rx-r subaru vivio rx-r sub_viviorxr_94 デモペイント 024 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 16 demo creator 16 20260119120000 8776 demolivery_3960_024 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3960_024 5/5 作成方法監査"
          data-car="3960"
          data-vehicle="1994 subaru vivio rx-r"
          data-make="subaru"
@@ -9590,6 +9658,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -9609,6 +9678,7 @@ body.dark-theme .creator-color-palette {
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
 
         <button class="pill similar compare-similar" type="button" title="類似候補: ペイントの中身が近い（中身 100%）">中身 100% · 2件</button>
+
 
 
       </span>
@@ -9672,7 +9742,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="bb8c5b93e8f8db60160c20f5"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 040 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 28 demo creator 28 unknown 20260125190000 2220 demolivery_3999_040 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_040 3/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 040 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 28 demo creator 28 20260125190000 2220 demolivery_3999_040 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_040 3/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -9718,6 +9788,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -9735,6 +9806,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -9786,7 +9858,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="8d7414d21f06db0280425b22"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 042 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview garage 06 preview garage 06 unknown 20260125160000 12966 demolivery_3999_042 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_042 5/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 042 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview garage 06 preview garage 06 20260125160000 12966 demolivery_3999_042 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_042 5/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -9832,6 +9904,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -9849,6 +9922,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -9900,7 +9974,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="031c51a3c39a9f9689e18b82"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 039 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 r sample racing 02 r sample racing 02 sample racing 02 r unknown 20260125030000 12447 demolivery_3999_039 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_039 2/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 039 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 r sample racing 02 r sample racing 02 sample racing 02 r 20260125030000 12447 demolivery_3999_039 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_039 2/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -9946,6 +10020,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -9963,6 +10038,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -10014,7 +10090,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="26c287e30c1afce1e9effc36"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 041 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 r sample racing 02 r sample racing 02 sample racing 02 r unknown 20260125000000 12793 demolivery_3999_041 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_041 4/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 041 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 r sample racing 02 r sample racing 02 sample racing 02 r 20260125000000 12793 demolivery_3999_041 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_041 4/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -10060,6 +10136,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -10077,6 +10154,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -10128,7 +10206,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="6f22c49dc82f974e2f284c59"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 038 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 30 demo creator 30 unknown 20260124110000 1994 demolivery_3999_038 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_038 1/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 038 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 30 demo creator 30 20260124110000 1994 demolivery_3999_038 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_038 1/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -10174,6 +10252,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -10191,6 +10270,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -10242,7 +10322,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="fafdae4fc1a56bf91ffa8f5c"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 035 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 unknown 20260123220000 5915 demolivery_3999_035 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_035 4/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 035 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 20260123220000 5915 demolivery_3999_035 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_035 4/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -10288,6 +10368,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -10305,6 +10386,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -10356,7 +10438,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="58886ce28f4f78b33580ab9f"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 037 - シンプル プレビュー版の機能確認用ダミーデータです。テーマ: シンプル。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo atelier 10 demo atelier 10 unknown 20260123190000 6213 demolivery_3999_037 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_037 0/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 037 - シンプル プレビュー版の機能確認用ダミーデータです。テーマ: シンプル。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo atelier 10 demo atelier 10 20260123190000 6213 demolivery_3999_037 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_037 0/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -10402,6 +10484,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -10419,6 +10502,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -10470,7 +10554,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="d5b5a8ffa853900b99bc3fb1"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 034 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 23 demo creator 23 unknown 20260123060000 11582 demolivery_3999_034 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_034 3/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 034 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 23 demo creator 23 20260123060000 11582 demolivery_3999_034 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_034 3/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -10516,6 +10600,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -10533,6 +10618,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -10584,7 +10670,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="8ac6fa6317d9a5ae24938279"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 036 - レトロ プレビュー版の機能確認用ダミーデータです。テーマ: レトロ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample livery 05 sample livery 05 unknown 20260123030000 6064 demolivery_3999_036 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_036 5/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 036 - レトロ プレビュー版の機能確認用ダミーデータです。テーマ: レトロ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample livery 05 sample livery 05 20260123030000 6064 demolivery_3999_036 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_036 5/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -10630,6 +10716,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -10647,6 +10734,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -10698,7 +10786,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="390f0bf09dfec84a49a6821e"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 033 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview studio 03 preview studio 03 unknown 20260122140000 11409 demolivery_3999_033 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_033 2/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 033 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview studio 03 preview studio 03 20260122140000 11409 demolivery_3999_033 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_033 2/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -10744,6 +10832,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -10761,6 +10850,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -10812,7 +10902,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="8233b07e0706cf72ae37b3ef"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 030 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 r sample racing 02 r sample racing 02 sample racing 02 r unknown 20260122010000 10890 demolivery_3999_030 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_030 5/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 030 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 r sample racing 02 r sample racing 02 sample racing 02 r 20260122010000 10890 demolivery_3999_030 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_030 5/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -10858,6 +10948,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -10875,6 +10966,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -10926,7 +11018,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="db9a95387f171c20f7097455"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 032 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview studio 03 preview studio 03 unknown 20260121220000 11236 demolivery_3999_032 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_032 1/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 032 - ストリート プレビュー版の機能確認用ダミーデータです。テーマ: ストリート。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview studio 03 preview studio 03 20260121220000 11236 demolivery_3999_032 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_032 1/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -10972,6 +11064,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -10989,6 +11082,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -11040,7 +11134,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="2a37de01886a3e18aa505692"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 029 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 sample racing 02 r sample racing 02 sample racing 02 r unknown 20260121090000 10717 demolivery_3999_029 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_029 4/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 029 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 sample racing 02 r sample racing 02 sample racing 02 r 20260121090000 10717 demolivery_3999_029 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_029 4/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -11086,6 +11180,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -11103,6 +11198,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -11154,7 +11250,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="96e156c7d5bedb6750bc96d2"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 031 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview studio 03 preview studio 03 unknown 20260121060000 11063 demolivery_3999_031 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_031 0/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 031 - レーシング プレビュー版の機能確認用ダミーデータです。テーマ: レーシング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview studio 03 preview studio 03 20260121060000 11063 demolivery_3999_031 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_031 0/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -11200,6 +11296,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -11217,6 +11314,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -11268,7 +11366,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="35e2ed972e95b76092237df7"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 028 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 sample racing 02 r sample racing 02 sample racing 02 r unknown 20260120170000 10544 demolivery_3999_028 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_028 3/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモペイント 028 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample racing 02 sample racing 02 r sample racing 02 sample racing 02 r 20260120170000 10544 demolivery_3999_028 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_028 3/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -11314,6 +11412,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -11331,6 +11430,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -11382,7 +11482,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="04b671ae171e57bb853ac9df-248a38f932"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモ再dl完全一致 再ダウンロード完全一致の整理機能を確認するためのダミーデータです。 demo redownload 90 demo redownload 90 unknown 20260120010000 9223 demolivery_3999_027 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_027 2/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモ再dl完全一致 再ダウンロード完全一致の整理機能を確認するためのダミーデータです。 demo redownload 90 demo redownload 90 20260120010000 9223 demolivery_3999_027 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_027 2/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -11428,6 +11528,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -11447,6 +11548,7 @@ body.dark-theme .creator-color-palette {
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
         <button class="pill exact-duplicate open-exact-duplicate" type="button" title="再DL重複グループを比較して残す1件を選択">再DL重複 2件</button>
         <button class="pill similar compare-similar" type="button" title="類似候補: サムネイル完全一致">画像一致 2件</button>
+
 
 
       </span>
@@ -11496,7 +11598,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="04b671ae171e57bb853ac9df"
-         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモ再dl完全一致 再ダウンロード完全一致の整理機能を確認するためのダミーデータです。 demo redownload 90 demo redownload 90 unknown 20260119090000 14698 demolivery_3999_026 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_026 1/5 作成方法監査"
+         data-search="3999 2002 nissan silvia spec-r nissan silvia spec-r nis_silviaspecr_02 デモ再dl完全一致 再ダウンロード完全一致の整理機能を確認するためのダミーデータです。 demo redownload 90 demo redownload 90 20260119090000 14698 demolivery_3999_026 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_3999_026 1/5 作成方法監査"
          data-car="3999"
          data-vehicle="2002 nissan silvia spec-r"
          data-make="nissan"
@@ -11542,6 +11644,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -11561,6 +11664,7 @@ body.dark-theme .creator-color-palette {
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
         <button class="pill exact-duplicate open-exact-duplicate" type="button" title="再DL重複グループを比較して残す1件を選択">再DL重複 2件</button>
         <button class="pill similar compare-similar" type="button" title="類似候補: サムネイル完全一致">画像一致 2件</button>
+
 
 
       </span>
@@ -11624,7 +11728,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="8f05b4bd83c0cb11061c0423"
-         data-search="4144 1992 mazda rx-7 type r mazda rx-7 type r maz_rx7_92 デモペイント 043 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample motorsport 08 sample motorsport 08 unknown 20260126080000 7107 demolivery_4144_043 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4144_043 0/5 作成方法監査"
+         data-search="4144 1992 mazda rx-7 type r mazda rx-7 type r maz_rx7_92 デモペイント 043 - クラシック プレビュー版の機能確認用ダミーデータです。テーマ: クラシック。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 sample motorsport 08 sample motorsport 08 20260126080000 7107 demolivery_4144_043 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4144_043 0/5 作成方法監査"
          data-car="4144"
          data-vehicle="1992 mazda rx-7 type r"
          data-make="mazda"
@@ -11670,6 +11774,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -11687,6 +11792,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -11752,7 +11858,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="f191a4974dcf14478d5fb3e3"
-         data-search="4163 2013 wuling sunshine s forza edition wuling sunshine s forza edition wul_hongguangsfe_20 デモペイント 044 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 19 demo creator 19 unknown 20260127000000 7256 demolivery_4163_044 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4163_044 1/5 作成方法監査"
+         data-search="4163 2013 wuling sunshine s forza edition wuling sunshine s forza edition wul_hongguangsfe_20 デモペイント 044 - スポーツ プレビュー版の機能確認用ダミーデータです。テーマ: スポーツ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo creator 19 demo creator 19 20260127000000 7256 demolivery_4163_044 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4163_044 1/5 作成方法監査"
          data-car="4163"
          data-vehicle="2013 wuling sunshine s forza edition"
          data-make="wuling"
@@ -11798,6 +11904,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -11815,6 +11922,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -11880,7 +11988,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="3a6f044ef0873783f3ea69e0"
-         data-search="4212 1993 nissan #32 skyline wtac &#x27;xtreme gtr&#x27; nissan #32 skyline wtac &#x27;xtreme gtr&#x27; nis_32_skylinewta_93 デモペイント 045 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 unknown 20260127160000 13485 demolivery_4212_045 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4212_045 2/5 作成方法監査"
+         data-search="4212 1993 nissan #32 skyline wtac &#x27;xtreme gtr&#x27; nissan #32 skyline wtac &#x27;xtreme gtr&#x27; nis_32_skylinewta_93 デモペイント 045 - ツーリング プレビュー版の機能確認用ダミーデータです。テーマ: ツーリング。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demoworks 01 demoworks 01 20260127160000 13485 demolivery_4212_045 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4212_045 2/5 作成方法監査"
          data-car="4212"
          data-vehicle="1993 nissan #32 skyline wtac &#x27;xtreme gtr&#x27;"
          data-make="nissan"
@@ -11926,6 +12034,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -11943,6 +12052,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -12008,7 +12118,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="8b4adde689e276a01f402dda"
-         data-search="4214 1995 toyota j&amp;j motorsport supra wtac toyota j&amp;j motorsport supra wtac toy_00_suprawta_95 デモペイント 047 - シンプル プレビュー版の機能確認用ダミーデータです。テーマ: シンプル。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo paint lab 07 demo paint lab 07 unknown 20260127130000 7703 demolivery_4214_047 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4214_047 4/5 作成方法監査"
+         data-search="4214 1995 toyota j&amp;j motorsport supra wtac toyota j&amp;j motorsport supra wtac toy_00_suprawta_95 デモペイント 047 - シンプル プレビュー版の機能確認用ダミーデータです。テーマ: シンプル。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo paint lab 07 demo paint lab 07 20260127130000 7703 demolivery_4214_047 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4214_047 4/5 作成方法監査"
          data-car="4214"
          data-vehicle="1995 toyota j&amp;j motorsport supra wtac"
          data-make="toyota"
@@ -12054,6 +12164,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason="content"
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -12074,6 +12185,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill similar compare-similar" type="button" title="類似候補: ペイントの中身が近い（中身 91%）">中身 91% · 2件</button>
         <span class="pill update-latest" title="同じ作成者の古い版が 1 件あります">これが最新</span>
+
 
       </span>
     </div>
@@ -12122,7 +12234,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="a90edb7b0830d972c1a59f3c"
-         data-search="4214 1995 toyota j&amp;j motorsport supra wtac toyota j&amp;j motorsport supra wtac toy_00_suprawta_95 デモペイント 046 - レトロ プレビュー版の機能確認用ダミーデータです。テーマ: レトロ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo paint lab 07 demo paint lab 07 unknown 20260126210000 7554 demolivery_4214_046 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4214_046 3/5 作成方法監査"
+         data-search="4214 1995 toyota j&amp;j motorsport supra wtac toyota j&amp;j motorsport supra wtac toy_00_suprawta_95 デモペイント 046 - レトロ プレビュー版の機能確認用ダミーデータです。テーマ: レトロ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo paint lab 07 demo paint lab 07 20260126210000 7554 demolivery_4214_046 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4214_046 3/5 作成方法監査"
          data-car="4214"
          data-vehicle="1995 toyota j&amp;j motorsport supra wtac"
          data-make="toyota"
@@ -12168,6 +12280,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason="content"
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -12188,6 +12301,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill similar compare-similar" type="button" title="類似候補: ペイントの中身が近い（中身 91%）">中身 91% · 2件</button>
         <span class="pill update-older" title="同じ作成者の新しい版があります（2026-01-27 22:00:00 JSTに取得）">更新版あり</span>
+
 
       </span>
     </div>
@@ -12250,7 +12364,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="e1de0b5d22a1f31d33012888"
-         data-search="4221 2025 gr gt prototype gr gt prototype toy_scallop_26 デモペイント 049 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo graphics 04 demo graphics 04 unknown 20260128210000 8001 demolivery_4221_049 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4221_049 0/5 作成方法監査"
+         data-search="4221 2025 gr gt prototype gr gt prototype toy_scallop_26 デモペイント 049 - テストカラー プレビュー版の機能確認用ダミーデータです。テーマ: テストカラー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo graphics 04 demo graphics 04 20260128210000 8001 demolivery_4221_049 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4221_049 0/5 作成方法監査"
          data-car="4221"
          data-vehicle="2025 gr gt prototype"
          data-make="gr"
@@ -12296,6 +12410,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason="content"
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -12316,6 +12431,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill similar compare-similar" type="button" title="類似候補: ペイントの中身が近い（中身 92%）">中身 92% · 2件</button>
         <span class="pill update-latest" title="同じ作成者の古い版が 1 件あります">これが最新</span>
+
 
       </span>
     </div>
@@ -12364,7 +12480,7 @@ body.dark-theme .creator-color-palette {
   </div>
 </article>
 <article class="card" data-key="e56c019a3c3d4ed85a26e6b3"
-         data-search="4221 2025 gr gt prototype gr gt prototype toy_scallop_26 デモペイント 048 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo graphics 04 demo graphics 04 unknown 20260128050000 7852 demolivery_4221_048 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4221_048 5/5 作成方法監査"
+         data-search="4221 2025 gr gt prototype gr gt prototype toy_scallop_26 デモペイント 048 - ストライプ プレビュー版の機能確認用ダミーデータです。テーマ: ストライプ。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 demo graphics 04 demo graphics 04 20260128050000 7852 demolivery_4221_048 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4221_048 5/5 作成方法監査"
          data-car="4221"
          data-vehicle="2025 gr gt prototype"
          data-make="gr"
@@ -12410,6 +12526,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason="content"
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -12430,6 +12547,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill similar compare-similar" type="button" title="類似候補: ペイントの中身が近い（中身 92%）">中身 92% · 2件</button>
         <span class="pill update-older" title="同じ作成者の新しい版があります（2026-01-29 06:00:00 JSTに取得）">更新版あり</span>
+
 
       </span>
     </div>
@@ -12492,7 +12610,7 @@ body.dark-theme .creator-color-palette {
   <div class="grid">
 
 <article class="card" data-key="37bc0eff7332c74618927d54"
-         data-search="4354 1990 jaguar xj-s forza edition jaguar xj-s forza edition jag_xjsfe_90 デモペイント 050 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview factory 12 preview factory 12 unknown 20260129130000 8150 demolivery_4354_050 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4354_050 1/5 作成方法監査"
+         data-search="4354 1990 jaguar xj-s forza edition jaguar xj-s forza edition jag_xjsfe_90 デモペイント 050 - ショーカー プレビュー版の機能確認用ダミーデータです。テーマ: ショーカー。作成者・タイトル・説明・画像・識別情報・fh6表示日付は実データから置き換えています。 preview factory 12 preview factory 12 20260129130000 8150 demolivery_4354_050 c:\demo\fh6\gamesave\pgs\demoprofile\containersroot\demolivery_4354_050 1/5 作成方法監査"
          data-car="4354"
          data-vehicle="1990 jaguar xj-s forza edition"
          data-make="jaguar"
@@ -12538,6 +12656,7 @@ body.dark-theme .creator-color-palette {
          data-update-reason=""
          data-preview-3d="0"
          data-preview-uri=""
+         data-preview-index=""
          data-is-new="0"
          data-tags=""
          data-applied="unknown">
@@ -12555,6 +12674,7 @@ body.dark-theme .creator-color-palette {
 
         <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
         <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
+
 
 
 
@@ -12612,7 +12732,8 @@ body.dark-theme .creator-color-palette {
 
 <div id="emptyState" class="empty-state">条件に一致するペイントがありません。検索条件や絞り込みを変更してください。</div>
 <div class="keyboard-guide">
-  <a class="keyboard-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©yomogigari</a><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span>
+  <button id="sideBySideFloat" class="side-by-side-float hidden" type="button" title="選んだ2件を、Livery Viewer for FH6 で左右に並べて3D表示します（C キー）">選んだ2件を3Dで並べる</button>
+  <a class="keyboard-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©yomogigari</a><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>C 3Dで並べる</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span>
 </div>
 <nav class="mobile-bottom-nav" aria-label="スマホ用ナビゲーション">
   <button type="button" data-mobile-action="all">一覧</button>
@@ -12625,7 +12746,7 @@ body.dark-theme .creator-color-palette {
     <div class="modal-head">
       <div>
         <h3 id="helpTitle">Livery Organizer for FH6 ヘルプ</h3>
-        <div class="small">v0.8.0 現在仕様 / 操作の流れに沿ったガイド</div>
+        <div class="small">v0.8.2 現在仕様 / 操作の流れに沿ったガイド</div>
       </div>
       <button data-close-modal="helpModal">閉じる</button>
     </div>
@@ -12843,6 +12964,15 @@ body.dark-theme .creator-color-palette {
           で組だけを表示し、
           <span class="help-path">選択・一括 → 表示中の古い版→削除候補</span>
           で古い版をまとめて削除候補にできます（元に戻すで戻せます）。
+        </p>
+        <p>
+          <b>3Dで並べて比べる</b>：カードを2件選んで、画面の下に出る「選んだ2件を3Dで並べる」か C キーを押す（比較の画面の「2件を3Dで並べる」でも）と、Livery Viewer for FH6 で左右に並べて表示します。片方を動かすと、もう片方も同じ向きになります。3件以上を比べているときは、2件を選択してから押してください。
+        </p>
+        <p>
+          <b>控えを残す</b>：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果の知らせを確かめてから、FH6 で消してください。
+        </p>
+        <p>
+          <b>車に使用中</b>：今の車に貼ってあるペイントの印です。FH6 がこのパソコンに作る、車の縮小画像の一覧から調べます（読むだけです）。レポートを作った時点の状態なので、貼り替えた後はレポートを作り直してください。一覧が無いときは印を付けず、絞り込みも使えません。
         </p>
       </section>
 
@@ -13098,6 +13228,7 @@ body.dark-theme .creator-color-palette {
           <span><kbd>D</kbd> 削除候補</span>
           <span><kbd>U</kbd> 未決定</span>
           <span><kbd>Space</kbd> 選択切替</span>
+          <span><kbd>C</kbd> 選んだ2件を3Dで並べる</span>
           <span><kbd>N</kbd> 次の未決定へ</span>
           <span><kbd>V</kbd> 次の未完了車種へ</span>
           <span><kbd>Shift+V</kbd> 前の未完了車種へ</span>
@@ -13254,6 +13385,7 @@ body.dark-theme .creator-color-palette {
       <button id="compareSelectOlder" type="button">古い候補を選択（最新以外）</button>
       <button id="compareSelectAll" type="button">比較候補をすべて選択</button>
       <button id="compareClearSelection" type="button">比較候補の選択解除</button>
+      <button id="compareSideBySide" type="button" disabled title="2件のペイントを、Livery Viewer for FH6 で左右に並べて3D表示します（3件以上のときは、2件を選択してください）">2件を3Dで並べる</button>
       <button id="compareFh6Move" type="button" disabled aria-keyshortcuts="F" title="Fキーでも実行できます">FH6で選択デザインへ移動</button>
       <span id="compareSelectionCount" class="small compare-selection-count"></span>
     </div>
@@ -13320,7 +13452,7 @@ body.dark-theme .creator-color-palette {
   <img id="lightboxImage" alt="">
 </div>
 <script>
-const FH6_BUILD = "v0.8.0";
+const FH6_BUILD = "v0.8.2";
 const REPORT_LOCALE = "ja-JP";
 const REPORT_FALLBACK_UNKNOWN_ERROR = "不明なエラー";
 const REPORT_FALLBACK_PROMISE_ERROR = "Promiseエラー";
@@ -13430,8 +13562,8 @@ function updateStorageStatus() {
 const STORAGE_PREFIX = "livery-organizer-for-fh6-demo-decision:";
 const LEGACY_STORAGE_PREFIXES = ["livery-organizer-for-fh6-demo-legacy-decision:", "livery-organizer-for-fh6-demo-legacy-v02:"];
 const FH6_MY_DESIGN_INSTANCES = [{"instance_id":"54dd78eef4db707527c3","ui_key":"68ca98695e83d073653b18cb","fingerprint":"68ca98695e83d073653b18cb","livery_id":"DemoLivery_0296_001","timestamp_raw":"20260110000000","timestamp_display":"2026-01-10 09:00:00 JST","fh6_date_raw":"2025-12-12","fh6_date_display":"12/12/2025","car_id":296,"vehicle_label":"1998 TVR Cerbera Speed 12","vehicle_make":"TVR","vehicle_model":"Cerbera Speed 12","vehicle_year":1998,"title":"デモペイント 001 - レーシング","creator":"Preview Design 09","column":1,"row":"U","slot_number":1,"position":"#001U","duplicate_instance":false},{"instance_id":"f2593ca98a3cbb74ad83","ui_key":"6a4a3362bd5d151dc01a4218","fingerprint":"6a4a3362bd5d151dc01a4218","livery_id":"DemoLivery_0513_002","timestamp_raw":"20260110160000","timestamp_display":"2026-01-11 01:00:00 JST","fh6_date_raw":"2025-12-17","fh6_date_display":"17/12/2025","car_id":513,"vehicle_label":"1969 Dodge Charger R/T","vehicle_make":"Dodge","vehicle_model":"Charger R/T","vehicle_year":1969,"title":"デモペイント 002 - ストリート","creator":"Demo Creator 31","column":1,"row":"D","slot_number":2,"position":"#001D","duplicate_instance":false},{"instance_id":"64afcc1a598c3d75bb02","ui_key":"b7758495619123ca2ee677c6","fingerprint":"b7758495619123ca2ee677c6","livery_id":"DemoLivery_1260_003","timestamp_raw":"20260111080000","timestamp_display":"2026-01-11 17:00:00 JST","fh6_date_raw":"2025-12-22","fh6_date_display":"22/12/2025","car_id":1260,"vehicle_label":"2010 Lexus LFA","vehicle_make":"Lexus","vehicle_model":"LFA","vehicle_year":2010,"title":"デモペイント 003 - クラシック","creator":"DemoWorks 01","column":2,"row":"U","slot_number":3,"position":"#002U","duplicate_instance":false},{"instance_id":"92b95cb7637d7dbfd710","ui_key":"6611a6fec079e30e8bb4f3fc","fingerprint":"6611a6fec079e30e8bb4f3fc","livery_id":"DemoLivery_1273_004","timestamp_raw":"20260112000000","timestamp_display":"2026-01-12 09:00:00 JST","fh6_date_raw":"2025-12-27","fh6_date_display":"27/12/2025","car_id":1273,"vehicle_label":"1997 Honda Civic Type R","vehicle_make":"Honda","vehicle_model":"Civic Type R","vehicle_year":1997,"title":"デモペイント 004 - スポーツ","creator":"Demo Creator 32","column":2,"row":"D","slot_number":4,"position":"#002D","duplicate_instance":false},{"instance_id":"3aa58c7211cc0d448fc8","ui_key":"0382a6d10536cd4a02ad5845","fingerprint":"0382a6d10536cd4a02ad5845","livery_id":"DemoLivery_1276_005","timestamp_raw":"20260112160000","timestamp_display":"2026-01-13 01:00:00 JST","fh6_date_raw":"2026-01-01","fh6_date_display":"01/01/2026","car_id":1276,"vehicle_label":"1977 Pontiac Firebird Trans Am","vehicle_make":"Pontiac","vehicle_model":"Firebird Trans Am","vehicle_year":1977,"title":"デモペイント 005 - ツーリング","creator":"Demo Creator 25","column":3,"row":"U","slot_number":5,"position":"#003U","duplicate_instance":false},{"instance_id":"49f2850f2a409e786c2d","ui_key":"ba1ca20818bab312d22d3a84","fingerprint":"ba1ca20818bab312d22d3a84","livery_id":"DemoLivery_1376_006","timestamp_raw":"20260111210000","timestamp_display":"2026-01-12 06:00:00 JST","fh6_date_raw":"2026-01-06","fh6_date_display":"06/01/2026","car_id":1376,"vehicle_label":"1999 Lotus Elise Series 1 Sport 190","vehicle_make":"Lotus","vehicle_model":"Elise Series 1 Sport 190","vehicle_year":1999,"title":"デモペイント 006 - レトロ","creator":"Demo Creator 17","column":3,"row":"D","slot_number":6,"position":"#003D","duplicate_instance":false},{"instance_id":"7818bee7318ee9391261","ui_key":"67c62476e0c2b1acbf4026f2","fingerprint":"67c62476e0c2b1acbf4026f2","livery_id":"DemoLivery_1477_007","timestamp_raw":"20260112130000","timestamp_display":"2026-01-12 22:00:00 JST","fh6_date_raw":"2025-12-14","fh6_date_display":"14/12/2025","car_id":1477,"vehicle_label":"2011 Ford Transit SuperSportVan","vehicle_make":"Ford","vehicle_model":"Transit SuperSportVan","vehicle_year":2011,"title":"デモペイント 007 - シンプル","creator":"Demo Creator 34","column":4,"row":"U","slot_number":7,"position":"#004U","duplicate_instance":false},{"instance_id":"da52a8b70022dbd695a6","ui_key":"50205fe5927ca08c55215a35","fingerprint":"50205fe5927ca08c55215a35","livery_id":"DemoLivery_1662_008","timestamp_raw":"20260113050000","timestamp_display":"2026-01-13 14:00:00 JST","fh6_date_raw":"2025-12-19","fh6_date_display":"19/12/2025","car_id":1662,"vehicle_label":"1965 MINI Cooper S","vehicle_make":"MINI","vehicle_model":"Cooper S","vehicle_year":1965,"title":"デモペイント 008 - ストライプ","creator":"Demo Creator 27","column":4,"row":"D","slot_number":8,"position":"#004D","duplicate_instance":false},{"instance_id":"102f35eaa32f5ab266ba","ui_key":"785e36b5386b1857a1368a97","fingerprint":"785e36b5386b1857a1368a97","livery_id":"DemoLivery_2017_009","timestamp_raw":"20260113210000","timestamp_display":"2026-01-14 06:00:00 JST","fh6_date_raw":"2025-12-24","fh6_date_display":"24/12/2025","car_id":2017,"vehicle_label":"1968 Abarth 595 esseesse","vehicle_make":"Abarth","vehicle_model":"595 esseesse","vehicle_year":1968,"title":"デモペイント 009 - テストカラー","creator":"Demo Creator 24","column":5,"row":"U","slot_number":9,"position":"#005U","duplicate_instance":false},{"instance_id":"182849b0b4b97a4632c1","ui_key":"9578a4b6cb8de8b65a20b99a","fingerprint":"9578a4b6cb8de8b65a20b99a","livery_id":"DemoLivery_2164_010","timestamp_raw":"20260114130000","timestamp_display":"2026-01-14 22:00:00 JST","fh6_date_raw":"2025-12-29","fh6_date_display":"29/12/2025","car_id":2164,"vehicle_label":"2014 Lamborghini Huracán LP 610-4","vehicle_make":"Lamborghini","vehicle_model":"Huracán LP 610-4","vehicle_year":2014,"title":"デモペイント 010 - ショーカー","creator":"Demo Creator 20","column":5,"row":"D","slot_number":10,"position":"#005D","duplicate_instance":false},{"instance_id":"e2e9cd6a17453f9f5bb8","ui_key":"a2dc0eda7f78b34a541000f2","fingerprint":"a2dc0eda7f78b34a541000f2","livery_id":"DemoLivery_2412_011","timestamp_raw":"20260113180000","timestamp_display":"2026-01-14 03:00:00 JST","fh6_date_raw":"2026-01-03","fh6_date_display":"03/01/2026","car_id":2412,"vehicle_label":"1957 BMW Isetta 300 Export","vehicle_make":"BMW","vehicle_model":"Isetta 300 Export","vehicle_year":1957,"title":"デモペイント 011 - レーシング","creator":"Sample Works 11","column":6,"row":"U","slot_number":11,"position":"#006U","duplicate_instance":false},{"instance_id":"40c64d59f4fb6e8b277e","ui_key":"4e9b8360a1ffb84810fdbbfc","fingerprint":"4e9b8360a1ffb84810fdbbfc","livery_id":"DemoLivery_2430_012","timestamp_raw":"20260114100000","timestamp_display":"2026-01-14 19:00:00 JST","fh6_date_raw":"2026-01-08","fh6_date_display":"08/01/2026","car_id":2430,"vehicle_label":"2016 Ariel Nomad","vehicle_make":"Ariel","vehicle_model":"Nomad","vehicle_year":2016,"title":"デモペイント 012 - ストリート","creator":"Demo Creator 18","column":6,"row":"D","slot_number":12,"position":"#006D","duplicate_instance":false},{"instance_id":"867c075e3f3aef1c18db","ui_key":"87525a70cd70eac3474fd100","fingerprint":"87525a70cd70eac3474fd100","livery_id":"DemoLivery_2569_013","timestamp_raw":"20260115020000","timestamp_display":"2026-01-15 11:00:00 JST","fh6_date_raw":"2025-12-16","fh6_date_display":"16/12/2025","car_id":2569,"vehicle_label":"2015 Ultima Evolution Coupe 1020","vehicle_make":"Ultima","vehicle_model":"Evolution Coupe 1020","vehicle_year":2015,"title":"デモペイント 013 - クラシック","creator":"Demo Creator 26","column":7,"row":"U","slot_number":13,"position":"#007U","duplicate_instance":false},{"instance_id":"ef5ce19a5f025efb89e9","ui_key":"7d7a15ba163339f7a3fdba4a","fingerprint":"7d7a15ba163339f7a3fdba4a","livery_id":"DemoLivery_2613_014","timestamp_raw":"20260115180000","timestamp_display":"2026-01-16 03:00:00 JST","fh6_date_raw":"2025-12-21","fh6_date_display":"21/12/2025","car_id":2613,"vehicle_label":"1970 GMC Jimmy","vehicle_make":"GMC","vehicle_model":"Jimmy","vehicle_year":1970,"title":"デモペイント 014 - スポーツ","creator":"Demo Creator 29","column":7,"row":"D","slot_number":14,"position":"#007D","duplicate_instance":false},{"instance_id":"eee61be091c65df46dc4","ui_key":"e3677f0bc90b04614c6d7752","fingerprint":"e3677f0bc90b04614c6d7752","livery_id":"DemoLivery_3134_015","timestamp_raw":"20260116100000","timestamp_display":"2026-01-16 19:00:00 JST","fh6_date_raw":"2025-12-26","fh6_date_display":"26/12/2025","car_id":3134,"vehicle_label":"2018 Renault Megane R.S.","vehicle_make":"Renault","vehicle_model":"Megane R.S.","vehicle_year":2018,"title":"デモペイント 015 - ツーリング","creator":"DemoWorks 01","column":8,"row":"U","slot_number":15,"position":"#008U","duplicate_instance":false},{"instance_id":"07db3dc2e083c2001a08","ui_key":"e03cba385b1e04402762305b","fingerprint":"e03cba385b1e04402762305b","livery_id":"DemoLivery_3211_016","timestamp_raw":"20260115150000","timestamp_display":"2026-01-16 00:00:00 JST","fh6_date_raw":"2025-12-31","fh6_date_display":"31/12/2025","car_id":3211,"vehicle_label":"2017 Aston Martin Vulcan AMR Pro","vehicle_make":"Aston Martin","vehicle_model":"Vulcan AMR Pro","vehicle_year":2017,"title":"デモペイント 016 - レトロ","creator":"Demo Creator 14","column":8,"row":"D","slot_number":16,"position":"#008D","duplicate_instance":false},{"instance_id":"b8a09e85457e1a9b7bb0","ui_key":"2e210bc56acc23730bd998fc","fingerprint":"2e210bc56acc23730bd998fc","livery_id":"DemoLivery_3359_017","timestamp_raw":"20260116070000","timestamp_display":"2026-01-16 16:00:00 JST","fh6_date_raw":"2026-01-05","fh6_date_display":"05/01/2026","car_id":3359,"vehicle_label":"2021 Audi RS e-tron GT","vehicle_make":"Audi","vehicle_model":"RS e-tron GT","vehicle_year":2021,"title":"デモペイント 017 - シンプル","creator":"Demo Creator 21","column":9,"row":"U","slot_number":17,"position":"#009U","duplicate_instance":false},{"instance_id":"816d2a4a28e007b52b2f","ui_key":"6346ae4ae22abb6bcaf611a4","fingerprint":"6346ae4ae22abb6bcaf611a4","livery_id":"DemoLivery_3367_018","timestamp_raw":"20260116230000","timestamp_display":"2026-01-17 08:00:00 JST","fh6_date_raw":"2025-12-13","fh6_date_display":"13/12/2025","car_id":3367,"vehicle_label":"2019 Ferrari F8 Tributo","vehicle_make":"Ferrari","vehicle_model":"F8 Tributo","vehicle_year":2019,"title":"デモペイント 018 - ストライプ","creator":"Demo Creator 13","column":9,"row":"D","slot_number":18,"position":"#009D","duplicate_instance":false},{"instance_id":"867daadae82b66b1e237","ui_key":"598b713db4a4ab5b2bc07d6e","fingerprint":"598b713db4a4ab5b2bc07d6e","livery_id":"DemoLivery_3523_019","timestamp_raw":"20260117150000","timestamp_display":"2026-01-18 00:00:00 JST","fh6_date_raw":"2025-12-18","fh6_date_display":"18/12/2025","car_id":3523,"vehicle_label":"2020 Formula Drift #151 Toyota GR Supra","vehicle_make":"Formula Drift","vehicle_model":"#151 Toyota GR Supra","vehicle_year":2020,"title":"デモペイント 019 - テストカラー","creator":"Demo Creator 33","column":10,"row":"U","slot_number":19,"position":"#010U","duplicate_instance":false},{"instance_id":"1c268bbcd6e3d90e8a89","ui_key":"e2df823a5acf95578e64cc98","fingerprint":"e2df823a5acf95578e64cc98","livery_id":"DemoLivery_3533_020","timestamp_raw":"20260118070000","timestamp_display":"2026-01-18 16:00:00 JST","fh6_date_raw":"2025-12-23","fh6_date_display":"23/12/2025","car_id":3533,"vehicle_label":"2022 Volkswagen Golf R","vehicle_make":"Volkswagen","vehicle_model":"Golf R","vehicle_year":2022,"title":"デモペイント 020 - ショーカー","creator":"Demo Creator 22","column":10,"row":"D","slot_number":20,"position":"#010D","duplicate_instance":false},{"instance_id":"47e9b0c32ef38f199623","ui_key":"eb6be44735d60a09776064bd","fingerprint":"eb6be44735d60a09776064bd","livery_id":"DemoLivery_3554_021","timestamp_raw":"20260117120000","timestamp_display":"2026-01-17 21:00:00 JST","fh6_date_raw":"2025-12-28","fh6_date_display":"28/12/2025","car_id":3554,"vehicle_label":"2005 Mitsubishi #1 Sierra Sierra Enterprises Lancer Evolution Time Attack","vehicle_make":"Mitsubishi","vehicle_model":"#1 Sierra Sierra Enterprises Lancer Evolution Time Attack","vehicle_year":2005,"title":"デモペイント 021 - レーシング","creator":"DemoWorks 01","column":11,"row":"U","slot_number":21,"position":"#011U","duplicate_instance":false},{"instance_id":"3b35b0ade83d138b7cb4","ui_key":"fdd121d0bc33e72e51d12cce","fingerprint":"fdd121d0bc33e72e51d12cce","livery_id":"DemoLivery_3726_022","timestamp_raw":"20260118040000","timestamp_display":"2026-01-18 13:00:00 JST","fh6_date_raw":"2026-01-02","fh6_date_display":"02/01/2026","car_id":3726,"vehicle_label":"2023 Acura Integra A-Spec","vehicle_make":"Acura","vehicle_model":"Integra A-Spec","vehicle_year":2023,"title":"デモペイント 022 - ストリート","creator":"DemoWorks 01","column":11,"row":"D","slot_number":22,"position":"#011D","duplicate_instance":false},{"instance_id":"56a502e3ade1e5f7fc8f","ui_key":"b3b7c9fc52c581f28812f328","fingerprint":"b3b7c9fc52c581f28812f328","livery_id":"DemoLivery_3954_023","timestamp_raw":"20260118200000","timestamp_display":"2026-01-19 05:00:00 JST","fh6_date_raw":"2026-01-07","fh6_date_display":"07/01/2026","car_id":3954,"vehicle_label":"2024 Chevrolet Camaro ZL1","vehicle_make":"Chevrolet","vehicle_model":"Camaro ZL1","vehicle_year":2024,"title":"デモペイント 023 - クラシック","creator":"Demo Creator 15","column":12,"row":"U","slot_number":23,"position":"#012U","duplicate_instance":false},{"instance_id":"3e97d4b3577af7f7eb17","ui_key":"3f08bde9c452410ef4f70229","fingerprint":"3f08bde9c452410ef4f70229","livery_id":"DemoLivery_3960_024","timestamp_raw":"20260119120000","timestamp_display":"2026-01-19 21:00:00 JST","fh6_date_raw":"2025-12-15","fh6_date_display":"15/12/2025","car_id":3960,"vehicle_label":"1994 Subaru Vivio RX-R","vehicle_make":"Subaru","vehicle_model":"Vivio RX-R","vehicle_year":1994,"title":"デモペイント 024 - スポーツ","creator":"Demo Creator 16","column":12,"row":"D","slot_number":24,"position":"#012D","duplicate_instance":false},{"instance_id":"cb09a6a1d9cb0ec30fd8","ui_key":"77b2e4f7d3211b1b5a2f747f","fingerprint":"77b2e4f7d3211b1b5a2f747f","livery_id":"DemoLivery_3960_025","timestamp_raw":"20260120040000","timestamp_display":"2026-01-20 13:00:00 JST","fh6_date_raw":"2025-12-20","fh6_date_display":"20/12/2025","car_id":3960,"vehicle_label":"1994 Subaru Vivio RX-R","vehicle_make":"Subaru","vehicle_model":"Vivio RX-R","vehicle_year":1994,"title":"デモペイント 025 - ツーリング","creator":"Sample Livery 05","column":13,"row":"U","slot_number":25,"position":"#013U","duplicate_instance":false},{"instance_id":"2bfd9bc80b5331789018","ui_key":"04b671ae171e57bb853ac9df","fingerprint":"04b671ae171e57bb853ac9df","livery_id":"DemoLivery_3999_026","timestamp_raw":"20260119090000","timestamp_display":"2026-01-19 18:00:00 JST","fh6_date_raw":"2025-12-25","fh6_date_display":"25/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモ再DL完全一致","creator":"Demo ReDownload 90","column":13,"row":"D","slot_number":26,"position":"#013D","duplicate_instance":true},{"instance_id":"f60dbcc641cb501fd531","ui_key":"04b671ae171e57bb853ac9df-248a38f932","fingerprint":"04b671ae171e57bb853ac9df","livery_id":"DemoLivery_3999_027","timestamp_raw":"20260120010000","timestamp_display":"2026-01-20 10:00:00 JST","fh6_date_raw":"2025-12-30","fh6_date_display":"30/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモ再DL完全一致","creator":"Demo ReDownload 90","column":14,"row":"U","slot_number":27,"position":"#014U","duplicate_instance":true},{"instance_id":"984c50e0fe1eb68bdfa7","ui_key":"35e2ed972e95b76092237df7","fingerprint":"35e2ed972e95b76092237df7","livery_id":"DemoLivery_3999_028","timestamp_raw":"20260120170000","timestamp_display":"2026-01-21 02:00:00 JST","fh6_date_raw":"2026-01-04","fh6_date_display":"04/01/2026","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 028 - ストライプ","creator":"Sample Racing 02","column":14,"row":"D","slot_number":28,"position":"#014D","duplicate_instance":false},{"instance_id":"5ea6cd60c6cf715077c9","ui_key":"96e156c7d5bedb6750bc96d2","fingerprint":"96e156c7d5bedb6750bc96d2","livery_id":"DemoLivery_3999_031","timestamp_raw":"20260121060000","timestamp_display":"2026-01-21 15:00:00 JST","fh6_date_raw":"2025-12-22","fh6_date_display":"22/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 031 - レーシング","creator":"Preview Studio 03","column":15,"row":"U","slot_number":29,"position":"#015U","duplicate_instance":false},{"instance_id":"4e422f4461c190cc178b","ui_key":"2a37de01886a3e18aa505692","fingerprint":"2a37de01886a3e18aa505692","livery_id":"DemoLivery_3999_029","timestamp_raw":"20260121090000","timestamp_display":"2026-01-21 18:00:00 JST","fh6_date_raw":"2025-12-12","fh6_date_display":"12/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 029 - テストカラー","creator":"Sample Racing 02","column":15,"row":"D","slot_number":30,"position":"#015D","duplicate_instance":false},{"instance_id":"4e44368f97e375bf38e5","ui_key":"db9a95387f171c20f7097455","fingerprint":"db9a95387f171c20f7097455","livery_id":"DemoLivery_3999_032","timestamp_raw":"20260121220000","timestamp_display":"2026-01-22 07:00:00 JST","fh6_date_raw":"2025-12-27","fh6_date_display":"27/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 032 - ストリート","creator":"Preview Studio 03","column":16,"row":"U","slot_number":31,"position":"#016U","duplicate_instance":false},{"instance_id":"4c12771c9467b5ef5897","ui_key":"8233b07e0706cf72ae37b3ef","fingerprint":"8233b07e0706cf72ae37b3ef","livery_id":"DemoLivery_3999_030","timestamp_raw":"20260122010000","timestamp_display":"2026-01-22 10:00:00 JST","fh6_date_raw":"2025-12-17","fh6_date_display":"17/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 030 - ショーカー","creator":"Sample Racing 02 R","column":16,"row":"D","slot_number":32,"position":"#016D","duplicate_instance":false},{"instance_id":"ae78e820e00b67a4e808","ui_key":"390f0bf09dfec84a49a6821e","fingerprint":"390f0bf09dfec84a49a6821e","livery_id":"DemoLivery_3999_033","timestamp_raw":"20260122140000","timestamp_display":"2026-01-22 23:00:00 JST","fh6_date_raw":"2026-01-01","fh6_date_display":"01/01/2026","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 033 - クラシック","creator":"Preview Studio 03","column":17,"row":"U","slot_number":33,"position":"#017U","duplicate_instance":false},{"instance_id":"aa25e21451dbf10e3b99","ui_key":"8ac6fa6317d9a5ae24938279","fingerprint":"8ac6fa6317d9a5ae24938279","livery_id":"DemoLivery_3999_036","timestamp_raw":"20260123030000","timestamp_display":"2026-01-23 12:00:00 JST","fh6_date_raw":"2025-12-19","fh6_date_display":"19/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 036 - レトロ","creator":"Sample Livery 05","column":17,"row":"D","slot_number":34,"position":"#017D","duplicate_instance":false},{"instance_id":"51d4be22b729766c31a9","ui_key":"d5b5a8ffa853900b99bc3fb1","fingerprint":"d5b5a8ffa853900b99bc3fb1","livery_id":"DemoLivery_3999_034","timestamp_raw":"20260123060000","timestamp_display":"2026-01-23 15:00:00 JST","fh6_date_raw":"2026-01-06","fh6_date_display":"06/01/2026","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 034 - スポーツ","creator":"Demo Creator 23","column":18,"row":"U","slot_number":35,"position":"#018U","duplicate_instance":false},{"instance_id":"496e76cd837eac87390b","ui_key":"58886ce28f4f78b33580ab9f","fingerprint":"58886ce28f4f78b33580ab9f","livery_id":"DemoLivery_3999_037","timestamp_raw":"20260123190000","timestamp_display":"2026-01-24 04:00:00 JST","fh6_date_raw":"2025-12-24","fh6_date_display":"24/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 037 - シンプル","creator":"Demo Atelier 10","column":18,"row":"D","slot_number":36,"position":"#018D","duplicate_instance":false},{"instance_id":"755be3b516717bc33fe5","ui_key":"fafdae4fc1a56bf91ffa8f5c","fingerprint":"fafdae4fc1a56bf91ffa8f5c","livery_id":"DemoLivery_3999_035","timestamp_raw":"20260123220000","timestamp_display":"2026-01-24 07:00:00 JST","fh6_date_raw":"2025-12-14","fh6_date_display":"14/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 035 - ツーリング","creator":"DemoWorks 01","column":19,"row":"U","slot_number":37,"position":"#019U","duplicate_instance":false},{"instance_id":"fd243b076ee3d260c484","ui_key":"6f22c49dc82f974e2f284c59","fingerprint":"6f22c49dc82f974e2f284c59","livery_id":"DemoLivery_3999_038","timestamp_raw":"20260124110000","timestamp_display":"2026-01-24 20:00:00 JST","fh6_date_raw":"2025-12-29","fh6_date_display":"29/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 038 - ストライプ","creator":"Demo Creator 30","column":19,"row":"D","slot_number":38,"position":"#019D","duplicate_instance":false},{"instance_id":"703b0693a894b1d9c854","ui_key":"26c287e30c1afce1e9effc36","fingerprint":"26c287e30c1afce1e9effc36","livery_id":"DemoLivery_3999_041","timestamp_raw":"20260125000000","timestamp_display":"2026-01-25 09:00:00 JST","fh6_date_raw":"2025-12-16","fh6_date_display":"16/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 041 - レーシング","creator":"Sample Racing 02 R","column":20,"row":"U","slot_number":39,"position":"#020U","duplicate_instance":false},{"instance_id":"fcc4cd38e73283cd5221","ui_key":"031c51a3c39a9f9689e18b82","fingerprint":"031c51a3c39a9f9689e18b82","livery_id":"DemoLivery_3999_039","timestamp_raw":"20260125030000","timestamp_display":"2026-01-25 12:00:00 JST","fh6_date_raw":"2026-01-03","fh6_date_display":"03/01/2026","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 039 - テストカラー","creator":"Sample Racing 02 R","column":20,"row":"D","slot_number":40,"position":"#020D","duplicate_instance":false},{"instance_id":"d2dbb6230d416d1b2a5c","ui_key":"8d7414d21f06db0280425b22","fingerprint":"8d7414d21f06db0280425b22","livery_id":"DemoLivery_3999_042","timestamp_raw":"20260125160000","timestamp_display":"2026-01-26 01:00:00 JST","fh6_date_raw":"2025-12-21","fh6_date_display":"21/12/2025","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 042 - ストリート","creator":"Preview Garage 06","column":21,"row":"U","slot_number":41,"position":"#021U","duplicate_instance":false},{"instance_id":"1882b587bc463f79823b","ui_key":"bb8c5b93e8f8db60160c20f5","fingerprint":"bb8c5b93e8f8db60160c20f5","livery_id":"DemoLivery_3999_040","timestamp_raw":"20260125190000","timestamp_display":"2026-01-26 04:00:00 JST","fh6_date_raw":"2026-01-08","fh6_date_display":"08/01/2026","car_id":3999,"vehicle_label":"2002 Nissan Silvia Spec-R","vehicle_make":"Nissan","vehicle_model":"Silvia Spec-R","vehicle_year":2002,"title":"デモペイント 040 - ショーカー","creator":"Demo Creator 28","column":21,"row":"D","slot_number":42,"position":"#021D","duplicate_instance":false},{"instance_id":"c6ba92b55fea71a335b7","ui_key":"8f05b4bd83c0cb11061c0423","fingerprint":"8f05b4bd83c0cb11061c0423","livery_id":"DemoLivery_4144_043","timestamp_raw":"20260126080000","timestamp_display":"2026-01-26 17:00:00 JST","fh6_date_raw":"2025-12-26","fh6_date_display":"26/12/2025","car_id":4144,"vehicle_label":"1992 Mazda RX-7 Type R","vehicle_make":"Mazda","vehicle_model":"RX-7 Type R","vehicle_year":1992,"title":"デモペイント 043 - クラシック","creator":"Sample Motorsport 08","column":22,"row":"U","slot_number":43,"position":"#022U","duplicate_instance":false},{"instance_id":"d22a31e67054c519ee59","ui_key":"f191a4974dcf14478d5fb3e3","fingerprint":"f191a4974dcf14478d5fb3e3","livery_id":"DemoLivery_4163_044","timestamp_raw":"20260127000000","timestamp_display":"2026-01-27 09:00:00 JST","fh6_date_raw":"2025-12-31","fh6_date_display":"31/12/2025","car_id":4163,"vehicle_label":"2013 Wuling Sunshine S Forza Edition","vehicle_make":"Wuling","vehicle_model":"Sunshine S Forza Edition","vehicle_year":2013,"title":"デモペイント 044 - スポーツ","creator":"Demo Creator 19","column":22,"row":"D","slot_number":44,"position":"#022D","duplicate_instance":false},{"instance_id":"d4d01c59e01eee965632","ui_key":"3a6f044ef0873783f3ea69e0","fingerprint":"3a6f044ef0873783f3ea69e0","livery_id":"DemoLivery_4212_045","timestamp_raw":"20260127160000","timestamp_display":"2026-01-28 01:00:00 JST","fh6_date_raw":"2026-01-05","fh6_date_display":"05/01/2026","car_id":4212,"vehicle_label":"1993 Nissan #32 Skyline WTAC 'Xtreme GTR'","vehicle_make":"Nissan","vehicle_model":"#32 Skyline WTAC 'Xtreme GTR'","vehicle_year":1993,"title":"デモペイント 045 - ツーリング","creator":"DemoWorks 01","column":23,"row":"U","slot_number":45,"position":"#023U","duplicate_instance":false},{"instance_id":"5b5bd937aec6941787a4","ui_key":"a90edb7b0830d972c1a59f3c","fingerprint":"a90edb7b0830d972c1a59f3c","livery_id":"DemoLivery_4214_046","timestamp_raw":"20260126210000","timestamp_display":"2026-01-27 06:00:00 JST","fh6_date_raw":"2025-12-13","fh6_date_display":"13/12/2025","car_id":4214,"vehicle_label":"1995 Toyota J&J Motorsport Supra WTAC","vehicle_make":"Toyota","vehicle_model":"J&J Motorsport Supra WTAC","vehicle_year":1995,"title":"デモペイント 046 - レトロ","creator":"Demo Paint Lab 07","column":23,"row":"D","slot_number":46,"position":"#023D","duplicate_instance":false},{"instance_id":"0f71576c7d2f4cfb5ebf","ui_key":"8b4adde689e276a01f402dda","fingerprint":"8b4adde689e276a01f402dda","livery_id":"DemoLivery_4214_047","timestamp_raw":"20260127130000","timestamp_display":"2026-01-27 22:00:00 JST","fh6_date_raw":"2025-12-18","fh6_date_display":"18/12/2025","car_id":4214,"vehicle_label":"1995 Toyota J&J Motorsport Supra WTAC","vehicle_make":"Toyota","vehicle_model":"J&J Motorsport Supra WTAC","vehicle_year":1995,"title":"デモペイント 047 - シンプル","creator":"Demo Paint Lab 07","column":24,"row":"U","slot_number":47,"position":"#024U","duplicate_instance":false},{"instance_id":"37822e2b9b7b11fb778c","ui_key":"e56c019a3c3d4ed85a26e6b3","fingerprint":"e56c019a3c3d4ed85a26e6b3","livery_id":"DemoLivery_4221_048","timestamp_raw":"20260128050000","timestamp_display":"2026-01-28 14:00:00 JST","fh6_date_raw":"2025-12-23","fh6_date_display":"23/12/2025","car_id":4221,"vehicle_label":"2025 GR GT Prototype","vehicle_make":"GR","vehicle_model":"GT Prototype","vehicle_year":2025,"title":"デモペイント 048 - ストライプ","creator":"Demo Graphics 04","column":24,"row":"D","slot_number":48,"position":"#024D","duplicate_instance":false},{"instance_id":"53dd390300c5aed18a3e","ui_key":"e1de0b5d22a1f31d33012888","fingerprint":"e1de0b5d22a1f31d33012888","livery_id":"DemoLivery_4221_049","timestamp_raw":"20260128210000","timestamp_display":"2026-01-29 06:00:00 JST","fh6_date_raw":"2025-12-28","fh6_date_display":"28/12/2025","car_id":4221,"vehicle_label":"2025 GR GT Prototype","vehicle_make":"GR","vehicle_model":"GT Prototype","vehicle_year":2025,"title":"デモペイント 049 - テストカラー","creator":"Demo Graphics 04","column":25,"row":"U","slot_number":49,"position":"#025U","duplicate_instance":false},{"instance_id":"9dfab820bd8faf1cb04c","ui_key":"37bc0eff7332c74618927d54","fingerprint":"37bc0eff7332c74618927d54","livery_id":"DemoLivery_4354_050","timestamp_raw":"20260129130000","timestamp_display":"2026-01-29 22:00:00 JST","fh6_date_raw":"2026-01-02","fh6_date_display":"02/01/2026","car_id":4354,"vehicle_label":"1990 Jaguar XJ-S Forza Edition","vehicle_make":"Jaguar","vehicle_model":"XJ-S Forza Edition","vehicle_year":1990,"title":"デモペイント 050 - ショーカー","creator":"Preview Factory 12","column":25,"row":"D","slot_number":50,"position":"#025D","duplicate_instance":false}];
-const FH6_TEMP_DELETE_STORAGE_KEY = "livery-organizer-for-fh6-demo-temp-deleted:0edeb58c8ad78c830f55";
-const LEGACY_FH6_TEMP_DELETE_STORAGE_KEYS = ["livery-organizer-for-fh6-demo-legacy-temp-deleted:0edeb58c8ad78c830f55"];
+const FH6_TEMP_DELETE_STORAGE_KEY = "livery-organizer-for-fh6-demo-temp-deleted:f649d7e907932ba01912";
+const LEGACY_FH6_TEMP_DELETE_STORAGE_KEYS = ["livery-organizer-for-fh6-demo-legacy-temp-deleted:f649d7e907932ba01912"];
 let fh6TempDeletedInstanceIds = new Set();
 let FH6_CURRENT_MY_DESIGN_INSTANCES = [];
 
@@ -13476,7 +13608,12 @@ function rebuildCurrentFh6MyDesignInstances() {
 fh6TempDeletedInstanceIds = loadFh6TempDeletedInstanceIds();
 rebuildCurrentFh6MyDesignInstances();
 
+// 古い形式の判定の移し替えは、カードごとにこのページで 1 回だけ調べる（判定を読むたびに localStorage を何度も読んでいた）。
+// 調べたカードの表は関数に持たせる（読み込みの途中で呼ばれても動くように）
 function migrateLegacyDecision(card) {
+  const checked = migrateLegacyDecision.checked || (migrateLegacyDecision.checked = new WeakSet());
+  if (checked.has(card)) return;
+  checked.add(card);
   const currentKey = STORAGE_PREFIX + card.dataset.key;
   if (storageGet(currentKey)) return;
   for (const prefix of LEGACY_STORAGE_PREFIXES) {
@@ -13495,6 +13632,7 @@ const CREATOR_COLOR_DEFS = Object.freeze({
   cyan:"#0891b2", blue:"#5873f6", purple:"#8a63e8", pink:"#d84f93"
 });
 const cards = [...document.querySelectorAll(".card")];
+const appliedStateKnown = cards.some(card => card.dataset.applied !== "unknown");
 
 function sanitizeCreatorColorMap(value) {
   const result = {};
@@ -13642,6 +13780,7 @@ let similarOnlyMode = false;
 let similarKindMode = "all";
 let exactDuplicateOnlyMode = false;
 let updateOnlyMode = false;
+let appliedMode = "all";  // all・applied（車に使用中）・not_found（車に未使用）
 const SIMILAR_KIND_LABELS = Object.freeze({
   all:"すべて",
   image:"画像一致",
@@ -13852,6 +13991,7 @@ function clearCriteriaForVehicleFocus() {
   similarKindMode = "all";
   exactDuplicateOnlyMode = false;
   updateOnlyMode = false;
+  appliedMode = "all";
   newOnlyMode = false;
   favoriteOnlyMode = false;
   reviewOnlyMode = false;
@@ -14307,8 +14447,15 @@ function getState(card) {
   return storageGet(stateKey(card)) || "undecided";
 }
 
+// 車に使用中のペイントを新しく削除候補にするときだけ確かめる。やめたら false
+function confirmAppliedDelete(targets) {
+  const used = targets.filter(card => card.dataset.applied === "applied" && getState(card) !== "delete");
+  return !used.length || confirm(`車に使用中のペイントが ${used.length}件あります。削除候補にしますか？`);
+}
+
 function setState(card, state, recordUndo = true) {
   const previous = getState(card);
+  if (state === "delete" && !confirmAppliedDelete([card])) return false;
   if (recordUndo && previous !== state) {
     const labels = {keep:"残す", delete:"削除候補", undecided:"未決定"};
     pushUndo({type:"state", key:card.dataset.key, previous, label:`${labels[state] || state}に変更`});
@@ -14320,6 +14467,7 @@ function setState(card, state, recordUndo = true) {
   }
   paintState(card);
   refreshOrganizerUi({persist:true});
+  return true;
 }
 
 function paintState(card) {
@@ -14588,13 +14736,17 @@ function restoreFh6SnapshotPositionLabel(card) {
 }
 
 function restoreCardsToGroups() {
+  // 車種の組の .grid を 1 回だけ集める（以前はカードごとにページ全体を探し、999 件で約 0.5 秒かかっていた）
+  const grids = new Map();
+  document.querySelectorAll(".car-group[data-car-group]").forEach(group => {
+    const grid = group.querySelector(".grid");
+    if (grid) grids.set(String(group.dataset.carGroup), grid);
+  });
   cards.forEach(card => {
     const owner = card.dataset.ownerGroup || card.dataset.car;
     if (!owner) return;
     card.dataset.ownerGroup = owner;
-    const grid = document.querySelector(
-      `.car-group[data-car-group="${owner}"] .grid`
-    );
+    const grid = grids.get(String(owner));
     if (grid && card.parentElement !== grid) {
       grid.appendChild(card);
     }
@@ -15153,7 +15305,7 @@ function jumpToFh6MyDesignTarget(rawValue = null) {
 // =======================================================================
 // 選択したFH6移動対象は同じ生成HTMLの再読込で復元します。
 // 仮削除と同じレポート固有スコープを使い、新しく生成したHTMLへは引き継ぎません。
-const FH6_NAVIGATOR_TARGET_STORAGE_KEY = "livery-organizer-for-fh6-demo-move-target:0edeb58c8ad78c830f55";
+const FH6_NAVIGATOR_TARGET_STORAGE_KEY = "livery-organizer-for-fh6-demo-move-target:f649d7e907932ba01912";
 let fh6NavigatorTargetInstanceId = "";
 
 function loadFh6NavigatorTargetInstanceId() {
@@ -15188,33 +15340,53 @@ fh6NavigatorTargetInstanceId = loadFh6NavigatorTargetInstanceId();
 // v0.4.57-r20 — Organizer全体で共有するFH6移動対象
 // =======================================================================
 
+// 今の並びの一覧の引き表（一覧の配列ごとに 1 回作る。カードごとに一覧を頭から探すと、999 件で 1 回に数十ミリ秒かかる）。
+// 表の中の並びは一覧の並びのまま。表は関数に持たせる（読み込みの途中で呼ばれても動くように）
+function fh6InstanceIndex(current) {
+  const indexes = fh6InstanceIndex.indexes || (fh6InstanceIndex.indexes = new WeakMap());
+  let index = indexes.get(current);
+  if (index && index.size === current.length) return index;
+  index = {size:current.length, byId:new Map(), byKey:new Map(), byLivery:new Map()};
+  const push = (map, key, instance) => {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(instance);
+  };
+  current.forEach(instance => {
+    const id = String(instance.instance_id || "");
+    if (!index.byId.has(id)) index.byId.set(id, instance);
+    push(index.byKey, String(instance.ui_key || instance.fingerprint || ""), instance);
+    push(index.byLivery, String(instance.livery_id || ""), instance);
+  });
+  indexes.set(current, index);
+  return index;
+}
+
 function currentFh6InstancesForCard(card) {
   if (!card) return [];
   const current = Array.isArray(FH6_CURRENT_MY_DESIGN_INSTANCES) ? FH6_CURRENT_MY_DESIGN_INSTANCES : [];
+  const index = fh6InstanceIndex(current);
   const explicitId = String(card.dataset.fh6InstanceId || card.dataset.fh6CurrentInstanceId || "");
   if (explicitId) {
-    const exact = current.find(instance => String(instance.instance_id || "") === explicitId);
+    const exact = index.byId.get(explicitId);
     if (exact) return [exact];
   }
   const key = String(card.dataset.key || "");
   const liveryId = String(card.dataset.liveryId || "");
   const timestamp = String(card.dataset.timestamp || "");
   const originalSlot = Number(card.dataset.myDesignIndex || 0);
-  let matching = current.filter(instance =>
-    String(instance.ui_key || instance.fingerprint || "") === key
-    && (!liveryId || String(instance.livery_id || "") === liveryId)
+  const sameKey = index.byKey.get(key) || [];
+  let matching = sameKey.filter(instance =>
+    (!liveryId || String(instance.livery_id || "") === liveryId)
     && (!timestamp || String(instance.timestamp_raw || "") === timestamp)
   );
   if (!matching.length) {
-    matching = current.filter(instance =>
-      String(instance.ui_key || instance.fingerprint || "") === key
-      && (!liveryId || String(instance.livery_id || "") === liveryId)
+    matching = sameKey.filter(instance =>
+      (!liveryId || String(instance.livery_id || "") === liveryId)
     );
   }
   if (!matching.length && liveryId) {
-    matching = current.filter(instance =>
-      String(instance.livery_id || "") === liveryId
-      && (!timestamp || String(instance.timestamp_raw || "") === timestamp)
+    matching = (index.byLivery.get(liveryId) || []).filter(instance =>
+      !timestamp || String(instance.timestamp_raw || "") === timestamp
     );
   }
   if (matching.length > 1 && originalSlot > 0) {
@@ -15960,9 +16132,12 @@ function applySort() {
         .sort((a, b) => collator.compare(a, b));
       return creators[0] || "";
     };
+    // 組の情報は、比べるたびに数え直さず、組ごとに 1 回だけ求める
+    const groupInfoCache = new Map();
     const groupInfo = group => {
+      if (groupInfoCache.has(group)) return groupInfoCache.get(group);
       const members = groupCards(group);
-      return {
+      const info = {
         make: firstNonEmpty(members.map(card => card.dataset.make)),
         vehicle: firstNonEmpty(members.map(card => card.dataset.model || card.dataset.vehicle)),
         year: Math.max(0, ...members.map(card => Number(card.dataset.year || 0))),
@@ -15970,6 +16145,8 @@ function applySort() {
         progress: vehicleProgressInfo(group.dataset.carGroup),
         carId: Number(group.dataset.carGroup || 0),
       };
+      groupInfoCache.set(group, info);
+      return info;
     };
     const compareTextMissingLast = (a, b) => {
       if (!a && b) return 1;
@@ -16002,7 +16179,11 @@ function applySort() {
         if (creatorResult !== 0) return creatorResult;
         return String(a.dataset.timestamp || "").localeCompare(String(b.dataset.timestamp || ""));
       });
-      orderedCards.forEach(card => grid.appendChild(card));
+      // 並びが今と同じなら動かさない（カードを付け直すと、画面の組み直しが起きる）
+      const current = grid.children;
+      if (orderedCards.length !== current.length || orderedCards.some((card, index) => current[index] !== card)) {
+        orderedCards.forEach(card => grid.appendChild(card));
+      }
     });
 
     groups.sort((a, b) => {
@@ -16055,7 +16236,7 @@ function applySort() {
       return av.carId - bv.carId;
     });
 
-    groups.forEach(group => grouped.appendChild(group));
+    if (groups.some((group, index) => grouped.children[index] !== group)) groups.forEach(group => grouped.appendChild(group));
     return;
   }
 
@@ -16323,8 +16504,19 @@ function applySort() {
   }
 }
 
+// 絞り込みで比べる形（前後の空白を除き、小文字にする）。同じ文字は何度も来るので覚える（toLocaleLowerCase は遅い）。
+// 覚える表は関数に持たせる（ページの読み込みの途中、表を置く行より前に呼ばれても動くように）
 function normFilterValue(value) {
-  return String(value || "").trim().toLocaleLowerCase(REPORT_LOCALE);
+  if (!value) return "";
+  const text = String(value);
+  const cache = normFilterValue.cache || (normFilterValue.cache = new Map());
+  let normalized = cache.get(text);
+  if (normalized === undefined) {
+    if (cache.size > 20000) cache.clear();
+    normalized = text.trim().toLocaleLowerCase(REPORT_LOCALE);
+    cache.set(text, normalized);
+  }
+  return normalized;
 }
 
 function staticCardSearchData(card) {
@@ -16436,6 +16628,8 @@ function updateSelectionUi() {
     compareSelected.disabled = count < 2;
     compareSelected.title = count < 2 ? "2件以上選択すると比較できます" : `選択中の${count}件を比較します`;
   }
+  // ちょうど2件を選んだら、画面の下に「選んだ2件を3Dで並べる」を出す
+  document.getElementById("sideBySideFloat")?.classList.toggle("hidden", selectedSideBySidePair().length !== 2);
   cards.forEach(card => {
     const box = card.querySelector(".card-select");
     if (box) box.checked = selectedKeys.has(card.dataset.key);
@@ -16453,10 +16647,26 @@ function selectedCardsForBulk(actionLabel) {
   return [];
 }
 
+// 選択中のペイントの控えを残すよう、Livery Viewer for FH6 に頼む。番号はビットで並べて渡す（URL に数百件を収めるため）
+const KEEP_COPIES_URI = "";
+function keepSelectedCopies() {
+  if (!KEEP_COPIES_URI) {
+    alert("このレポートでは控えを残せません（FH6本体のインストール先を確認できたレポートで使えます）。");
+    return;
+  }
+  const indexes = selectedCardsForBulk("控えを残す").map(card => card.dataset.previewIndex).filter(value => value !== "").map(Number);
+  if (!indexes.length) return;
+  const bytes = new Uint8Array(Math.floor(Math.max(...indexes) / 8) + 1);
+  indexes.forEach(index => { bytes[index >> 3] |= 1 << (index & 7); });
+  const chosen = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  window.location.href = `${KEEP_COPIES_URI}&set=${chosen}`;
+}
+
 function bulkSetState(state) {
   const labels = {keep:"残す", delete:"削除候補", undecided:"未決定"};
   const selected = selectedCardsForBulk(labels[state] || "一括操作");
   if (!selected.length) return;
+  if (state === "delete" && !confirmAppliedDelete(selected)) return;
 
   const items = [];
   selected.forEach(card => {
@@ -16650,6 +16860,7 @@ function buildCardCriteriaContext(overrides = {}) {
     similarKind: normalizeSimilarKind(pick("similarKind", similarKindMode)),
     exactDuplicateOnly: Boolean(pick("exactDuplicateOnly", exactDuplicateOnlyMode)),
     updateOnly: Boolean(pick("updateOnly", updateOnlyMode)),
+    applied: pick("applied", appliedMode),
     newOnly: Boolean(pick("newOnly", newOnlyMode)),
     favoriteOnly: Boolean(pick("favoriteOnly", favoriteOnlyMode)),
     reviewOnly: Boolean(pick("reviewOnly", reviewOnlyMode)),
@@ -16662,7 +16873,7 @@ function cardMatchesCriteria(card, overrides = {}, criteria = null) {
   const ctx = criteria || buildCardCriteriaContext(overrides);
   const {
     parsedQuery, decisions, progressStates, vehicles, makes, years, creators, paintCountValues,
-    vinylMin, vinylMax, tagValues, tagMode, similarOnly, similarKind, exactDuplicateOnly, updateOnly,
+    vinylMin, vinylMax, tagValues, tagMode, similarOnly, similarKind, exactDuplicateOnly, updateOnly, applied,
     newOnly, favoriteOnly, reviewOnly, selectedOnly
   } = ctx;
 
@@ -16723,6 +16934,7 @@ function cardMatchesCriteria(card, overrides = {}, criteria = null) {
   }
   if (exactDuplicateOnly && card.dataset.exactDuplicate !== "1") return false;
   if (updateOnly && !card.dataset.updateRole) return false;
+  if (applied !== "all" && card.dataset.applied !== applied) return false;
   if (newOnly && card.dataset.isNew !== "1") return false;
   if (favoriteOnly && !meta.favorite) return false;
   if (reviewOnly && !meta.reviewLater) return false;
@@ -16869,6 +17081,15 @@ function updateDynamicFilterCounts() {
   document.getElementById("exactDuplicateOnly").textContent = `再DL重複のみ (${exactDuplicateGroups}組 / ${exactDuplicateCount}件)`;
   const updateButton = document.getElementById("updateOnly");
   if (updateButton) updateButton.textContent = `更新版の組のみ (${updateGroups}組 / ${updateCards.length}件)`;
+  const appliedCards = matchingCards({applied:"all"});
+  [["appliedOnly", "applied", "車に使用中のみ"], ["unappliedOnly", "not_found", "車に未使用のみ"]].forEach(([id, state, label]) => {
+    const button = document.getElementById(id);
+    if (!button) return;
+    button.textContent = `${label} (${appliedCards.filter(c => c.dataset.applied === state).length}件)`;
+    button.disabled = !appliedStateKnown;
+    button.classList.toggle("active", appliedMode === state);
+    button.setAttribute("aria-pressed", appliedMode === state ? "true" : "false");
+  });
   const olderButton = document.getElementById("bulkOlderVersions");
   if (olderButton) {
     const olderVisible = cards.filter(c => !c.classList.contains("hidden") && c.dataset.updateRole === "older").length;
@@ -17297,6 +17518,7 @@ document.getElementById("deleteReview").addEventListener("click", () => {
   similarKindMode = "all";
   exactDuplicateOnlyMode = false;
   updateOnlyMode = false;
+  appliedMode = "all";
   newOnlyMode = false;
   setFilterValues(tagFilter, []);
   document.getElementById("similarOnly").classList.remove("active");
@@ -17333,6 +17555,10 @@ function toggleExactDuplicateOnlyFilter() {
   exactDuplicateOnlyMode = !exactDuplicateOnlyMode;
   applyAndPersist();
 }
+function toggleAppliedFilter(state) {
+  appliedMode = appliedMode === state ? "all" : state;
+  applyAndPersist();
+}
 function toggleUpdateOnlyFilter() {
   updateOnlyMode = !updateOnlyMode;
   applyAndPersist();
@@ -17346,6 +17572,7 @@ function markVisibleOlderVersionsForDelete() {
   }
   if (!confirm(`表示中の古い版 ${older.length}件を削除候補にしますか？
 （Organizer の判定だけです。FH6 のペイントは消えません）`)) return;
+  if (!confirmAppliedDelete(older)) return;
   const items = [];
   older.forEach(card => {
     const previous = getState(card);
@@ -17377,6 +17604,8 @@ document.getElementById("similarContentOnly")?.addEventListener("click", () => t
 document.getElementById("similarStatAction")?.addEventListener("click", toggleSimilarStatFilter);
 document.getElementById("exactDuplicateOnly")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
 document.getElementById("updateOnly")?.addEventListener("click", toggleUpdateOnlyFilter);
+document.getElementById("appliedOnly")?.addEventListener("click", () => toggleAppliedFilter("applied"));
+document.getElementById("unappliedOnly")?.addEventListener("click", () => toggleAppliedFilter("not_found"));
 document.getElementById("bulkOlderVersions")?.addEventListener("click", markVisibleOlderVersionsForDelete);
 document.getElementById("exactDuplicateStatAction")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
 document.getElementById("newOnly").addEventListener("click", toggleNewOnlyFilter);
@@ -17656,7 +17885,9 @@ cards.forEach(card => {
   applyCardMeta(card);
   card.querySelector(".card-select")?.addEventListener("change", e => {
     if (e.target.checked) selectedKeys.add(card.dataset.key); else selectedKeys.delete(card.dataset.key);
-    applyFilters();
+    // 選択は絞り込みに関わらないので、選択の表示だけを直す（全部のカードの絞り込みの計算し直しは約 0.6 秒かかる）。
+    // 「選択中のみ」で絞り込んでいるときだけ、絞り込みを計算し直す
+    if (selectedOnlyMode) applyFilters(); else updateSelectionUi();
   });
   card.querySelector(".favorite-toggle")?.addEventListener("click", e => {
     e.stopPropagation();
@@ -17711,6 +17942,7 @@ document.getElementById("invertSelection").addEventListener("click", () => {
 });
 document.getElementById("bulkKeep").addEventListener("click",()=>bulkSetState("keep"));
 document.getElementById("bulkDelete").addEventListener("click",()=>bulkSetState("delete"));
+document.getElementById("bulkKeepCopies").addEventListener("click", keepSelectedCopies);
 document.getElementById("bulkUndecided").addEventListener("click",()=>bulkSetState("undecided"));
 
 document.getElementById("bulkFavorite").addEventListener("click", () => {
@@ -18548,7 +18780,7 @@ async function runSelfDiagnostics() {
       "fh6MyDesignSection","fh6MyDesignViewport","fh6MyDesignTrack","fh6MyDesignPrev","fh6MyDesignNext","fh6MyDesignPosition"
     ];
     const checks = [
-      ["ビルド", FH6_BUILD === "v0.8.0", FH6_BUILD],
+      ["ビルド", FH6_BUILD === "v0.8.2", FH6_BUILD],
       ["UI初期化", document.getElementById("uiStatus")?.textContent === "正常", document.getElementById("uiStatus")?.textContent || "不明"],
       ["ペイントカード", cards.length > 0, `${cards.length}件`],
       ["カードキー一意", integrity.missingCardKeys.length === 0 && integrity.duplicateCardKeys.length === 0,
@@ -18801,6 +19033,23 @@ function updateCompareSelectionUi() {
     const button = item.querySelector("[data-compare-toggle]");
     if (button) button.textContent = selected ? "選択解除" : "選択";
   });
+  const sideBySide = document.getElementById("compareSideBySide");
+  if (sideBySide) sideBySide.disabled = compareSideBySidePair().length !== 2;
+}
+// 3D で並べる 2 件（比較が 2 件ならその 2 件、3 件以上なら選択中の 2 件）
+function compareSideBySidePair() {
+  const pair = activeCompareMembers.length === 2
+    ? activeCompareMembers : activeCompareMembers.filter(card => selectedKeys.has(card.dataset.key));
+  return pair.length === 2 && pair.every(card => card.dataset.previewUri) ? pair : [];
+}
+function selectedSideBySidePair() {
+  const pair = selectedKeys.size === 2 ? cards.filter(card => selectedKeys.has(card.dataset.key)) : [];
+  return pair.length === 2 && pair.every(card => card.dataset.previewUri) ? pair : [];
+}
+function openCompareSideBySide(pair = compareSideBySidePair()) {
+  const [left, right] = pair.map(card => card.dataset.previewUri);
+  if (!right) return;
+  window.location.href = left.replace("://open?", "://compare?") + right.slice(right.lastIndexOf("&record="));
 }
 function setCompareSelection(members, selected) {
   members.forEach(card => {
@@ -19065,6 +19314,7 @@ function chooseExactDuplicateKeeper(keeperKey) {
   const members = cards.filter(card => card.dataset.exactDuplicateGroup === activeExactDuplicateGroup);
   const keeper = members.find(card => card.dataset.key === keeperKey);
   if (!keeper || members.length < 2) return;
+  if (!confirmAppliedDelete(members.filter(card => card !== keeper))) return;
   const items = [];
   members.forEach(card => {
     const desired = card === keeper ? "keep" : "delete";
@@ -19142,6 +19392,8 @@ document.getElementById("compareSelected")?.addEventListener("click", () => {
 });
 
 document.getElementById("compareSelectAll")?.addEventListener("click", () => setCompareSelection(activeCompareMembers, true));
+document.getElementById("compareSideBySide")?.addEventListener("click", () => openCompareSideBySide());
+document.getElementById("sideBySideFloat")?.addEventListener("click", () => openCompareSideBySide(selectedSideBySidePair()));
 document.getElementById("compareClearSelection")?.addEventListener("click", () => setCompareSelection(activeCompareMembers, false));
 document.getElementById("compareSelectOlder")?.addEventListener("click", () => {
   if (activeCompareMode !== "similar" || activeCompareMembers.length < 2) return;
@@ -19425,6 +19677,14 @@ document.addEventListener("keydown",event=>{
   const visible=cardsInCurrentDisplayOrder(); if(!visible.length)return;
   let active=document.querySelector(".card.keyboard-active"); let index=visible.indexOf(active);
   const key=event.key.toLowerCase();
+  // C：選んだ2件を3Dで並べる（Ctrl+C などのコピーは邪魔しない）
+  if(key==="c" && !event.ctrlKey && !event.metaKey && !event.altKey){
+    const pair = selectedSideBySidePair();
+    if (pair.length === 2) openCompareSideBySide(pair);
+    else alert("カードを2件選ぶと、C キーで3Dに並べて表示できます。");
+    event.preventDefault();
+    return;
+  }
   if(key==="v"){
     if (event.shiftKey) goToPreviousUnfinishedVehicle(index >= 0 ? active : null);
     else goToNextUnfinishedVehicle(index >= 0 ? active : null);
@@ -19438,8 +19698,7 @@ document.addEventListener("keydown",event=>{
   if(key==="n"){goToNextUndecided(target);event.preventDefault();return;}
   if(key==="k" || key==="d"){
     const next = sequentialReviewMode ? findNextVisibleUndecided(target) : null;
-    setState(target, key==="k" ? "keep" : "delete");
-    if (next) focusKeyboardCard(next);
+    if (setState(target, key==="k" ? "keep" : "delete") && next) focusKeyboardCard(next);
     event.preventDefault();
     return;
   }
@@ -19609,6 +19868,7 @@ document.getElementById("clearFilters").addEventListener("click", () => {
   similarKindMode = "all";
   exactDuplicateOnlyMode = false;
   updateOnlyMode = false;
+  appliedMode = "all";
   newOnlyMode = false;
   favoriteOnlyMode = false;
   reviewOnlyMode = false;
@@ -20099,7 +20359,7 @@ function buildUserDataPayload() {
   let uiState = null;
   try { uiState = JSON.parse(storageGetMigrated(UI_STATE_KEY, LEGACY_UI_STATE_KEYS) || "null"); } catch (_) {}
   return {
-    app:"Livery Organizer for FH6", version:"0.8.0", userdataVersion:USERDATA_VERSION,
+    app:"Livery Organizer for FH6", version:"0.8.2", userdataVersion:USERDATA_VERSION,
     exportedAt:new Date().toISOString(),
     decisions:buildDecisionBackupData(),
     metadata:buildMetadataBackupData(),
@@ -20230,7 +20490,7 @@ document.getElementById("exportDecisions").addEventListener("click", () => {
   const decisions = buildDecisionBackupData();
   const payload = {
     app: "Livery Organizer for FH6",
-    version: "0.8.0",
+    version: "0.8.2",
     exportedAt: new Date().toISOString(),
     decisions
   };
@@ -20382,6 +20642,7 @@ function currentUiState() {
     similarKind: similarKindMode,
     exactDuplicateOnly: exactDuplicateOnlyMode,
     updateOnly: updateOnlyMode,
+    applied: appliedMode,
     newOnly: newOnlyMode,
     favoriteOnly: favoriteOnlyMode,
     reviewOnly: reviewOnlyMode,
@@ -20440,6 +20701,7 @@ function applyFilterState(state) {
   similarKindMode = similarOnlyMode ? normalizeSimilarKind(state.similarKind) : "all";
   exactDuplicateOnlyMode = Boolean(state.exactDuplicateOnly);
   updateOnlyMode = Boolean(state.updateOnly);
+  appliedMode = appliedStateKnown && ["applied", "not_found"].includes(state.applied) ? state.applied : "all";
   newOnlyMode = Boolean(state.newOnly);
   favoriteOnlyMode = Boolean(state.favoriteOnly);
   reviewOnlyMode = Boolean(state.reviewOnly);
@@ -20578,6 +20840,7 @@ function renderActiveFilterChips() {
   );
   if (exactDuplicateOnlyMode) add("再DL重複のみ", () => {exactDuplicateOnlyMode=false;});
   if (updateOnlyMode) add("更新版の組のみ", () => {updateOnlyMode=false;});
+  if (appliedMode !== "all") add(appliedMode === "applied" ? "車に使用中のみ" : "車に未使用のみ", () => {appliedMode="all";});
   if (favoriteOnlyMode) add("お気に入りのみ", () => {favoriteOnlyMode=false;});
   if (reviewOnlyMode) add("後で確認のみ", () => {reviewOnlyMode=false;});
   if (selectedOnlyMode) add("選択中のみ", () => {selectedOnlyMode=false;});
@@ -20614,6 +20877,7 @@ function updateMobileFilterSummary() {
   if (similarOnlyMode) parts.push(similarKindMode === "all" ? "類似候補のみ" : `類似:${SIMILAR_KIND_LABELS[similarKindMode]}`);
   if (exactDuplicateOnlyMode) parts.push("再DL重複のみ");
   if (updateOnlyMode) parts.push("更新版の組のみ");
+  if (appliedMode !== "all") parts.push(appliedMode === "applied" ? "車に使用中のみ" : "車に未使用のみ");
   if (favoriteOnlyMode) parts.push("お気に入りのみ");
   if (reviewOnlyMode) parts.push("後で確認のみ");
   if (selectedOnlyMode) parts.push("選択中のみ");
