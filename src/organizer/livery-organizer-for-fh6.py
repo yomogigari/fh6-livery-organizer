@@ -41,7 +41,7 @@ PC版 Forza Horizon 6 のLivery整理ツール。
 外部Pythonパッケージは不要です。
 
 通常生成では、解析結果を変えない範囲でI/Oと待ち時間を抑えます。
-適用Livery参照探索はセーブデータ復号・構造解析の進展まで一時停止し、
+車に使用中のペイントは、FH6がパソコンに作る車の縮小画像の一覧から読み（読むだけ）、
 FH6車両情報はGameSave外のVehicle DBキャッシュを利用し、Car IDが公式リストにある場合は公式のメーカー・車名・年式を表示します。
 Livery構成ファイルは各フォルダーにつき1回だけ読み込み、4 workerで解析します。
 HTMLはExcelより先に保存し、一覧を早く利用できるようにします。
@@ -12627,8 +12627,8 @@ body.dark-theme .creator-color-palette {{
 
 <div id="emptyState" class="empty-state">条件に一致するペイントがありません。検索条件や絞り込みを変更してください。</div>
 <div class="keyboard-guide">
-  <button id="sideBySideFloat" class="side-by-side-float hidden" type="button" title="選んだ2件を、Livery Viewer for FH6 で左右に並べて3D表示します">選んだ2件を3Dで並べる</button>
-  <a class="keyboard-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©yomogigari</a><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span>
+  <button id="sideBySideFloat" class="side-by-side-float hidden" type="button" title="選んだ2件を、Livery Viewer for FH6 で左右に並べて3D表示します（C キー）">選んだ2件を3Dで並べる</button>
+  <a class="keyboard-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©yomogigari</a><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>C 3Dで並べる</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span>
 </div>
 <nav class="mobile-bottom-nav" aria-label="スマホ用ナビゲーション">
   <button type="button" data-mobile-action="all">一覧</button>
@@ -12861,7 +12861,7 @@ body.dark-theme .creator-color-palette {{
           で古い版をまとめて削除候補にできます（元に戻すで戻せます）。
         </p>
         <p>
-          <b>3Dで並べて比べる</b>：カードを2件選ぶと画面の下に出る「選んだ2件を3Dで並べる」か、比較の画面の「2件を3Dで並べる」を押すと、Livery Viewer for FH6 で左右に並べて表示します。片方を動かすと、もう片方も同じ向きになります。3件以上を比べているときは、2件を選択してから押してください。
+          <b>3Dで並べて比べる</b>：カードを2件選んで、画面の下に出る「選んだ2件を3Dで並べる」か C キーを押す（比較の画面の「2件を3Dで並べる」でも）と、Livery Viewer for FH6 で左右に並べて表示します。片方を動かすと、もう片方も同じ向きになります。3件以上を比べているときは、2件を選択してから押してください。
         </p>
         <p>
           <b>控えを残す</b>：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果の知らせを確かめてから、FH6 で消してください。
@@ -13123,6 +13123,7 @@ body.dark-theme .creator-color-palette {{
           <span><kbd>D</kbd> 削除候補</span>
           <span><kbd>U</kbd> 未決定</span>
           <span><kbd>Space</kbd> 選択切替</span>
+          <span><kbd>C</kbd> 選んだ2件を3Dで並べる</span>
           <span><kbd>N</kbd> 次の未決定へ</span>
           <span><kbd>V</kbd> 次の未完了車種へ</span>
           <span><kbd>Shift+V</kbd> 前の未完了車種へ</span>
@@ -19520,6 +19521,14 @@ document.addEventListener("keydown",event=>{{
   const visible=cardsInCurrentDisplayOrder(); if(!visible.length)return;
   let active=document.querySelector(".card.keyboard-active"); let index=visible.indexOf(active);
   const key=event.key.toLowerCase();
+  // C：選んだ2件を3Dで並べる（Ctrl+C などのコピーは邪魔しない）
+  if(key==="c" && !event.ctrlKey && !event.metaKey && !event.altKey){{
+    const pair = selectedSideBySidePair();
+    if (pair.length === 2) openCompareSideBySide(pair);
+    else alert("カードを2件選ぶと、C キーで3Dに並べて表示できます。");
+    event.preventDefault();
+    return;
+  }}
   if(key==="v"){{
     if (event.shiftKey) goToPreviousUnfinishedVehicle(index >= 0 ? active : null);
     else goToNextUnfinishedVehicle(index >= 0 ? active : null);

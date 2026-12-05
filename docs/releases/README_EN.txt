@@ -20,7 +20,8 @@ This release is a preview version.
 
 In v0.8.2, the Livery Viewer for FH6 settings window lets you choose liveries
 from a thumbnail list, a ZIP, or by drag and drop. It adds a side-by-side 3D
-comparison of two liveries (from Organizer's comparison window) and a view of a
+comparison of two liveries (select two in the report and press "Compare the 2
+selected in 3D" or the C key) and a view of a
 vinyl group on the car. The body kit is chosen from the livery title (WB,
 WIDEBODY, and so on), and kit names show the manufacturer. Without the GameDB,
 the car's own wheels with generic tires are shown. The rendering of Livery
@@ -178,6 +179,14 @@ or the FH6 installation.
 4. The Viewer window shows the car with that livery. Clicking
    "Preview" for another livery switches the view in the same
    window.
+5. To compare two liveries, select two cards in the report and press "Compare
+   the 2 selected in 3D" at the bottom or the C key. They appear side by side
+   in a wide window, and moving one view moves the other to the same angle.
+
+From the settings window, "Choose" next to "Paint" opens a thumbnail list (a ZIP
+with one livery can also be chosen, or dragged onto the window). Switching the
+list to "Saved copies" shows the liveries kept with "Selected -> Save copies" in
+Organizer (Documents\Livery-Organizer-for-FH6\kept-liveries).
 
 To open a livery from the settings window, check "FH6 folder", "Livery_* folder",
 and "preview-cache", then run "Open 3D preview".
@@ -253,6 +262,14 @@ responsibility and check the game's terms of use.
 - FH6 move-target selection from normal lists and comparison dialogs
 - F key or Move to Selected Design in FH6 to send a target to Navigator Bridge
 - 3D view of a livery from each report card with Livery Viewer for FH6
+- Side-by-side 3D comparison of two selected liveries ("Compare the 2 selected
+  in 3D" or the C key)
+- "In use on a car" marks for liveries applied to your current cars, with
+  in-use / not-in-use filters
+- "Selected -> Save copies" keeps copies of selected liveries outside the save
+  data (still viewable in the Viewer after deleting them in FH6)
+- A notice in the Organizer window when liveries were added or deleted after
+  the report
 - / shortcut to focus search
 - ? shortcut to open Help
 - Optimized live search for large reports
@@ -588,8 +605,15 @@ listed above. To keep the shared navigation settings, do not delete
 
 ■ Applied-livery detection
 
-The reference search that estimates the currently applied livery is paused.
-Normal reports currently treat the applied-livery state as undetermined.
+Since v0.8.2, liveries applied to your current cars get an "In use on a car"
+mark in the report. This is read (never changed) from the car thumbnail list
+that FH6 keeps on this PC (%LOCALAPPDATA%\Packages\Microsoft.ForteBaseGame_*\
+LocalCache\Local\LocalStorage_Cache\CacheThumbnails\.manifest).
+- It shows the state when the report was generated. Regenerate the report
+  after changing a livery.
+- Without that list (for example, before FH6 has been started), no mark is
+  shown and the filters are unavailable.
+- Marking an in-use livery as a delete candidate asks for confirmation.
 
 
 ■ Demo
