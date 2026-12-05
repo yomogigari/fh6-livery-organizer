@@ -434,5 +434,5 @@ button[aria-pressed="true"], button.active {
   .viewer-save-group { margin-left: 0; }
 }
 
-/* 2 つのペイントを並べて比べる窓の片側（題名と視点のボタンだけを出す） */
-.side-by-side .viewer-tools, .side-by-side .hint, .side-by-side .lo4fh6-status-panel, .side-by-side .lo4fh6-build-label { display:none; }
+/* 2 つのペイントを並べて比べる窓の片側（題名・視点のボタン・「車体・部品」だけを出す） */
+.side-by-side .hud-right, .side-by-side .viewer-menus > :not(#viewer-body-parts), .side-by-side .hint, .side-by-side .lo4fh6-status-panel, .side-by-side .lo4fh6-build-label { display:none; }

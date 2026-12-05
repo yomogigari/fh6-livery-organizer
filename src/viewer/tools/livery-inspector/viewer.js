@@ -12839,11 +12839,25 @@ if (sideBySide) {
   }
   controls.addEventListener('change', () => {
     const car = leading && frame();
-    if (!car) return;
+    if (car) sendPose(car);
+  });
+  const sendPose = car => {
     const relative = point => point.clone().sub(car.center).divideScalar(car.size).toArray();
     window.parent.postMessage({lo4fh6Camera: {position: relative(camera.position), target: relative(controls.target)}}, '*');
-  });
+  };
+  // 「車体・部品」でキットを替えると、この側のページだけを読み直す。読み終えたら、もう一方の今の視点をもらう
+  const asking = setInterval(() => {
+    if (!frame()) return;
+    clearInterval(asking);
+    window.parent.postMessage({lo4fh6CameraRequest: true}, '*');
+  }, 300);
+  setTimeout(() => clearInterval(asking), 120000);
   window.addEventListener('message', event => {
+    if (event.source === window.parent && event.data?.lo4fh6CameraRequest) {
+      const ready = frame();
+      if (ready) sendPose(ready);
+      return;
+    }
     const pose = event.source === window.parent && event.data?.lo4fh6Camera;
     const car = pose && frame();
     if (!car) return;

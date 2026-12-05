@@ -11,6 +11,6 @@
   });
   window.addEventListener('message', event => {
     const from = frames.findIndex(frame => frame.contentWindow === event.source);
-    if (from >= 0 && event.data?.lo4fh6Camera) frames[1 - from].contentWindow.postMessage(event.data, '*');
+    if (from >= 0 && (event.data?.lo4fh6Camera || event.data?.lo4fh6CameraRequest)) frames[1 - from].contentWindow.postMessage(event.data, '*');
   });
 })();
