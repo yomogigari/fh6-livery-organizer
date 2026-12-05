@@ -116,6 +116,19 @@ class OrganizerLiveLanguageTests(unittest.TestCase):
         self.app._on_language_selected()
         self.root.update_idletasks()
 
+    def test_report_changes_notice_shows_only_when_needed(self) -> None:
+        notice = self.app._report_notice
+        self.assertEqual(notice.winfo_manager(), "")
+        self.app._report_changes = (3, 0)
+        self.app._show_report_changes()
+        self.assertEqual(notice.winfo_manager(), "pack")
+        self.assertIn("新しいペイントが 3 件", notice.cget("text"))
+        self.choose("English")
+        self.assertIn("New paints: 3", self.app._report_notice.cget("text"))
+        self.app._report_changes = None
+        self.app._show_report_changes()
+        self.assertEqual(self.app._report_notice.winfo_manager(), "")
+
     def test_main_widgets_switch_between_english_and_japanese(self) -> None:
         texts = widget_texts(self.app._main_frame)
         ja_scan = organizer.translate("ja", "button.scan")

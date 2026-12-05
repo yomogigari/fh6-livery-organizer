@@ -31,6 +31,9 @@ STRINGS = {
         "・設定ファイルはユーザー領域へ保存し、GameSave配下には作成しません。"
     ),
     "button.scan": "ペイントデータチェック",
+    "report_changes.added": "新しいペイントが {added} 件あります。「{button}」を押すと、レポートに入ります。",
+    "report_changes.removed": "レポートのペイントのうち {removed} 件が、FH6 で消えています。「{button}」を押すと、レポートに反映します。",
+    "report_changes.both": "新しいペイントが {added} 件、FH6 で消えたペイントが {removed} 件あります。「{button}」を押すと、レポートに反映します。",
     "button.open_output": "出力先を開く",
     "button.recheck": "設定を再確認",
     "button.quick_start": "初回利用ガイド",

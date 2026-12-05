@@ -3666,6 +3666,29 @@ def find_livery_dirs(root: Path) -> Iterable[Path]:
                     pass
 
 
+def _current_livery_names(livery_dirs: Iterable[Path]) -> set[str]:
+    """current（無ければ一番新しいスナップショット）にあるペイントのフォルダー名です。"""
+    found = [(snapshot_name_for_livery_dir(path), path.name) for path in livery_dirs]
+    newest = max((snapshot for snapshot, _ in found), key=snapshot_preference, default="")
+    return {name for snapshot, name in found if snapshot == newest}
+
+
+def report_changes(save_root: Path, outdir: Path) -> Optional[tuple[int, int]]:
+    """最後に作ったレポートの後に、増えたペイントと消えたペイントの件数です。比べられなければ None です。
+
+    レポートに載せたペイントは、レポートと一緒に書く3Dプレビューの目録から読みます。
+    """
+    try:
+        manifest = json.loads((outdir / "livery-organizer-preview-manifest.json").read_text(encoding="utf-8"))
+        reported = _current_livery_names(Path(record["source"]["path"]) for record in manifest["records"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    current = _current_livery_names(find_livery_dirs(save_root))
+    if not current & reported:
+        return None  # 別の保存データのレポート
+    return len(current - reported), len(reported - current)
+
+
 # =======================================================================
 # キャッシュに無いC_liveryの解析を、別のプロセスで並べて動かす
 # =======================================================================
@@ -20866,6 +20889,9 @@ def scan_and_report(
     return report
 
 
+REPORT_CHECK_MS = 15000  # レポートの後に増えたペイントを調べる間隔
+
+
 class App:
     def __init__(self, master):
         self.master = master
@@ -20943,7 +20969,9 @@ class App:
             var.trace_add("write", self._schedule_preflight_update)
         self.master.protocol("WM_DELETE_WINDOW", self.on_close)
 
+        self._report_changes: Optional[tuple[int, int]] = None
         self._build_main_ui()
+        self.master.after(1000, self._watch_report)
         self.log(tr("log.ready", app=APP_NAME, version=VERSION))
         self.log(tr("log.settings_file", path=settings_path()))
 
@@ -21077,6 +21105,10 @@ class App:
 
         btns = ttk.Frame(frm)
         btns.pack(fill="x")
+        # レポートの後にペイントが増えた・消えたときの知らせ（あるときだけ、ボタンの上に出す）
+        self._report_notice = ttk.Label(frm, font=(GUI_FONT_FAMILY, GUI_FONT_SIZE, "bold"), wraplength=930, justify="left")
+        self._report_notice_before = btns
+        self._show_report_changes()
         self.scan_btn = ttk.Button(btns, text=tr("button.scan"), command=self.start_scan)
         self.vehicle_metadata_update_btn = ttk.Button(
             btns,
@@ -21120,6 +21152,44 @@ class App:
         # ログ欄は 10 行（窓を広げると、ログ欄が広がります）
         self.status = tk.Text(frm, height=10, wrap="word")
         self.status.pack(fill="both", expand=True)
+
+    def _watch_report(self) -> None:
+        """レポートの後にペイントが増えた・消えたかを、間を置いて調べ続けます（画面を止めないよう、別のスレッドで読みます）。"""
+        save_root, _game_root, outdir = self._current_preflight_paths()
+        found: list = []
+
+        def check() -> None:
+            if save_root is not None and outdir is not None:
+                found.append(report_changes(save_root, outdir))
+
+        thread = threading.Thread(target=check, daemon=True)
+
+        def finish() -> None:
+            if thread.is_alive():
+                self.master.after(200, finish)
+                return
+            if not self._scan_running:
+                self._report_changes = found[0] if found else None
+                self._show_report_changes()
+            self.master.after(REPORT_CHECK_MS, self._watch_report)
+
+        thread.start()
+        self.master.after(200, finish)
+
+    def _show_report_changes(self) -> None:
+        added, removed = self._report_changes or (0, 0)
+        button = tr("button.scan")
+        if added or removed:
+            if not removed:
+                text = tr("report_changes.added", added=added, button=button)
+            elif not added:
+                text = tr("report_changes.removed", removed=removed, button=button)
+            else:
+                text = tr("report_changes.both", added=added, removed=removed, button=button)
+            self._report_notice.configure(text=text)
+            self._report_notice.pack(anchor="w", pady=(0, 8), before=self._report_notice_before)
+        else:
+            self._report_notice.pack_forget()
 
     def _on_language_selected(self, *_):
         selected = self.language_var.get()
@@ -22395,6 +22465,8 @@ class App:
         self._scan_running = False
         # 作成の途中で選ばれた言語を、ここで画面に反映します（作ったレポートは、作り始めたときの言語のまま）
         self._apply_pending_language()
+        self._report_changes = None
+        self._show_report_changes()
         self.update_preflight()
         self.log(tr(
             "log.complete",

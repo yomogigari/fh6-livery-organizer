@@ -72,6 +72,7 @@ See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the 
 - **Creator links**, which counts a creator who changed their name as one person (current names that Navigator Bridge read on the FH6 screen are also offered as candidates)
 - “Newer version exists” / “Latest version” marks for paints that the same creator published again, and a bulk action that marks the older versions as delete candidates
 - “In use on a car” marks for paints applied to your current cars, with in-use / not-in-use filters (and a confirmation before marking them as delete candidates)
+- A notice in the Organizer window when paints were added or deleted after the report was generated
 - Compare two paints side by side in 3D (Livery Viewer for FH6)
 - Save copies of selected paints outside the save data, so you can still view them in Livery Viewer for FH6 after deleting them in FH6
 - Creator upload-date display and newest-first / oldest-first sorting
