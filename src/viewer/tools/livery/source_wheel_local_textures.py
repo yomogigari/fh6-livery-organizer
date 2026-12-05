@@ -364,6 +364,13 @@ def _visible_wheel_meshes(doc: dict, vi: dict | None = None):
         yield mesh, e, source, mid, label
 
 
+_WARM_KEYS = ('role', 'part_type', 'source_entry', 'wheel_material_id', 'wheel_material_name', 'wheel_render_pass_filter',
+              'wheel_render_pass_original_mesh_name', 'wheel_render_pass_bucket_flags', 'wheel_render_pass_original_role')
+_WARM_SPEC = {'scenes': [{'extras': {'lo4fh6_format': True}}],
+              'meshes': [{'name': True, 'primitives': [{}],
+                          'extras': {head + key: True for key in _WARM_KEYS for head in ('lo4fh6_', 'lo4_')}}]}
+
+
 def warm_original_wheel_textures(glb_path: Path, *, content: Path, vehicle_archive: Path) -> int:
     """attach_original_wheel_textures が使う原本の記録と画像を、先に求めて覚えておく（2026-11-23）。
 
@@ -381,7 +388,11 @@ def warm_original_wheel_textures(glb_path: Path, *, content: Path, vehicle_archi
         head = stream.read(20)
         if len(head) < 20 or head[:4] != b'glTF' or head[16:20] != b'JSON':
             return 0
-        doc = adopt_firstparty_chassis_metadata(json.loads(stream.read(struct.unpack_from('<I', head, 12)[0])))
+        text = stream.read(struct.unpack_from('<I', head, 12)[0])
+    # _visible_wheel_meshes が読む鍵だけを自前の部品で取り出す（使えないときは全部を読む。2026-12-04）
+    from .native_glb import project_json
+    doc = project_json(text, _WARM_SPEC)
+    doc = adopt_firstparty_chassis_metadata(doc if doc is not None else json.loads(text))
     if not isinstance(doc.get('meshes'), list):
         return 0
     _archive_sha256(archive)

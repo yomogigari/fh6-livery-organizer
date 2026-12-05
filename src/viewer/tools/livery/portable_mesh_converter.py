@@ -50,7 +50,7 @@ LOCAL_CHASSIS_FORMAT_REVISION = 27
 # ファイルの SHA だけで、上げないと古い変換の結果を使い続ける）。2026-11-20 にトランクの許可面の直しで 2 → 3。
 # 2026-11-22 に車全体の LOD を 1 つの段階にそろえて 3 → 4。2026-11-28 に頂点の法線・UV を詰めて 4 → 5。
 # 同じ日に頂点の位置も詰めて 5 → 6。
-BODY_KIT_OVERLAY_FORMAT_REVISION = 6
+BODY_KIT_OVERLAY_FORMAT_REVISION = 7
 GLB_JSON_CHUNK = 0x4E4F534A
 GLB_BINARY_CHUNK = 0x004E4942
 ROLE_NAMES = {"paint", "glass", "hidden", "dark", "trim"}

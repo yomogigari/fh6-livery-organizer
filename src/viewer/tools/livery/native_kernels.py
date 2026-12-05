@@ -30,7 +30,7 @@ import threading
 from pathlib import Path
 
 DLL_NAME = "lo4fh6_native.dll"
-NATIVE_VERSION = 14  # 1 は C の版、2 は Rust の BC4 だけの版、3 は C_livery の解読を足した版（2026-11-20）、
+NATIVE_VERSION = 15  # 1 は C の版、2 は Rust の BC4 だけの版、3 は C_livery の解読を足した版（2026-11-20）、
 #                     4 は車体の変換のメッシュ 1 つ分の数値の処理を足した版（2026-11-21）、
 #                     5 は画像（SwatchBin）と材質の値の読み取りを足した版（2026-11-22）、
 #                     6 は GLB の文書（JSON）の読み書きと、車体・ホイール・タイヤの段の GLB の処理を足した版（2026-11-22）、
@@ -43,11 +43,12 @@ NATIVE_VERSION = 14  # 1 は C の版、2 は Rust の BC4 だけの版、3 は 
 #                     13 は材質の上書きの記録（lo4_material_overrides・lo4_material_resolve）で、別名の付いた記録も
 #                     読む版（2026-11-30）、
 #                     14 はホイールの位置合わせの後にホイールの部品の頂点を詰める段（lo4_glb_quantize_wheel）を足した版
-#                     （2026-11-30）
+#                     （2026-11-30）、
+#                     15 はページへ渡す GLB の文書を小さくする処理（lo4_glb_slim_json）を足した版（2026-12-04）
 # C_livery の解読の出力の図形 1 つ（Rust の RECORD_SIZE と同じ並び）
 LIVERY_RECORD = struct.Struct("<6dIIIHBB4B")
 # 作った DLL の SHA-256（build_lo4fh6_native.py が書き込む）。違う DLL は読み込まない。
-DLL_SHA256 = "04320bc751a299b94250fec0225da8fad9d6c9066a4f55850f3447b1f97a7e4f"
+DLL_SHA256 = "ff57a69e7c0671e72d2a183dd1cc85464d7cfa46480aa908dfd3c95d08efec02"
 
 # 車体の変換のメッシュ 1 つ分の入力（Rust の mesh.rs の MeshParams・MeshElement と同じ並び。2026-11-21）
 class MeshElement(ctypes.Structure):
@@ -147,6 +148,9 @@ _V6_FUNCTIONS = {
     # 部品の版 8（2026-11-23）
     "lo4_json_project": ([ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p,
                           ctypes.c_size_t, _SIZE_P], ctypes.c_int64),
+    # 部品の版 15（2026-12-04）
+    "lo4_glb_slim_json": ([ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p,
+                           ctypes.c_size_t, _SIZE_P], ctypes.c_int64),
     # 車体の変換の車の読みと解読（convert_decode.rs、2026-11-23）
     "lo4_modelbin_scan": ([ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, _SIZE_P], ctypes.c_int64),
     # GLB の差分の区切りの計算と組み立て直し（glb_delta.rs、2026-11-23。native_glb_delta.py が使う）

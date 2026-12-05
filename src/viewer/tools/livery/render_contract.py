@@ -832,7 +832,7 @@ def _compute_car_atlas_parts(
         mask_values = np.asarray(mask.convert("L"), dtype=np.uint8)
         if shared_mask_cache_root is None:
             pages[page][..., channel] = mask_values
-        if mask.getbbox() is None:
+        if not mask_values.max():  # 覆いが空（getbbox と同じ判定。numpy のほうが速い）
             continue
         alignment_masks[slot_index] = mask_values
         bounds = _projection_pixel_bounds(projection)

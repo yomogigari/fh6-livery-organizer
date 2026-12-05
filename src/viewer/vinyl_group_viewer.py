@@ -254,6 +254,25 @@ class VinylGroupJsApi:
             return {"ok": False, "reason": "not-found"}
         return open_livery_in_viewer(folder, self._server.game_folder)
 
+    def show_group_on_car(self, group_id: Any, car_id: Any, base_id: Any, options: Any) -> dict[str, Any]:
+        return show_group_on_car(self._server, group_id, car_id, base_id, options)
+
+
+def show_group_on_car(server: VinylGroupServer, group_id: Any, car_id: Any, base_id: Any, options: Any) -> dict[str, Any]:
+    """バイナルグループを車に貼った仮のペイントを作り、3D の Viewer で開く（開いている窓があれば入れ替わる）。"""
+    from vinyl_groups import on_car
+    root, game = server.save_root, server.game_folder
+    group = catalog.group_folder(root, str(group_id or "")) if root is not None else None
+    if group is None or game is None:
+        return {"ok": False, "reason": "not-found"}
+    try:
+        folder = on_car.build(root, game, group, car_id, base_id, options)
+    except on_car.OnCarError as exc:
+        return {"ok": False, "reason": exc.reason}
+    except Exception as exc:  # noqa: BLE001 - 失敗の理由はページに返す
+        return {"ok": False, "reason": "open-failed", "detail": type(exc).__name__}
+    return open_livery_in_viewer(folder, game)
+
 
 def open_livery_in_viewer(folder: Path, game_folder: Path | None, *, popen: Any = None) -> dict[str, Any]:
     """ペイントのフォルダーを、設定画面の「開く」（`viewer_gui.LauncherApi.open_preview`）と同じ命令で別のプロセスに開く。

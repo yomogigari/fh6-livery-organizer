@@ -156,23 +156,42 @@ def read_chunks(data: bytes) -> tuple[bytes, bytes] | None:
     return data[20:at], data[at + 8:]
 
 
-def slim_glb(data: bytes) -> tuple[bytes, dict] | None:
-    """GLB のバイト列から、ページへ渡す写しと除いた鍵の記録を作る（対象でなければ None）。BIN の区画は同じ。"""
+_NATIVE_KEEP = json.dumps([sorted(KEEP_SUFFIXES), list(KEEP_PREFIXES)], separators=(",", ":")).encode("utf-8")
+
+
+def _native_slim_json(json_chunk: bytes) -> bytes | None:
+    """slim_document と書き出しを自前の部品で行う（slim.rs。結果は同じバイト列）。部品が無い・扱わない形なら None。"""
+    from . import native_kernels
+    library = native_kernels.library()
+    if library is None:
+        return None
+    return native_kernels._buffer_call(library.lo4_glb_slim_json,
+                                       (json_chunk, len(json_chunk), _NATIVE_KEEP, len(_NATIVE_KEEP)), len(json_chunk))
+
+
+def slim_glb(data: bytes) -> tuple[bytes, dict | None] | None:
+    """GLB のバイト列から、ページへ渡す写しと除いた鍵の記録を作る（対象でなければ None）。BIN の区画は同じ。
+
+    除いた鍵の記録は開発用（LO4FH6_EVIDENCE=1）で使う。それ以外のときは、自前の部品で作り、記録は None。
+    """
     chunks = read_chunks(data)
     if chunks is None:
         return None
     json_chunk, binary = chunks
     if json_chunk.find(_CHASSIS_FORMAT.encode("ascii")) < 0:
         return None
-    document = json.loads(json_chunk)
-    evidence = slim_document(document)
-    if evidence is None:
-        return None
-    text = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    evidence = None
+    text = None if evidence_enabled() else _native_slim_json(json_chunk)
+    if text is None:
+        document = json.loads(json_chunk)
+        evidence = slim_document(document)
+        if evidence is None:
+            return None
+        text = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     text += b" " * (-len(text) % 4)
-    return (struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(text) + 8 + len(binary))
-            + struct.pack("<I4s", len(text), _JSON_CHUNK) + text
-            + struct.pack("<I4s", len(binary), _BIN_CHUNK) + binary), evidence
+    return b"".join((struct.pack("<4sII", b"glTF", 2, 12 + 8 + len(text) + 8 + len(binary)),
+                     struct.pack("<I4s", len(text), _JSON_CHUNK), text,
+                     struct.pack("<I4s", len(binary), _BIN_CHUNK), binary)), evidence
 
 
 def _identity(path: Path) -> tuple[int, int] | None:

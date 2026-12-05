@@ -15,7 +15,7 @@ const HELP_SECTIONS = {
     'help.vinyl_list.move'],
   vinyl_picture: ['help.vinyl_picture.zoom', 'help.vinyl_picture.layers', 'help.vinyl_picture.compare',
     'help.vinyl_picture.mask', 'help.vinyl_picture.png'],
-  vinyl_info: ['help.vinyl_info.breakdown', 'help.vinyl_info.similar', 'help.vinyl_info.usage', 'help.vinyl_info.resize'],
+  vinyl_info: ['help.vinyl_info.breakdown', 'help.vinyl_info.similar', 'help.vinyl_info.usage', 'help.vinyl_info.oncar', 'help.vinyl_info.resize'],
   trouble: ['help.trouble.readme', 'help.trouble.log', 'help.trouble.copy', 'help.trouble.report'],
 };
 

@@ -77,7 +77,8 @@ class VinylGroupServer:
         # 似ている候補（バイナルグループの C_group の大きさ・更新日時の組が同じ間は覚える）
         self._similar: tuple[tuple, dict[str, Any]] | None = None
         # 使っていそうなペイント（一覧を開いたときに裏で作り始める。結果は usage_cache_path に覚える。None なら覚えない）
-        self._usage = UsageIndex(Path(usage_cache_path) if usage_cache_path else None, self._gamedb_path)
+        self._usage = UsageIndex(Path(usage_cache_path) if usage_cache_path else None, self._gamedb_path,
+                                 game_folder=self._game_folder, language=self._language)
 
     # ---- 設定 ----
     @property
@@ -247,6 +248,15 @@ class VinylGroupServer:
             self._similar = (key, result)
         return result
 
+    def cars(self) -> list[dict[str, Any]]:
+        """車に貼って見るときに選べる車と、その車の手元のペイント。"""
+        from . import on_car
+        from .usage import CarNames
+        if self._game_folder is None or self._save_root is None:
+            return []
+        return on_car.list_cars(self._save_root, self._game_folder,
+                                CarNames(self._gamedb_path, self._game_folder, self._language))
+
     def livery_folder(self, name: str) -> Path | None:
         """使っていそうなペイントの名前から、保存のデータの Livery_* フォルダーを引く（決まった形の名前だけ）。"""
         from .usage import LIVERY_FILE_NAME, is_livery_folder_name
@@ -296,6 +306,9 @@ class VinylGroupServer:
             return
         if parts == ["similar"]:
             self._send_json(request, {"ok": True, **self.similar()})
+            return
+        if parts == ["cars"]:
+            self._send_json(request, {"ok": True, "cars": self.cars()})
             return
         if parts == ["usage"]:
             self._send_json(request, {"ok": True, **self._usage.status()})

@@ -1,6 +1,7 @@
 // 情報の欄の追加（2026-12-02）：図形の内訳と重さの目安・似ているバイナルグループ・使っていそうなペイント。
 // 一覧の札（似ている候補・ペイントの数）と絞り込みに使う数もここで持つ。データはサーバーの api/similar・api/usage。
 import {t} from './i18n.js';
+import {OnCarPanel} from './on-car.js';
 
 const USAGE_POLL_MS = 700;
 
@@ -43,6 +44,7 @@ export class GroupExtras {
     this.manifest = null;
     this.pollTimer = 0;
     this.detailSerial = 0;
+    this.onCar = new OnCarPanel(options);
   }
 
   // ---- 一覧の数 ----
@@ -144,6 +146,7 @@ export class GroupExtras {
     this.container.replaceChildren();
     if (!this.groupId) return;
     this.breakdownNode = this.section('breakdown', t('extra.breakdown'));
+    this.onCar.mount(this.section('oncar', t('oncar.heading')), this.groupId);
     this.similarNode = this.section('similar', t('extra.similar'));
     this.usageNode = this.section('usage', t('extra.usage'));
     this.renderBreakdown();
@@ -270,6 +273,7 @@ export class GroupExtras {
         t('extra.usage_none', {percent: percent(detail.threshold), total: detail.total || 0})));
       return;
     }
+    this.onCar.suggestCar(Number(/^Livery_(\d+)_/.exec(items[0].id)?.[1]));
     const canOpen = Boolean(window.pywebview?.api?.open_livery_in_viewer);
     const list = element('div', 'vg-extra-list');
     for (const item of items) {

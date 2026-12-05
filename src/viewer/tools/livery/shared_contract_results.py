@@ -21,9 +21,12 @@ REF_KEY = "lo4fh6_shared_analysis"
 SHARED_FIELDS = ("body_trim_colors",)
 
 
-def canonical_sha256(value: Any) -> str:
-    """JSON にしたときの中身の SHA-256（キーの順・空白に依らない。JSON で同じものは同じ）。"""
-    normalized = json.loads(json.dumps(value, ensure_ascii=False))
+def canonical_sha256(value: Any, *, parsed: bool = False) -> str:
+    """JSON にしたときの中身の SHA-256（キーの順・空白に依らない。JSON で同じものは同じ）。
+
+    parsed は、JSON から読んだままの値のとき（書いて読み直さなくても同じ形。2026-12-04）。
+    """
+    normalized = value if parsed else json.loads(json.dumps(value, ensure_ascii=False))
     text = json.dumps(normalized, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -41,7 +44,7 @@ def _read_result(path: Path) -> tuple[dict, str] | None:
         result = saved.get("result") if isinstance(saved, dict) else None
         if not isinstance(result, dict):
             return None
-        return result, canonical_sha256(result)
+        return result, canonical_sha256(result, parsed=True)
 
     return remembered("shared-analysis-result", [path], None, compute, copy="marshal", limit=8,
                       keep=lambda value: value is not None)

@@ -180,6 +180,7 @@ class LiveryInspectorServer:
         # BC のまま渡すゲームの画像（GLB の texture の拡張 LO4FH6_swatch_texture）。ページへ渡す GLB の文書から、
         # 渡してよい原本（SHA-256 → 参照・位置）を集める（GLB の識別ごとに 1 回。2026-11-23）
         self._swatch_registry: tuple | None = None
+        self._swatch_registry_lock = threading.Lock()
         # 部品の色の記録（body_trim_colors）にある、BC のまま渡す画像の原本（SHA-256 → {reference, location}）
         self._body_trim_swatches: dict[str, dict] = {}
         self._body_trim_bc7_lock = threading.Lock()
@@ -839,8 +840,6 @@ class LiveryInspectorServer:
 
     def _swatch_sources(self) -> dict:
         """ページへ渡す GLB の texture の拡張にある原本（SHA-256 → {reference, location}）。GLB の文書だけを読む。"""
-        from . import delta_glb_file
-        from .swatch_passthrough import EXTENSION, part_ao_sources, texture_sources
         path = self._local_mesh
         if path is None:
             return {}
@@ -848,6 +847,19 @@ class LiveryInspectorServer:
         held = self._swatch_registry
         if held is not None and held[0] == identity:
             return held[1]
+        # 束の要求は並んで来る。同じ GLB の文書を何本もの糸で読まない（2026-12-04）
+        with self._swatch_registry_lock:
+            held = self._swatch_registry
+            if held is not None and held[0] == identity:
+                return held[1]
+            found = self._read_swatch_sources(path, identity)
+            self._swatch_registry = (identity, found)
+            return found
+
+    def _read_swatch_sources(self, path: Path, identity: tuple) -> dict:
+        from . import delta_glb_file
+        from .native_glb import project_json
+        from .swatch_passthrough import EXTENSION, part_ao_sources, texture_sources
         found: dict = {}
         try:
             held = self._local_mesh_bytes
@@ -872,7 +884,12 @@ class LiveryInspectorServer:
                 if (0 < length <= 256 * 1024 * 1024 and len(body) >= 20 + length
                         and (body.find(EXTENSION.encode("ascii"), 20, 20 + length) >= 0
                              or body.find(b"lo4fh6_part_ao", 20, 20 + length) >= 0)):
-                    doc = json.loads(body[20:20 + length])
+                    text = body[20:20 + length]
+                    # 使う所だけを自前の部品で取り出す（使えないときは全部を読む。結果は同じ）
+                    doc = project_json(text, {"textures": [{"extensions": {EXTENSION: True}}],
+                                              "scenes": [{"extras": {"lo4fh6_part_ao": True}}]})
+                    if doc is None:
+                        doc = json.loads(text)
                     found = texture_sources(doc)
                     # 部品の陰の画像（場面の extras の lo4fh6_part_ao）も、同じく原本のまま渡してよい物にする
                     for scene in doc.get("scenes") or []:
@@ -880,7 +897,6 @@ class LiveryInspectorServer:
                             found.update(part_ao_sources(scene.get("extras")))
         except (OSError, ValueError, TypeError, struct.error):
             found = {}
-        self._swatch_registry = (identity, found)
         return found
 
     def _load_swatch_original(self, sha256: str, sources: dict | None = None) -> bytes | None:
@@ -1661,7 +1677,7 @@ class LiveryInspectorServer:
         request.send_header("Content-Length", str(len(data)))
         request.send_header("Cache-Control", "no-store")
         request.send_header("X-Content-Type-Options", "nosniff")
-        request.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' blob:; worker-src 'self' blob:")
+        request.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' blob:; worker-src 'self' blob:; frame-src http://127.0.0.1:*")
         request.end_headers()
         try:
             request.wfile.write(data)

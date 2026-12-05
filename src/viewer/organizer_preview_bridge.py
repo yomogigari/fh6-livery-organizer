@@ -564,18 +564,19 @@ def _screen_bounds() -> tuple[int, int, int, int] | None:
         return None
 
 
-def _viewer_window_geometry(settings: dict[str, Any] | None) -> dict[str, int]:
+def _viewer_window_geometry(settings: dict[str, Any] | None, key: str = VIEWER_WINDOW_KEY,
+                            min_size: tuple[int, int] = VIEWER_WINDOW_MIN_SIZE) -> dict[str, int]:
     """覚えた窓の大きさと位置。無い・おかしい値なら既定の大きさだけ。位置は画面の中に見えるときだけ使う。"""
     width, height = VIEWER_WINDOW_DEFAULT_SIZE
     geometry: dict[str, int] = {"width": width, "height": height}
-    saved = (settings or {}).get(VIEWER_WINDOW_KEY)
+    saved = (settings or {}).get(key)
     if not isinstance(saved, dict):
         return geometry
     try:
         w, h = int(saved.get("width")), int(saved.get("height"))
     except (TypeError, ValueError):
         return geometry
-    if VIEWER_WINDOW_MIN_SIZE[0] <= w <= 16384 and VIEWER_WINDOW_MIN_SIZE[1] <= h <= 16384:
+    if min_size[0] <= w <= 16384 and min_size[1] <= h <= 16384:
         geometry.update(width=w, height=h)
     try:
         x, y = int(saved.get("x")), int(saved.get("y"))
@@ -590,16 +591,17 @@ def _viewer_window_geometry(settings: dict[str, Any] | None) -> dict[str, int]:
     return geometry
 
 
-def _remember_viewer_window(window: Any) -> None:
+def _remember_viewer_window(window: Any, key: str = VIEWER_WINDOW_KEY,
+                            min_size: tuple[int, int] = VIEWER_WINDOW_MIN_SIZE) -> None:
     """今の窓の大きさと位置を覚える。最小化している・読めないときは覚えない。"""
     try:
         w, h, x, y = int(window.width), int(window.height), int(window.x), int(window.y)
     except Exception:  # noqa: BLE001
         return
-    if w < VIEWER_WINDOW_MIN_SIZE[0] or h < VIEWER_WINDOW_MIN_SIZE[1] or x <= -10000 or y <= -10000:
+    if w < min_size[0] or h < min_size[1] or x <= -10000 or y <= -10000:
         return
     try:
-        update_shared_settings({VIEWER_WINDOW_KEY: {"width": w, "height": h, "x": x, "y": y}}, _settings_path())
+        update_shared_settings({key: {"width": w, "height": h, "x": x, "y": y}}, _settings_path())
     except Exception:  # noqa: BLE001  覚えられなくても窓の動きは変えない
         pass
 
@@ -1101,6 +1103,11 @@ def request_from_args(args: argparse.Namespace) -> dict[str, Any]:
     if car_id is None:
         raise ValueError("car_id is required (either --car-id or request JSON).")
     pr76_tire_model = _string(request.get("pr76_tire_model"))
+    # GameDB がゲームより古く、この車が無いとき：車輪は GameDB が無いときと同じ簡易の形にし、ロゴには今の GameDB を使う
+    logo_database = database
+    gamedb_car_missing = database is not None and not _gamedb_has_car(database, int(car_id))
+    if gamedb_car_missing:
+        database = None
     if pr76_tire_model:
         if (not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", pr76_tire_model)
                 or database is None or _string(request.get("wheel_source")) != "source-verified"):
@@ -1113,7 +1120,13 @@ def request_from_args(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError(f"Unsupported wheel placement: {wheel_placement}")
     wheel_source = _string(request.get("wheel_source"))
     gamedb_missing = database is None
-    if gamedb_missing and wheel_source.casefold() == "source-verified":
+    # GameDB が無い（この車が入っていない）ときは、車輪の位置と大きさをゲームのファイルから推し量る（2026-12-04）。
+    # 求められれば、GameDB があるときと同じ処理で、本物のホイールと一般的なタイヤを出す
+    gamedb_estimated = False
+    if gamedb_missing:
+        database = _estimated_wheel_database(game_folder, int(car_id))
+        gamedb_estimated = database is not None
+    if gamedb_missing and not gamedb_estimated and wheel_source.casefold() == "source-verified":
         # 原本 4 輪＋タイヤは、車輪の位置・寸法とタイヤを GameDB から求めるので、GameDB が無いと作れない。
         # 止めずに簡易の車輪で表示し、画面にその旨を出す（2026-11-21。GameDB を持たない利用者も
         # ペイントを見られるようにする）。
@@ -1134,6 +1147,9 @@ def request_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "quality": quality,
         "wheel_source": wheel_source,
         "gamedb_missing": gamedb_missing,
+        "gamedb_car_missing": gamedb_car_missing,
+        "gamedb_estimated": gamedb_estimated,
+        "logo_database": logo_database,
         "pr76_tire_model": pr76_tire_model,
         # CLI上書きと要求正規化の後も研究用Shader方針を保つ。
         # r400ではこの境界で値が失われ、指定済みでもViewer URLが厳密既定へ戻っていた。
@@ -1239,6 +1255,30 @@ def request_to_serializable(request: dict[str, Any]) -> dict[str, Any]:
         if value:
             data[key] = value
     return data
+
+
+def _estimated_wheel_database(game_folder: Path, car_id: int) -> Path | None:
+    """GameDB の代わりに車輪の処理へ渡す、推し量った値のファイル（estimated_wheels）。求められないときは None（簡易の車輪）。"""
+    try:
+        from tools.livery import estimated_wheels
+        from tools.livery.vehicle_assets import load_or_build_vehicle_asset_index
+        index = load_or_build_vehicle_asset_index(game_folder, estimated_wheels.folder() / "vehicle-index.json")
+        asset = index.get(car_id)
+        return estimated_wheels.database_for(asset) if asset is not None else None
+    except Exception as exc:  # noqa: BLE001  求められなければ、今までどおり簡易の車輪で表示する
+        _append_bridge_log(f"estimated wheels: unavailable: {type(exc).__name__}: {exc}")
+        return None
+
+
+def _gamedb_has_car(database: Path, car_id: int) -> bool:
+    """GameDB にこの車の車輪の記録があるか。GameDB そのものが読めないときは True（今までどおり準備で理由を出して止める）。"""
+    from tools.livery.fh6_gamedb import Fh6GameDbError, read_stock_wheel_rows
+    try:
+        return bool(read_stock_wheel_rows(database, car_id))
+    except Fh6GameDbError as exc:
+        return "no stock wheel/tire row" not in str(exc)
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def build_output_dir(root: Path, request: dict[str, Any]) -> Path:
@@ -2949,6 +2989,17 @@ def _set_body_kit_on_server(server: LiveryInspectorServer, summary: dict[str, An
     server.set_local_body_kit_overlay(overlay_path if overlay_path and overlay_path.is_file() else None, overlay_descriptor)
     raw_variants = summary.get("body_kit_variants")
     variants = [dict(item) for item in raw_variants] if isinstance(raw_variants, list) else []
+    database, game_folder = _string(summary.get("game_database")), _string(summary.get("game_folder"))
+    if len(variants) > 1 and database and game_folder:
+        try:
+            from tools.livery.part_option_overlay import body_kit_makers
+            from tools.livery.vehicle_assets import normalize_fh6_game_folder
+            makers = body_kit_makers(database, int(summary.get("car_id")), normalize_fh6_game_folder(game_folder))
+            for item in variants:
+                if item.get("body_kit_part_id") in makers:
+                    item["manufacturer"] = makers[item["body_kit_part_id"]]
+        except Exception as exc:  # noqa: BLE001  名前は表示の補助。キットは名前なしで選べる。
+            _append_bridge_log("ボディキットの製造元の名前は使えません: " + f"{type(exc).__name__}: {exc}")
     server.set_local_body_kit_variants(variants, convert=_deferred_body_kit_converter(summary))
 
 
@@ -3136,8 +3187,11 @@ def _register_part_options(server: LiveryInspectorServer, summary: dict) -> None
     try:
         from tools.livery.part_option_overlay import (
             body_kit_part_option_catalogs_for_file, car_body_ids_from_gamedb, part_option_catalog_for_file,
+            without_missing_shapes,
         )
-        from tools.livery.vehicle_assets import load_or_build_vehicle_asset_index, normalize_fh6_game_folder
+        from tools.livery.vehicle_assets import (
+            load_or_build_vehicle_asset_index, normalize_fh6_game_folder, part_options_without_shape,
+        )
         cache_value = _string(summary.get("vehicle_cache_root"))
         archive_sha = _string(summary.get("vehicle_archive_sha256"))
         game_folder = _string(summary.get("game_folder"))
@@ -3164,6 +3218,13 @@ def _register_part_options(server: LiveryInspectorServer, summary: dict) -> None
         if asset is None or Path(asset.archive_path).resolve() != Path(_string(summary.get("vehicle_archive"))).resolve():
             return
         content_root = normalize_fh6_game_folder(game_folder)
+        try:
+            missing = part_options_without_shape(asset)
+        except Exception as exc:  # noqa: BLE001  調べられなければ、原本の一覧のまま使う
+            missing = set()
+            _append_bridge_log("部品の形の有無を調べられません: " + f"{type(exc).__name__}: {exc}")
+        catalog = without_missing_shapes(catalog, missing)
+        catalogs = {part_id: without_missing_shapes(entries, missing) for part_id, entries in catalogs.items()}
         if database:
             try:
                 catalog, catalogs = _part_option_catalogs_with_names(catalog, catalogs, database, content_root)
@@ -3226,7 +3287,13 @@ def _viewer_page_url(base_url: str, request: dict[str, Any], raw_part_selection:
         if wheel_source == "source-verified":
             # 原本四輪・タイヤUV4を同時に検証。欠損は明示エラーで拒否する。
             url += "&wheel-fitment=source-bound-research"
-    if request.get("gamedb_missing"):
+    if request.get("gamedb_estimated"):
+        # GameDB が無い・この車が無い：車輪はゲームのファイルから推し量った大きさで表示
+        url += "&gamedb=estimated" + ("-car" if request.get("gamedb_car_missing") else "")
+    elif request.get("gamedb_car_missing"):
+        # GameDB がゲームより古く、この車が無い：車輪だけが簡易表示
+        url += "&gamedb=no-car"
+    elif request.get("gamedb_missing"):
         # GameDB が無い：画面に「車輪は簡易表示・ゲームのロゴのステッカーは省く」旨を出す
         url += "&gamedb=missing"
     # Windows受入時のみ、保存済JPEGのSHAと原本Wheel描画フレームを同じ記録へ接続。
@@ -3408,7 +3475,7 @@ def _configure_server(
             _requested_c_livery_path(request),
             vinyl_zip_path=vinyl_zip_path,
             decals_zip_path=content_root / "media" / "livery" / "Decals.zip",
-            gamedb_path=request.get("database"),
+            gamedb_path=request["logo_database"] if "logo_database" in request else request.get("database"),
             render_contract=render_contract,
             canonical_design=_cached_canonical_design_for_gpu(output_dir, request) if stage is None
             else stage.get("canonical_design"),
@@ -4309,6 +4376,8 @@ class PreviewJsApi:
         self._viewer_last_stage = ""
         # ページの「Viewerを終了」で呼ぶ処理（窓を作った後に、窓を閉じる側が入れる。2026-11-22）
         self._quit_handler: Callable[[], None] | None = None
+        # 窓へドラッグされたペイントを、この窓で次に開く処理（窓を作る側が入れる。2026-12-04）
+        self._open_handler: Callable[[list[str]], None] | None = None
         # 保存ダイアログは利用者操作から開始し、保存完了を実バイトで照合する。
         from tools.livery.native_image_export import NativeImageExport
         self._image_exports = NativeImageExport()
@@ -4400,6 +4469,25 @@ class PreviewJsApi:
         if selection is None:
             return {"ok": False, "reason": "invalid-selection"}
         self._body_parts_selection = selection
+        return {"ok": True}
+
+    def drop_livery(self, name: str, files: Any = None) -> dict[str, Any]:
+        """窓へドラッグされたペイント（フォルダーか ZIP）を、この窓で開く（livery-drop.js）。"""
+        import livery_picker
+        if self._open_handler is None:
+            return {"ok": False}
+        try:
+            value = livery_picker.dropped_source(name, files)
+            if not value:
+                return {"ok": False, "retry": files is None}
+            folder, car_id = (livery_picker.extract(value) if livery_picker.needs_copy(value)
+                              else (Path(value), int(livery_picker.read_folder(Path(value))["car_id"])))
+            self._open_handler(_reopen_arguments({**self.request, "source": folder, "car_id": car_id}, self.output_dir))
+        except livery_picker.LiveryZipError as exc:
+            return {"ok": False, "reason": exc.reason}
+        except Exception as exc:  # noqa: BLE001  開けない理由はページに出す
+            _append_bridge_log(f"drop: failed: {type(exc).__name__}: {exc}")
+            return {"ok": False}
         return {"ok": True}
 
     def quit_viewer(self) -> dict[str, Any]:
@@ -5593,6 +5681,10 @@ def launch_standalone_preview(
         window.events.loaded += _clear_webview_history_once(window)
     except Exception:
         pass
+    # 窓へドラッグされたペイント：別の起動から渡された件と同じ順番に入れる（2026-12-04）
+    import livery_picker
+    livery_picker.accept_dropped_paths()
+    api._open_handler = lambda argv: jobs.put(_forwarded_standalone_job(argv))
     # ページの「Viewerを終了」：隠して残さず、すぐ終える（2026-11-22）
     api._quit_handler = lambda: (_remember_viewer_window(window), keep_alive.quit(window))[-1]
 
@@ -5943,11 +6035,35 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
     except Exception as exc:
         state["error"] = exc
         _append_bridge_log(f"ERROR: {exc}\n{traceback.format_exc()}")
+        if not closed.is_set() and _reopen_without_estimated_wheels(api, request, output_dir):
+            return
         if not closed.is_set():
             try:
                 window.load_html(_error_html(str(exc)))
             except Exception:
                 pass
+
+
+def _reopen_without_estimated_wheels(api: PreviewJsApi, request: dict[str, Any], output_dir: Path) -> bool:
+    """推し量った車輪（GameDB が無いとき）で止まったら、この車では使わない印を付け、簡易の車輪で開き直す（2026-12-04）。"""
+    if not request.get("gamedb_estimated") or api._open_handler is None:
+        return False
+    try:
+        from tools.livery import estimated_wheels
+        estimated_wheels.give_up(Path(request["database"]))
+        _append_bridge_log("estimated wheels: reopening with simple wheels")
+        api._open_handler(_reopen_arguments(request, output_dir))
+    except Exception as exc:  # noqa: BLE001  開き直せなければ、止まった理由を出す
+        _append_bridge_log(f"estimated wheels: reopen failed: {type(exc).__name__}: {exc}")
+        return False
+    return True
+
+
+def _reopen_arguments(request: dict[str, Any], output_dir: Path) -> list[str]:
+    """同じペイントを、この窓で開く依頼（ドラッグで開くときと同じ形）。"""
+    return ["--source", str(request["source"]), "--game-folder", str(request["game_folder"]),
+            "--car-id", str(request["car_id"]), "--output-root", str(output_dir.parent),
+            "--window-mode", "standalone", "--wheel-source", "source-verified"]
 
 
 def launch_browser_preview(
@@ -6008,6 +6124,16 @@ def main() -> int:
     standby_parent = _window_reuse.standby_request_pid(sys.argv[1:])
     if standby_parent is not None:
         return _start_viewer_standby(args, standby_parent)
+    # Organizer で選んだペイントの控えを残す依頼（liveryorganizerpreviewforfh6://keep?…。2026-12-05）
+    import livery_keep
+    keep_uri = livery_keep.keep_request_uri(sys.argv[1:])
+    if keep_uri:
+        return livery_keep.run(keep_uri, _viewer_language() or "ja", _prefer_current_gamesave_path)
+    # 2 つのペイントを並べて比べる依頼（liveryorganizerpreviewforfh6://compare?…。2026-12-05）
+    import compare_viewer
+    compared = compare_viewer.requested_records(sys.argv[1:])
+    if compared is not None:
+        return compare_viewer.launch(sys.modules[__name__], *compared)
     # 開いている Viewer の窓があれば、そこへ依頼を渡して終わる（窓の使い回し）。無ければ従来どおり。
     if _forward_to_running_viewer(args, sys.argv[1:]):
         return 0

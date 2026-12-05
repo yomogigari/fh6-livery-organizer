@@ -35,6 +35,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter, defaultdict
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Callable
 
@@ -346,10 +347,15 @@ def read_livery_surfaces(folder: Path) -> tuple[list[SurfaceShapes], int | None]
 
 # ---- 車の名前 ----
 class CarNames:
-    """Car ID から、GameDB の年・メーカー・MediaName で短い名前を作る（GameDB が無ければ空）。"""
+    """Car ID から、年・メーカー・車の名前を作る（例：1994 Subaru Vivio RX-R。GameDB が無ければ空）。
 
-    def __init__(self, gamedb_path: Path | None) -> None:
+    名前はゲームの文字列の表から引く。引けない車は、ゲーム内部の名前（MediaName）にする。
+    """
+
+    def __init__(self, gamedb_path: Path | None, game_folder: Path | None = None, language: str = "ja") -> None:
         self._path = gamedb_path
+        self._game_folder = game_folder
+        self._language = language
         self._names: dict[int, str] | None = None
 
     def get(self, car_id: int | None) -> str:
@@ -359,15 +365,38 @@ class CarNames:
             self._names = {}
             if self._path is not None and Path(self._path).is_file():
                 try:
-                    with sqlite3.connect(f"file:{Path(self._path).as_posix()}?mode=ro", uri=True) as connection:
+                    with closing(sqlite3.connect(f"file:{Path(self._path).as_posix()}?mode=ro", uri=True)) as connection:
                         rows = connection.execute(
                             "SELECT c.Id, c.Year, m.IconPathBase, c.MediaName FROM Data_Car AS c "
                             "LEFT JOIN List_CarMake AS m ON m.ID = c.MakeID").fetchall()
                     for car, year, make, media in rows:
                         self._names[int(car)] = " ".join(str(part) for part in (year, make, media) if part)
+                    self._names.update(self._game_names())
                 except sqlite3.Error:
                     self._names = {}
         return self._names.get(int(car_id), "")
+
+
+    def _game_names(self) -> dict[int, str]:
+        """ゲームの文字列の表から引けた車の名前（表や列が無ければ空）。"""
+        if self._game_folder is None:
+            return {}
+        from tools.livery.game_string_table import load_string_table, resolve_string_key
+        from tools.livery.vehicle_assets import VehicleAssetError, normalize_fh6_game_folder
+        try:
+            root = normalize_fh6_game_folder(self._game_folder)
+            cars = load_string_table(root, self._language, "Data_Car")
+            makes = load_string_table(root, self._language, "List_CarMake")
+            with closing(sqlite3.connect(f"file:{Path(self._path).as_posix()}?mode=ro", uri=True)) as connection:
+                rows = connection.execute("SELECT Id, Year, MakeName, DisplayName FROM Data_Car").fetchall()
+        except (OSError, ValueError, KeyError, sqlite3.Error, VehicleAssetError):
+            return {}
+        names = {}
+        for car, year, make, model in rows:
+            make, model = resolve_string_key(makes, make), resolve_string_key(cars, model)
+            if model:
+                names[int(car)] = " ".join(str(part) for part in (year, make, model) if part)
+        return names
 
 
 # ---- 裏で作る一覧 ----
@@ -375,9 +404,10 @@ class UsageIndex:
     """全部のペイントを裏で照らし、結果を覚える。"""
 
     def __init__(self, cache_path: Path | None = None, gamedb_path: Path | None = None,
-                 reader: Callable[[Path], tuple[list[SurfaceShapes], int | None]] = read_livery_surfaces) -> None:
+                 reader: Callable[[Path], tuple[list[SurfaceShapes], int | None]] = read_livery_surfaces,
+                 game_folder: Path | None = None, language: str = "ja") -> None:
         self._cache_path = cache_path
-        self._car_names = CarNames(gamedb_path)
+        self._car_names = CarNames(gamedb_path, game_folder, language)
         self._reader = reader
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None

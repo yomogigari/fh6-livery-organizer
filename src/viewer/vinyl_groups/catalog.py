@@ -46,13 +46,15 @@ def resolve_save_root(value: Path | str) -> Path:
     """バイナルグループを探すフォルダーを決める。
 
     渡された場所が `LayerGroup_*`・`Livery_*` などの 1 件のフォルダーなら、その親（ContainersRoot）。
-    `ContainersRoot` を中に持つフォルダーなら、その `ContainersRoot`。それ以外は渡された場所そのもの。
+    `ContainersRoot` を中に持つフォルダー（利用者のフォルダー・その上の `pgs` も）なら、その `ContainersRoot`。それ以外は渡された場所そのもの。
     """
     root = Path(value).expanduser()
     if (root / GROUP_FILE_NAME).is_file() or (root / "C_livery").is_file():
         return root.parent
-    if (root / CONTAINERS_ROOT_NAME).is_dir():
-        return root / CONTAINERS_ROOT_NAME
+    for pattern in (CONTAINERS_ROOT_NAME, f"current/{CONTAINERS_ROOT_NAME}", f"*/current/{CONTAINERS_ROOT_NAME}"):
+        found = next(iter(sorted(root.glob(pattern))), None)
+        if found is not None:
+            return found
     return root
 
 

@@ -224,3 +224,32 @@ def assembly_variants(database: Path | str, car_id: int) -> dict[str, dict[str, 
     """車について、``CarBodyID`` をキーにした正確な組み立ての記録を返す。"""
 
     return {str(int(row["car_body_id"])): assembly_from_row(row) for row in read_stock_wheel_rows(database, car_id)}
+
+
+def body_tire_widths(database: Path | str, bodies: list[int]) -> dict[int, dict[str, float]]:
+    """車体ごとの標準のタイヤの幅（mm）。表が無ければ空（2026-12-03）。
+
+    組み立ての記録の wheel_dimensions は車の標準の値で、ボディキットの車体でも同じ。キットで幅が変わる車（124 個のうち
+    21 個）の分。同じプロセスで、同じ GameDB の結果は覚える。
+    """
+    from .process_file_memo import remembered
+    path, wanted = Path(database), tuple(sorted(int(body) for body in bodies))
+    return remembered("gamedb-body-tire-widths", [path], wanted, lambda: _body_tire_widths_uncached(path, list(wanted)),
+                      copy="marshal", limit=16)
+
+
+def _body_tire_widths_uncached(database: Path, bodies: list[int]) -> dict[int, dict[str, float]]:
+    from contextlib import closing
+    result: dict[int, dict[str, float]] = {}
+    try:
+        with closing(sqlite3.connect(Path(database).resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+            for axle, table, column in (("front", "List_UpgradeCarBodyTireWidthFront", "FrontTireWidth"),
+                                        ("rear", "List_UpgradeCarBodyTireWidthRear", "RearTireWidth")):
+                marks = ",".join("?" * len(bodies))
+                for body, width in connection.execute(
+                        f"select CarBodyId, {column} from {table} where IsStock=1 and CarBodyId in ({marks})", bodies):
+                    if isinstance(width, (int, float)) and width > 0:
+                        result.setdefault(int(body), {})[axle] = float(width)
+    except sqlite3.Error:
+        return {}
+    return {body: widths for body, widths in result.items() if len(widths) == 2}

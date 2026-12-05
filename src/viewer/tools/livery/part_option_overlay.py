@@ -93,6 +93,32 @@ def part_option_catalog(document: dict, *, car_body_id: int | None = None) -> li
     return catalog
 
 
+def without_missing_shapes(catalog: list[dict], missing: set[tuple[str, int]]) -> list[dict]:
+    """形のデータがゲームに無い選択肢を一覧から外す（missing は vehicle_assets.part_options_without_shape。2026-12-03）。
+
+    原本の一覧にだけ残る選択肢で、選ぶと標準の部品を隠すだけになる。標準は外さず、標準だけになった種類は一覧から外す。
+    """
+    if not missing:
+        return catalog
+    kept = []
+    for entry in catalog:
+        options = [option for option in entry["options"]
+                   if option["is_stock"] or (entry["family"].casefold(), option["id"]) not in missing]
+        if len(options) >= 2:
+            kept.append({**entry, "options": options})
+    return kept
+
+
+def changed_families(variant: dict) -> set[str]:
+    """ボディキットの計画が、標準と違う形にする部品の種類。"""
+    known = variant.get("changed_families")
+    if isinstance(known, list):
+        return {str(name) for name in known}
+    plans = variant.get("families")
+    return {str(plan.get("part_enum")) for plan in (plans if isinstance(plans, list) else [])
+            if isinstance(plan, dict) and (plan.get("removed_entries") or plan.get("added_entries"))}
+
+
 def body_kit_part_option_catalogs(document: dict, variants: list[dict], *,
                                   body_ids: dict[int, int] | None = None) -> dict[int, list[dict]]:
     """ボディキット（body_kit_part_id）ごとの、選べる部品の選択肢の一覧（2026-11-30）。
@@ -146,6 +172,8 @@ def body_kit_part_option_catalogs(document: dict, variants: list[dict], *,
             chosen = selection.get(entry["family"])
             if type(chosen) is int and chosen != stock:
                 fixed.add(entry["family"])
+        # キットの重ね合わせが形を替えた種類も外す（その車体用の標準の部品。選択肢を重ねると 2 つの部品が重なる）
+        fixed.update(changed_families(variant))
         catalogs[part_id] = [entry for entry in catalog if entry["family"] not in fixed]
     return catalogs
 
@@ -155,7 +183,8 @@ def body_kit_part_option_catalogs_for_file(path: Path | str, variants: list[dict
     """body_kit_part_option_catalogs(glb_document(path), ...) と同じ一覧（同じプロセスで同じ入力なら覚えた写し）。"""
     from .process_file_memo import RECENT_VEHICLES, remembered
     target = Path(path)
-    slim = [{"body_kit_part_id": item.get("body_kit_part_id"), "part_selection": item.get("part_selection")}
+    slim = [{"body_kit_part_id": item.get("body_kit_part_id"), "part_selection": item.get("part_selection"),
+             "changed_families": sorted(changed_families(item))}
             for item in variants or [] if isinstance(item, dict)]
     key = json.dumps([slim, sorted((body_ids or {}).items())], sort_keys=True, default=str)
     return remembered("body-kit-part-option-catalogs", [target], key,
@@ -244,6 +273,33 @@ def _with_manufacturer_names(catalog: list[dict], *, database: Path | str,
             if all(names.values()):
                 option["manufacturer"] = names
     return result
+
+
+def body_kit_makers(database: Path | str, car_id: int, content_root: Path | str) -> dict[int, dict[str, str]]:
+    """ボディキット（CarBody の番号）→ 製造元の名前 {"ja": ..., "en": ...}（ゲームの文字列の表から。2026-12-03）。
+
+    同じプロセスで、同じ GameDB・文字列の表のファイルの結果は覚える。
+    """
+    from .game_string_table import LANGUAGE_ARCHIVES, STRING_TABLE_DIR, load_string_table, resolve_string_key
+    from .process_file_memo import RECENT_VEHICLES, remembered
+    path = Path(database).resolve()
+    files = [path] + [Path(content_root) / STRING_TABLE_DIR / f"{name}.zip" for name in LANGUAGE_ARCHIVES.values()]
+
+    def read() -> dict[int, dict[str, str]]:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as connection:
+            rows = connection.execute("select Id, ManufacturerID from List_UpgradeCarBody where Ordinal=? and IsStock=0",
+                                      (int(car_id),)).fetchall()
+            keys = dict(connection.execute("select Id, PartManufacturer from List_PartManufacturer")) if rows else {}
+        tables = {language: load_string_table(content_root, language, "List_PartManufacturer")
+                  for language in LANGUAGE_ARCHIVES} if rows else {}
+        result = {}
+        for part_id, maker in rows:
+            names = {language: resolve_string_key(table, keys.get(maker)) for language, table in tables.items()}
+            if maker not in _NO_MANUFACTURER_IDS and all(names.values()):
+                result[int(part_id)] = names
+        return result
+    return remembered("body-kit-makers", files, (os.path.normcase(os.path.abspath(content_root)), int(car_id)), read,
+                      limit=RECENT_VEHICLES)
 
 
 def part_option_overlay_path(cache_root: Path | str, *, model_code: str, archive_sha256: str,

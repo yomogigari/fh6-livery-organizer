@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import struct
 
 from . import native_kernels
 
@@ -550,6 +551,21 @@ def _trace_route(build, text: str) -> None:
 
 # ---- 部品の版 8：文書の一部だけを取り出す（2026-11-23） ----
 _PROJECT_SPECS: dict = {}
+
+
+def glb_json_fields(path, spec: dict):
+    """GLB のファイルの文書から、spec（project_json の型）で指した所だけを読む。
+
+    形が違う・部品が使えないときは None（呼ぶ側が全部を読み、今までと同じ確かめをする）。
+    """
+    from . import bytes_memo
+    from .viewer_glb_slim import read_chunks
+    try:
+        chunks = read_chunks(bytes_memo.read_file(path))
+    except (OSError, ValueError, struct.error):
+        return None
+    document = project_json(chunks[0], spec) if chunks is not None else None
+    return document if isinstance(document, dict) else None
 
 
 def project_json(text: bytes, spec: dict):

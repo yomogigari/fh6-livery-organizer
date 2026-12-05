@@ -40,6 +40,7 @@ mod material;
 mod material_resolve;
 mod mesh;
 mod project;
+mod slim;
 mod stage;
 mod swatch;
 mod swatch_stats;
@@ -94,11 +95,12 @@ static HEAP: ProcessHeap = ProcessHeap;
 /// mode 3）を足した版、8 は準備の段の Python の処理をまとめて移した版（GLB の文書の取り出しなど。2026-11-23）、
 /// 12 は頂点を詰める段で読み手の無い UV の組を外す版（2026-11-29。9〜11 は native_kernels.py の注記）、
 /// 13 は材質の上書きの別名の付いた記録も読む版（2026-11-30）、
-/// 14 はホイールの位置合わせの後にホイールの部品の頂点を詰める段（lo4_glb_quantize_wheel）を足した版（2026-11-30））。
+/// 14 はホイールの位置合わせの後にホイールの部品の頂点を詰める段（lo4_glb_quantize_wheel）を足した版（2026-11-30）、
+/// 15 はページへ渡す GLB の文書を小さくする処理（lo4_glb_slim_json）を足した版（2026-12-04））。
 /// Python 側の期待と違えば使わない。
 #[no_mangle]
 pub extern "C" fn lo4_native_version() -> i32 {
-    14
+    15
 }
 
 // ---- BC4 ----

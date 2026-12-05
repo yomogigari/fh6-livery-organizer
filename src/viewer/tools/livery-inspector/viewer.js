@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {requireVerifiedWheelSource} from './source-wheel-identity-gate.mjs';
+import {bodyKitForTitle} from './body-kit-title.js';
 import {sourceNeutralMaterialRole, sourceMirrorHousingPaintStandardGate,
   sourceMirrorFactoryStandardEligible, sourceMirrorOriginalMaterialRetentionAllowed,
   sourceOriginalAccessoryStandardGate,
@@ -160,6 +161,9 @@ const bodyPartsEmptyNotice = document.querySelector('#body-parts-empty');
 const sectionFilterSelect = document.querySelector('#section-filter');
 const viewButtons = [...document.querySelectorAll('[data-view]')];
 const viewerParams = new URLSearchParams(window.location.search);
+// 2 つのペイントを並べて比べる窓（compare.html）の片側として開いたか（2026-12-05）
+const sideBySide = viewerParams.get('side-by-side') === '1' && window.parent !== window;
+document.body.classList.toggle('side-by-side', sideBySide);
 // 開発用撮影時のみ同一Viewer完成材質処理後のWheel/Tireへ可視対象を制限。
 const wheelTireInspectionScope = wheelTireInspectionRequest(viewerParams);
 // 明示した研究受入URLだけで4K実フレームと原本Wheel全提出を評価。通常保存は不変。
@@ -399,7 +403,11 @@ try {
 let wheelsVisible = new URLSearchParams(window.location.search).get('wheels') !== '0';
 const requestedWheelSource = String(viewerParams.get('wheel-source') || 'source-verified').toLowerCase();
 // GameDB が無い（ブリッジが ?gamedb=missing を付ける）：車輪は簡易表示、ゲームのロゴのステッカーは省いてある。
-const gamedbMissing = viewerParams.get('gamedb') === 'missing';
+// no-car は、GameDB はあるがこの車が無い（ゲームの更新で追加された車など）。ロゴのステッカーは出す。
+const gamedbCarMissing = viewerParams.get('gamedb') === 'no-car';
+// estimated・estimated-car は、GameDB（または この車）が無く、車輪をゲームのファイルから推し量った大きさで表示している
+const gamedbEstimated = String(viewerParams.get('gamedb') || '').startsWith('estimated');
+const gamedbMissing = viewerParams.get('gamedb') === 'missing' || gamedbCarMissing || gamedbEstimated;
 // ボディキット（?body-kit=部品の番号）と部品の選択肢（?parts=FrontBumper:365001,Hood:365002）。同じ車種の次のペイントへ
 // 入れ替えるときは、Python が今の選択を URL に付けて渡す（2026-11-30）。入れ替えで URL が変わるので、swapPaint で読み直す。
 let requestedBodyKitPartId = Number(viewerParams.get('body-kit'));
@@ -1928,6 +1936,9 @@ function setGpuPaintStatus(usedGpu, reason = '') {
   gpuPaintInfo.title = active ? '' : String(reason || 'GPU-only paint unavailable');
 }
 
+// ペイントのフォルダー・ZIP を窓へドラッグすると、この窓で開く（livery-drop.js。窓の API があるときだけ）
+window.installLiveryDrop?.({report: setStatus, open: (name, files) => window.pywebview?.api?.drop_livery?.(name, files)});
+
 function showRasterOmissionNotice(omissions, layerCount) {
   // 省いて表示したもの（ゲームに無いステッカー、GameDB が無いために画像を引けないゲームのロゴのステッカー）と、
   // GameDB が無いときの簡易の車輪を、画面の上の注意の帯に出す（黙って省かない）。
@@ -1936,7 +1947,7 @@ function showRasterOmissionNotice(omissions, layerCount) {
   const others = items.filter(item => item?.reason !== 'gamedb-unavailable');
   const layers = Number(layerCount) || 0;
   const messages = [];
-  if (gamedbMissing) messages.push(t('warning.no_gamedb_wheels'));
+  if (gamedbMissing) messages.push(t(gamedbEstimated ? 'warning.estimated_wheels' : gamedbCarMissing ? 'warning.no_gamedb_car' : 'warning.no_gamedb_wheels'));
   if (noGamedb.length) {
     messages.push(t('warning.raster_decals_no_gamedb', {
       count: noGamedb.length, layers: (others.length ? 0 : layers) || noGamedb.length,
@@ -4353,6 +4364,10 @@ const LAMP_LOOK = Object.freeze({
   innerReflectance: 0.6,
   litInnerReflectance: new Map([[13, 0.25], [71, 0.25], [15, 0.25], [70, 0.25]]),
   lensNormalScale: 0.5,
+  // 回転灯（部品の選択肢の屋根の灯。ModelBin は lightbar_blue_modern_a 等）：左右が別のきっかけ（49・50。交互に点滅する
+  // 灯）で、色はガラスの側にある（青 #1e1eff・琥珀 #cf7500）。展示では両方を点けたままにする（2026-12-03）
+  lightbarTriggers: [49, 50],
+  lightbarGlass: 1.0,
 });
 const LIT_LAMP_TRIGGERS = LAMP_LOOK.litTriggers;
 // 前照灯の ModelBin の名前（headlightL_a・headlightRBulbs_a 等）。
@@ -4383,8 +4398,18 @@ function headLampRecord(record) {
   return HEAD_LAMP_ENTRY.test(base);
 }
 
+// 記録の灯が、回転灯の色付きのガラスか。
+const LIGHTBAR_ENTRY = /(^|\/)lightbar_[^/]*\.modelbin$/;
+function lightbarGlassRecord(record) {
+  return (record?.surface === 'glass' || record?.material_class === 'glass')
+    && LIGHTBAR_ENTRY.test(String(record?.source_modelbin || '').replace(/\\/g, '/').toLowerCase());
+}
+
 // 点ける灯のきっかけの強さ（点けないなら null）。前照灯の代わりのきっかけは、前照灯の ModelBin の物だけ。
 function litTriggerLevel(record, trigger) {
+  if (LAMP_LOOK.lightbarTriggers.includes(trigger)) {
+    return lightbarGlassRecord(record) ? LAMP_LOOK.lightbarGlass : null;
+  }
   if (LIT_LAMP_TRIGGERS.has(trigger)) return LIT_LAMP_TRIGGERS.get(trigger);
   if (headLampRecord(record) && headFallbackTrigger(renderContract?.body_trim_colors) === trigger) {
     return LAMP_LOOK.headFallbackIntensity;
@@ -4444,7 +4469,7 @@ function lampGlassFolders(proof) {
 // ランプの部品の ModelBin の名前（ガラスの名前を除く）。
 const LAMP_PART_ENTRY = /taillight|taillamp|chmsl|headlight|headlamp|foglight|sidemarker|indicator|turnsignal/;
 // glass?HL＝ヘッドランプ、glass?TL＝テールランプ、glass?FL＝フォグランプ（NIS_SilviaKs_94 の glassLFL_a 等）。
-const LAMP_GLASS_ENTRY = /taillight|taillamp|chmsl|headlight|headlamp|foglight|sidemarker|indicator|turnsignal|glass[lrc]?(?:hl|tl|fl)[_.]/;
+const LAMP_GLASS_ENTRY = /taillight|taillamp|chmsl|headlight|headlamp|foglight|sidemarker|indicator|turnsignal|^lightbar_|glass[lrc]?(?:hl|tl|fl)[_.]/;
 
 // 点いている灯の発光部の、車の中の箱の一覧（組を作る前に 1 回）。色付きのレンズを光らせるかを決めるのに使う。
 function litLampBoxesFor(root) {
@@ -4683,7 +4708,7 @@ function applyViewerDisplayPreferences(preferences) {
   }
   // URL の hdr-look（試しの上書き）があるときは、保存した値を使わない
   if (typeof prefs.hdr_look === 'boolean' && hdrLookUrlParam === null) applyHdrDisplayLook(prefs.hdr_look);
-  if (prefs.auto_rotate === true && !controls.autoRotate) {
+  if (prefs.auto_rotate === true && !controls.autoRotate && !sideBySide) {
     controls.autoRotate = true;
     rotateButton.setAttribute('aria-pressed', 'true');
     clearCameraViewSelection();
@@ -6372,10 +6397,102 @@ let bodyKitVariantCatalog = [];
 let bodyPartsCatalogReady = false;
 let activeBodyKitPartId = null;
 
-function activeVehicleAssembly() {
+// 選んだボディキットの車体の番号（GameDB の CarBodyID）。引けなければキットの番号。
+// ボディキットの車輪が、標準の車体より外へ出る量（m、前後の大きいほう）。値が無ければ 0
+function bodyKitWheelSpread(item, contract) {
+  const variants = contract?.assembly_variants || {};
+  const stock = variants[String(contract?.assembly?.car_body_id)]?.wheel_centers;
+  const kit = variants[String(item?.car_body_id ?? item?.body_kit_part_id)]?.wheel_centers;
+  if (!stock || !kit) return 0;
+  return Math.max(...['front_left', 'rear_left'].map(corner => Math.abs(kit[corner]?.[0]) - Math.abs(stock[corner]?.[0]) || 0));
+}
+
+function activeCarBodyId() {
+  if (!Number.isInteger(activeBodyKitPartId)) return null;
+  const variant = bodyKitVariantCatalog.find(item => Number(item.body_kit_part_id) === activeBodyKitPartId);
+  const id = variant?.car_body_id;
+  return Number.isInteger(id) ? id : activeBodyKitPartId;
+}
+
+const WHEEL_CORNERS = Object.freeze(['front_left', 'front_right', 'rear_left', 'rear_right']);
+// 車輪を動かす上限（m）。GameDB の値がおかしい車で、車輪が飛ばないようにする
+const KIT_WHEEL_SHIFT_LIMIT = Object.freeze([0.3, 0.15, 0.15]);
+
+// ボディキットの標準のタイヤの幅 ÷ 標準の車体のタイヤの幅（前・後）。値が無い・おかしいときは 1（広げない）。
+function bodyKitTireScale(corner) {
   const variants = renderContract?.assembly_variants || {};
-  const exact = Number.isInteger(activeBodyKitPartId) ? variants[String(activeBodyKitPartId)] : null;
-  return exact || renderContract?.assembly || {};
+  const axle = corner.startsWith('front') ? 'front' : 'rear';
+  const scale = Number(variants[String(activeCarBodyId())]?.body_tire_width_mm?.[axle])
+    / Number(variants[String(renderContract?.assembly?.car_body_id)]?.body_tire_width_mm?.[axle]);
+  return Number.isFinite(scale) && scale >= 0.5 && scale <= 2 ? scale : 1;
+}
+
+// 選んだボディキットの車輪の位置と、車体の GLB の車輪の位置（標準の車体）の差 {角: [x, y, z]}（2026-12-03）。
+// 差が無い・GameDB の値が無い・大きすぎるときは null（車輪を動かさない）。
+function bodyKitWheelShift() {
+  const variants = renderContract?.assembly_variants || {};
+  const stock = variants[String(renderContract?.assembly?.car_body_id)]?.wheel_centers;
+  const kit = variants[String(activeCarBodyId())]?.wheel_centers;
+  if (!stock || !kit || stock === kit) return null;
+  const shift = {};
+  for (const corner of WHEEL_CORNERS) {
+    const delta = [0, 1, 2].map(axis => Number(kit[corner]?.[axis]) - Number(stock[corner]?.[axis]));
+    if (!delta.every((value, axis) => Number.isFinite(value) && Math.abs(value) <= KIT_WHEEL_SHIFT_LIMIT[axis])) return null;
+    shift[corner] = delta;
+  }
+  return Object.values(shift).some(delta => delta.some(value => Math.abs(value) > 0.001)) ? shift : null;
+}
+
+function activeVehicleAssembly() {
+  const base = renderContract?.assembly || {};
+  const exact = (renderContract?.assembly_variants || {})[String(activeCarBodyId())];
+  if (!exact || exact.car_body_id === base.car_body_id) return base;
+  const shift = bodyKitWheelShift();
+  // 標準の車輪が GameDB の位置に無い車（取りやめの上限）でも、実際の位置に差を足した値にする
+  const centers = {...(base.wheel_centers || {})};
+  for (const corner of WHEEL_CORNERS) {
+    if (Array.isArray(centers[corner])) centers[corner] = centers[corner].map((value, axis) => Number(value) + (shift?.[corner]?.[axis] || 0));
+  }
+  return {...exact, wheel_centers: centers};
+}
+
+// ホイール・タイヤ・ブレーキを、選んだボディキットの車輪の位置へ動かす。車体の GLB の車輪は標準の車体の位置にあり、
+// 動かさないと、張り出したフェンダーの奥に引っ込んで見える。
+const KIT_WHEEL_PART_TYPES = new Set(['WheelStyle', 'Tire', 'Brakes']);
+function applyBodyKitWheelShift(root) {
+  const shift = bodyKitWheelShift();
+  const centers = renderContract?.assembly?.wheel_centers;
+  if (!shift || !centers) return 0;
+  root.updateMatrixWorld(true);
+  const toRoot = root.matrixWorld.clone().invert();
+  const moves = [];
+  root.traverse(mesh => {
+    if (!mesh.isMesh || mesh.userData?.lo4KitWheelShift || !mesh.geometry) return;
+    const partType = String(wheelMetadataForMesh(mesh, 'lo4_part_type') || '');
+    if (!KIT_WHEEL_PART_TYPES.has(partType)) return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    const center = mesh.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(mesh.matrixWorld).applyMatrix4(toRoot);
+    const corner = WHEEL_CORNERS.map(name => [name, Math.hypot(center.x - centers[name][0], center.z - centers[name][2])])
+      .sort((a, b) => a[1] - b[1])[0];
+    if (corner[1] > 0.6) return;
+    moves.push([mesh, corner[0], partType === 'Brakes' ? 1 : bodyKitTireScale(corner[0])]);
+  });
+  for (const [mesh, corner, scale] of moves) {
+    // 根元の座標で、外側の面（車輪の中心の x）を動かさずに幅を広げてから、差だけ動かす。それを部品の親の座標に直す
+    const [x, y, z] = centers[corner];
+    const [dx, dy, dz] = shift[corner];
+    const move = new THREE.Matrix4().makeTranslation(x + dx, y + dy, z + dz)
+      .multiply(new THREE.Matrix4().makeScale(scale, 1, 1)).multiply(new THREE.Matrix4().makeTranslation(-x, -y, -z));
+    const parent = toRoot.clone().multiply(mesh.parent.matrixWorld);
+    mesh.updateMatrix();
+    parent.clone().invert().multiply(move).multiply(parent).multiply(mesh.matrix)
+      .decompose(mesh.position, mesh.quaternion, mesh.scale);
+    mesh.updateMatrix();
+    mesh.userData.lo4KitWheelShift = true;
+  }
+  root.updateMatrixWorld(true);
+  viewerEvent('body-kit-wheels-moved', String(activeBodyKitPartId), {meshes: moves.length, shift});
+  return moves.length;
 }
 
 function wheelAssemblyDimensions(assembly, name) {
@@ -6397,8 +6514,20 @@ function bodyKitVariantName(variant) {
   const hint = String(variant?.variant_hint || 'variant');
   return ['stock', 'custom', 'wide'].includes(hint) ? hint : 'variant';
 }
+// ボディキットの製造元の名前（ゲームの文字列の表から。GameDB が無ければ空）。
+function bodyKitVariantMaker(variant) {
+  const names = variant?.manufacturer;
+  return names && typeof names === 'object' ? String(names[getLanguage()] || names.en || names.ja || '') : '';
+}
 function bodyKitVariantLabel(variant, catalog = bodyKitVariantCatalog) {
   const name = bodyKitVariantName(variant);
+  // 製造元が分かるキットは、ゲームの言葉で「ボディキット（Rocket Bunny）」と出す（2026-12-03）
+  const maker = name === 'stock' ? '' : bodyKitVariantMaker(variant);
+  if (maker) {
+    const label = t('part.option_maker', {level: t('body_kit.game'), maker});
+    const same = catalog.filter(item => bodyKitVariantName(item) !== 'stock' && bodyKitVariantMaker(item) === maker);
+    return same.indexOf(variant) > 0 ? `${label} ${same.indexOf(variant) + 1}` : label;
+  }
   const label = t(`body_kit.${name}`);
   if (name === 'stock') return label;
   const same = catalog.filter(item => bodyKitVariantName(item) === name);
@@ -11660,7 +11789,11 @@ async function loadPackage() {
     const legacyVariant = Number.isInteger(legacyPartId)
       ? bodyKitVariantCatalog.find(item => Number(item.body_kit_part_id) === legacyPartId) || null
       : null;
-    const bodyKitOverlay = requestedVariant || legacyVariant || bodyKitVariantCatalog[0] || legacyBodyKitOverlay;
+    // 利用者がキットを選んでいなければ、題名に書かれたキットを選ぶ（準備した車体が標準のときだけ。2026-12-03）
+    const titleVariant = !viewerParams.has('body-kit') && (!legacyVariant || legacyVariant.variant_hint === 'stock')
+      ? bodyKitForTitle(manifest?.livery?.title, bodyKitVariantCatalog, item => bodyKitWheelSpread(item, renderContract)) : null;
+    if (titleVariant) viewerEvent('body-kit-from-title', String(titleVariant.body_kit_part_id));
+    const bodyKitOverlay = requestedVariant || titleVariant || legacyVariant || bodyKitVariantCatalog[0] || legacyBodyKitOverlay;
     activeBodyKitPartId = Number.isInteger(Number(bodyKitOverlay?.body_kit_part_id))
       ? Number(bodyKitOverlay.body_kit_part_id)
       : null;
@@ -11911,6 +12044,7 @@ async function loadPackage() {
       });
     }
     applyPartOptionOverlays(sceneModel, partOptionOverlays);
+    applyBodyKitWheelShift(sceneModel);
     if (wheelSource === 'source-verified' && sourceNeutralResearch && !progressivePartsDeferred()) {
       // BodyKitを含む実描画シーンのGLBを数える。車種専用の期待件数は置かない。
       sourceWheelMaterialAudit.declared = sourceWheelDeclaredMaterialClaims(gltf);
@@ -12687,6 +12821,36 @@ sectionFilterSelect?.addEventListener('change', changeSectionFilter);
 viewButtons.forEach(button => button.addEventListener('click', selectCameraView));
 controls.addEventListener('start', clearCameraViewSelection);
 controls.addEventListener('change', requestRender);
+// 並べて比べる窓では、動かしている側の視点をもう一方へ送る。車の大きさが違っても同じ写り方になるよう、車の中心と
+// 大きさに対する割合で送る
+if (sideBySide) {
+  let leading = false;
+  const frame = () => {
+    const bounds = cameraFrameBounds || modelBounds;
+    return bounds && {center: bounds.getCenter(new THREE.Vector3()), size: bounds.getSize(new THREE.Vector3()).length()};
+  };
+  for (const name of ['pointerdown', 'wheel', 'keydown']) {
+    window.addEventListener(name, () => { leading = true; }, {capture: true, passive: true});
+  }
+  controls.addEventListener('change', () => {
+    const car = leading && frame();
+    if (!car) return;
+    const relative = point => point.clone().sub(car.center).divideScalar(car.size).toArray();
+    window.parent.postMessage({lo4fh6Camera: {position: relative(camera.position), target: relative(controls.target)}}, '*');
+  });
+  window.addEventListener('message', event => {
+    const pose = event.source === window.parent && event.data?.lo4fh6Camera;
+    const car = pose && frame();
+    if (!car) return;
+    leading = false;
+    const absolute = values => new THREE.Vector3().fromArray(values).multiplyScalar(car.size).add(car.center);
+    camera.position.copy(absolute(pose.position));
+    controls.target.copy(absolute(pose.target));
+    controls.update();
+    clearCameraViewSelection();
+    requestRender();
+  });
+}
 
 function updateRenderInfo() {
   if (!renderInfo) return;

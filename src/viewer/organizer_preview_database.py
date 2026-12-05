@@ -83,6 +83,23 @@ def save_suite_gamedb(value: str, suite_settings_file: Path | None = None) -> bo
         return False
 
 
+def gamedb_enabled(suite_settings_file: Path | None = None) -> bool:
+    """GameDB を使うか（共有設定の apps.viewer.use_gamedb。無い・読めない場合は使う。2026-12-04）。"""
+    suite = _suite_settings_module()
+    if suite is None:
+        return True
+    try:
+        data = suite.load_settings(path=suite_settings_file) if suite_settings_file else suite.load_settings()
+        return data["apps"]["viewer"].get("use_gamedb") is not False
+    except Exception:  # noqa: BLE001  壊れた共有設定は読まない
+        return True
+
+
+def save_gamedb_enabled(enabled: bool, suite_settings_file: Path | None = None) -> None:
+    from lo4fh6_desktop_suite.settings import update_settings
+    update_settings({"apps": {"viewer": {"use_gamedb": bool(enabled)}}}, path=suite_settings_file)
+
+
 def _uses_suite(settings_file: Path | None, suite_settings_file: Path | None,
                 environ: Mapping[str, str] | None = None, home: Path | None = None) -> bool:
     """共有設定を使うか。既定の Viewer 専用の設定を使うときだけ使う（一時の設定を渡すテストは本物の共有設定を読まない）。"""
@@ -221,9 +238,12 @@ def resolve_database_path(
     （``paths.gamedb_file``）→ Viewer のプレビューの設定 → 利用者ごとの決まったゲームのデータのフォルダー。引数・環境変数のパスは
     設定として扱うので、正しくないときは失敗にする。保存した古いパスや
     決まりのパスが使えないときは無視し、GameDB を使わない今までのプレビューの動きを
-    使えるままにする。
+    使えるままにする。設定画面で「GameDB を使う」を切にしているときは、どの場所の物も使わない。
     """
 
+    if (_uses_suite(settings_file, suite_settings_file, environ, home)
+            and not gamedb_enabled(suite_settings_file)):
+        return None
     if explicit not in (None, ""):
         return DatabaseResolution(validate_fh6_database(explicit), "explicit")
 

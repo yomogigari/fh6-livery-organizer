@@ -12,8 +12,15 @@ from pathlib import Path
 from typing import Any
 
 from .material_runtime import inspect_embedded_material_instance_runtime
-from .portable_mesh_converter import _glb_payloads
+from .native_glb import glb_json_fields
+from .portable_mesh_converter import _glb_payloads, adopt_firstparty_chassis_metadata
 from .wheel_morph_internal import wheelstyle_material_bindings, wheelstyle_material_payloads
+
+
+# source_entries_from_glb が読む鍵（新旧の名前）と、旧名を提示するかを決める場面の形
+_SOURCE_SPEC = {"scenes": [{"extras": {"lo4fh6_format": True}}],
+                "meshes": [{"extras": {"lo4fh6_part_type": True, "lo4_part_type": True,
+                                       "lo4fh6_source_entry": True, "lo4_source_entry": True}}]}
 
 
 def source_entries_from_glb(glb: Path) -> list[str]:
@@ -22,7 +29,11 @@ def source_entries_from_glb(glb: Path) -> list[str]:
     原本出典を曖昧な旧名だけで判定しない。新旧のPartType/パス宣言が矛盾する
     GLBは推測補完せず、原本ModelBinを開く前に停止する。
     """
-    document, _ = _glb_payloads(glb)
+    document = glb_json_fields(glb, _SOURCE_SPEC)
+    if document is None:
+        document, _ = _glb_payloads(glb)
+    else:
+        adopt_firstparty_chassis_metadata(document)
     result: list[str] = []
     seen: set[str] = set()
     for index, mesh in enumerate(document.get("meshes") or []):

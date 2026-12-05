@@ -68,7 +68,7 @@ from tools.livery.portable_mesh_converter import (
     validate_local_chassis_glb,
 )
 from tools.livery.render_contract import RENDER_CONTRACT_REVISION, SECTION_TO_SLOT, build_local_livery_atlases
-from tools.livery.fh6_gamedb import Fh6GameDbError, assembly_variants as gamedb_assembly_variants
+from tools.livery.fh6_gamedb import Fh6GameDbError, assembly_variants as gamedb_assembly_variants, body_tire_widths
 from tools.livery.wheel_morph_internal import (
     WheelMorphInternalError,
     apply_wheelstyle_morph_to_glb,
@@ -4612,6 +4612,10 @@ def _main() -> int:
     if gamedb_path is not None:
         try:
             exact_assembly_variants = gamedb_assembly_variants(gamedb_path, car_id)
+            if len(exact_assembly_variants) > 1:
+                # ボディキットで標準のタイヤの幅が変わる車の分（Viewer が、選んだキットの幅に広げる。2026-12-03）
+                for body, widths in body_tire_widths(gamedb_path, [int(key) for key in exact_assembly_variants]).items():
+                    exact_assembly_variants[str(body)]["body_tire_width_mm"] = widths
         except Fh6GameDbError as exc:
             raise FullLiveryPackageError(f"Unable to read --database wheel/tire truth: {exc}") from exc
         gamedb_stat = gamedb_path.stat()

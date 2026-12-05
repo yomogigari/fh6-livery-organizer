@@ -388,6 +388,7 @@ def native_surface_json(path, *, allow_contextual_mask_candidate: bool = True,
     """通常製品入口の面表現を源C_liveryから生成。外部コード実行・不明入力の代用禁止。"""
     from pathlib import Path
     from .canonical import build_surface_design
+    from .trial_shapes import apply_trial  # バイナルグループを車に貼って見る仮のペイント（2026-12-04）
     source = Path(path) / 'C_livery' if Path(path).is_dir() else Path(path)
     payload = unpack_source_bytes(source.read_bytes())
     if allow_contextual_mask_candidate and not allow_source_skew_range_research:
@@ -395,7 +396,7 @@ def native_surface_json(path, *, allow_contextual_mask_candidate: bool = True,
         fast = _native_surface_json_fast(
             payload, 'lo4fh6-independent-native-contextual-source-standard-candidate')
         if fast is not None:
-            return fast
+            return apply_trial(fast[0], payload), fast[1]
     layers, report, privacy = native_layers(
         payload, allow_contextual_mask_candidate=allow_contextual_mask_candidate,
         allow_source_skew_range_research=allow_source_skew_range_research,
@@ -405,4 +406,4 @@ def native_surface_json(path, *, allow_contextual_mask_candidate: bool = True,
         decoder=('lo4fh6-independent-native-contextual-source-standard-candidate'
                  if allow_contextual_mask_candidate else 'lo4fh6-independent-native-provisional'),
     )
-    return result, privacy
+    return apply_trial(result, payload), privacy

@@ -172,6 +172,11 @@ button.vg-extra-item { cursor: pointer; }
 button.vg-extra-item:hover, button.vg-extra-item:focus-visible { border-color: var(--lo4-accent-border); outline: none; }
 .vg-extra-usage { grid-template-columns: minmax(0, 1fr) auto; }
 .vg-extra-usage .vg-extra-open { grid-column: 1 / -1; justify-self: end; min-height: 26px; padding: 2px 10px; }
+.vg-oncar-field { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 6px; align-items: center; font-size: 12px; }
+.vg-oncar-field .lo4-input { min-width: 0; width: 100%; box-sizing: border-box; }
+.vg-oncar-faces { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+.vg-oncar-numbers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
+.vg-oncar-show { justify-self: end; }
 .vg-extra-thumb { width: 40px; height: 40px; border-radius: 3px; background: #3a3f4a; object-fit: contain; }
 .vg-extra-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .vg-extra-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

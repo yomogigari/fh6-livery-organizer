@@ -599,6 +599,98 @@ def resolve_body_kit_overlay_plan(asset: VehicleAsset, body_kit_part_id: int) ->
                       limit=_BODY_KIT_MEMORY_LIMIT)
 
 
+def _archive_names(bundle: zipfile.ZipFile) -> set[str]:
+    return {name.replace("\\", "/").casefold() for name in bundle.namelist()}
+
+
+def _part_shape_missing(part: ET.Element, model_code: str, names: set[str]) -> bool:
+    """部品が指す外装の形が、車の ZIP に無いか（2026-12-03）。
+
+    目録（Manifest.xml）にだけ名前が残り、形のデータがゲームに入っていない部品がある（例：Car 314 の CarBody 314100 は
+    bumperF_b・fenders_b などが無く、GameDB の車体の一覧にも無い）。選ぶと標準の部品を除くだけになり、車体に穴が開く。
+    """
+    prefix = f"game:/media/cars/{model_code}/".casefold()
+    for model in part.findall(".//Model"):
+        path = str(model.attrib.get("path") or "").replace("\\", "/").casefold()
+        if path.startswith(prefix) and "/exterior/" in path and path[len(prefix):].lstrip("/") not in names:
+            return True
+    return False
+
+
+def car_body_families(options: list[dict[str, Any]]) -> dict[int, int]:
+    """Carbin の CarBody の選択肢の番号 → 部品の行が指す車体の番号（body_id）。引けない車体は入れない（2026-12-03）。
+
+    例：CarBody 2142100 の部品は、行の body_id が 2142001。同じ番号の車体を先に組にし、残りは数が合うときだけ番号の順に
+    組にする。GameDB の List_UpgradeCarBody（Id → CarBodyID）と、車体が 2 つ以上ある 111 車の 235 個すべてで同じだった。
+    """
+    bodies = sorted({option["id"] for option in options if option["part_type"] == "CarBody"})
+    families = sorted({option["body_id"] for option in options
+                       if option["part_type"] != "CarBody" and option["body_id"] >= 0})
+    pairs = {body: body for body in bodies if body in families}
+    rest_bodies = [body for body in bodies if body not in pairs]
+    rest_families = [family for family in families if family not in pairs]
+    if len(rest_bodies) == len(rest_families):
+        pairs.update(zip(rest_bodies, rest_families))
+    return pairs
+
+
+def _carbin_part_options(asset: VehicleAsset) -> list[dict[str, Any]]:
+    """Carbin の部品の選択肢の行（同じプロセスの中で覚える）。読めない車は空。"""
+    from .process_file_memo import remembered
+
+    def read() -> list[dict[str, Any]]:
+        from .independent_chassis.carbin_reader import parse_carbin
+        from .independent_chassis.source_static_preview_selection import original_part_type_from_carbin
+        try:
+            entry = inspection_carbin_entry(asset)
+            with zipfile.ZipFile(asset.archive_path) as bundle:
+                scene = parse_carbin(bundle.read(entry))
+            return [{"part_type": original_part_type_from_carbin(option["part_type_raw"])[0], "id": option["id"],
+                     "stock": option["stock"], "body_id": option["body_id"]} for option in scene["options"]]
+        except (ValueError, KeyError, IndexError, RuntimeError, VehicleAssetError):
+            return []
+    return remembered("carbin-part-options", [asset.archive_path], _body_kit_memory_key(asset), read,
+                      copy="marshal", limit=_BODY_KIT_MEMORY_LIMIT)
+
+
+def _carbin_body_parts(asset: VehicleAsset) -> dict[int, dict[str, int]]:
+    """車体（CarBody の番号）ごとの、その車体用の標準の部品（種類は小文字 → 部品の番号）。
+
+    ワイドボディの幅広フェンダー等は、キットと番号の違う「その車体用の標準のバンパー」等に付いている。
+    Carbin を読めない・車体の対応が引けないときは空にし、呼び出し側が今までどおり同じ番号の部品を使う。
+    """
+    options = _carbin_part_options(asset)
+    result: dict[int, dict[str, int]] = {}
+    for body, family in car_body_families(options).items():
+        parts: dict[str, list[int]] = {}
+        for option in options:
+            if option["part_type"] != "CarBody" and option["stock"] and option["body_id"] == family:
+                parts.setdefault(option["part_type"].casefold(), []).append(option["id"])
+        result[body] = {name: ids[0] for name, ids in parts.items() if len(ids) == 1}
+    return result
+
+
+def part_options_without_shape(asset: VehicleAsset) -> set[tuple[str, int]]:
+    """形のデータがゲームに無い部品の（種類, 番号）。種類は小文字（同じプロセスの中で覚える）。"""
+    from .process_file_memo import remembered
+
+    def read() -> list[tuple[str, int]]:
+        with zipfile.ZipFile(asset.archive_path) as bundle:
+            names = _archive_names(bundle)
+            manifest = ET.fromstring(bundle.read("Manifest.xml"))
+        found = []
+        for part in manifest.findall(".//UpgradeablePart"):
+            try:
+                part_id = int(part.attrib.get("PartId", ""))
+            except ValueError:
+                continue
+            if _part_shape_missing(part, asset.model_code, names):
+                found.append((str(part.attrib.get("PartEnum") or "").strip().casefold(), part_id))
+        return found
+    return set(remembered("part-options-without-shape", [asset.archive_path], _body_kit_memory_key(asset), read,
+                          copy="marshal", limit=_BODY_KIT_MEMORY_LIMIT))
+
+
 def _resolve_body_kit_part_selection_uncached(asset: VehicleAsset, body_kit_part_id: int) -> dict[str, int]:
     """明示した CarBody の PartId 1 つを、合う外装のアップグレードの種類に対応させる。
 
@@ -611,10 +703,17 @@ def _resolve_body_kit_part_selection_uncached(asset: VehicleAsset, body_kit_part
 
     wanted = int(body_kit_part_id)
     with zipfile.ZipFile(asset.archive_path) as bundle:
+        names = _archive_names(bundle)
         try:
             manifest = ET.fromstring(bundle.read("Manifest.xml"))
         except KeyError as exc:
             raise VehicleAssetError(f"{asset.archive_name} has no Manifest.xml.") from exc
+        body_ids = [part.attrib.get("PartId", "") for part in manifest.findall(".//UpgradeablePart")
+                    if str(part.attrib.get("PartEnum") or "").strip().casefold() == "carbody"]
+        # 標準でない本物の車体だけ、Carbin からその車体用の標準の部品を引く
+        numbers = [int(value) for value in body_ids if value.lstrip("-").isdigit()]
+        body_parts = (_carbin_body_parts(asset).get(wanted)
+                      if len(numbers) > 1 and wanted in numbers and wanted != min(numbers) else None)
 
     families: dict[str, list[tuple[int, ET.Element]]] = {}
     canonical_names: dict[str, str] = {}
@@ -646,8 +745,16 @@ def _resolve_body_kit_part_selection_uncached(asset: VehicleAsset, body_kit_part
     for family, variants in families.items():
         if family == "carbody":
             continue
-        match = next((part for part_id, part in variants if part_id == wanted), None)
+        # 車体用の標準の部品が分かる車体は、それだけを選ぶ（番号はキットと違うことがある）。リアウイングのように車体と
+        # 別に選ぶ部品は、番号がキットと同じでも付けない。分からない車体は、今までどおり同じ番号の部品を選ぶ
+        if body_parts and family not in body_parts:
+            continue
+        part_number = body_parts[family] if body_parts else wanted
+        match = next((part for part_id, part in variants if part_id == part_number), None)
         if match is None:
+            continue
+        # 形がゲームに無い部品は選ばず、その種類は標準のまま残す（標準の部品は調べない）
+        if part_number != min(part_id for part_id, _part in variants) and _part_shape_missing(match, asset.model_code, names):
             continue
         family_has_exterior_model = any(
             "/scene/exterior/" in str(model.attrib.get("path") or "").replace("\\", "/").casefold()
@@ -657,7 +764,7 @@ def _resolve_body_kit_part_selection_uncached(asset: VehicleAsset, body_kit_part
         if family_has_exterior_model:
             # 明示的に空の選択も基準外装を抑止できる元Manifest指定として保持。
             # PartIdが一致しない任意パーツは変更しない。
-            selection[canonical_names.get(family, family)] = wanted
+            selection[canonical_names.get(family, family)] = part_number
     if not selection:
         raise VehicleAssetError(
             f"{asset.archive_name} has no CarBody or source-backed exterior PartId {wanted}."
@@ -674,21 +781,27 @@ def _list_body_kit_part_ids_uncached(asset: VehicleAsset) -> list[int]:
     """
 
     with zipfile.ZipFile(asset.archive_path) as bundle:
+        names = _archive_names(bundle)
         try:
             manifest = ET.fromstring(bundle.read("Manifest.xml"))
         except KeyError as exc:
             raise VehicleAssetError(f"{asset.archive_name} has no Manifest.xml.") from exc
     values: set[int] = set()
+    missing: set[int] = set()
     parts = manifest.findall(".//UpgradeablePart")
     for part in parts:
         if str(part.attrib.get("PartEnum") or "").strip().casefold() != "carbody":
             continue
         try:
-            values.add(int(part.attrib.get("PartId", "")))
+            part_id = int(part.attrib.get("PartId", ""))
         except ValueError:
             continue
+        values.add(part_id)
+        if _part_shape_missing(part, asset.model_code, names):
+            missing.add(part_id)
     if values:
-        return sorted(values)
+        # 形がゲームに無い車体は並べない。標準（いちばん小さい番号）は必ず残す
+        return sorted(value for value in values if value == min(values) or value not in missing)
     # FH6原本にCarBodyが無く、外装アップグレードだけある車種の
     # Viewer選択肢。ModelBinを持つ複数option群に限り、車種IDで補正しない。
     exterior_families: dict[str, list[ET.Element]] = {}
@@ -702,11 +815,16 @@ def _list_body_kit_part_ids_uncached(asset: VehicleAsset) -> list[int]:
             for part in variants for model in part.findall(".//Model")
         ):
             continue
+        numbered: list[tuple[int, ET.Element]] = []
         for part in variants:
             try:
-                values.add(int(part.attrib.get("PartId", "")))
+                numbered.append((int(part.attrib.get("PartId", "")), part))
             except ValueError:
                 continue
+        # 形がゲームに無い部品だけの番号は並べない（同じ番号のほかの種類に形があれば残る）
+        baseline = min((part_id for part_id, _part in numbered), default=None)
+        values.update(part_id for part_id, part in numbered
+                      if part_id == baseline or not _part_shape_missing(part, asset.model_code, names))
     return sorted(values)
 
 
@@ -842,6 +960,9 @@ def _resolve_body_kit_overlay_plan_uncached(asset: VehicleAsset, body_kit_part_i
     return {
         "format": "lo4fh6_body_kit_overlay_plan_v1",
         "body_kit_part_id": int(body_kit_part_id),
+        # GameDB の CarBodyID と同じ車体の番号（引けなければ None）。車輪の位置をこの車体の値にする（2026-12-03）
+        "car_body_id": (car_body_families(_carbin_part_options(asset)).get(int(body_kit_part_id))
+                        if "carbody" in normalized_selection else None),
         "part_selection": selection,
         "families": family_plans,
         "removed_entries": sorted(removed.values(), key=str.casefold),
