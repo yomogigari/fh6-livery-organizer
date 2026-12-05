@@ -13504,7 +13504,12 @@ function rebuildCurrentFh6MyDesignInstances() {{
 fh6TempDeletedInstanceIds = loadFh6TempDeletedInstanceIds();
 rebuildCurrentFh6MyDesignInstances();
 
+// 古い形式の判定の移し替えは、カードごとにこのページで 1 回だけ調べる（判定を読むたびに localStorage を何度も読んでいた）。
+// 調べたカードの表は関数に持たせる（読み込みの途中で呼ばれても動くように）
 function migrateLegacyDecision(card) {{
+  const checked = migrateLegacyDecision.checked || (migrateLegacyDecision.checked = new WeakSet());
+  if (checked.has(card)) return;
+  checked.add(card);
   const currentKey = STORAGE_PREFIX + card.dataset.key;
   if (storageGet(currentKey)) return;
   for (const prefix of LEGACY_STORAGE_PREFIXES) {{
@@ -14627,13 +14632,17 @@ function restoreFh6SnapshotPositionLabel(card) {{
 }}
 
 function restoreCardsToGroups() {{
+  // 車種の組の .grid を 1 回だけ集める（以前はカードごとにページ全体を探し、999 件で約 0.5 秒かかっていた）
+  const grids = new Map();
+  document.querySelectorAll(".car-group[data-car-group]").forEach(group => {{
+    const grid = group.querySelector(".grid");
+    if (grid) grids.set(String(group.dataset.carGroup), grid);
+  }});
   cards.forEach(card => {{
     const owner = card.dataset.ownerGroup || card.dataset.car;
     if (!owner) return;
     card.dataset.ownerGroup = owner;
-    const grid = document.querySelector(
-      `.car-group[data-car-group="${{owner}}"] .grid`
-    );
+    const grid = grids.get(String(owner));
     if (grid && card.parentElement !== grid) {{
       grid.appendChild(card);
     }}
@@ -15227,33 +15236,53 @@ fh6NavigatorTargetInstanceId = loadFh6NavigatorTargetInstanceId();
 // v0.4.57-r20 — Organizer全体で共有するFH6移動対象
 // =======================================================================
 
+// 今の並びの一覧の引き表（一覧の配列ごとに 1 回作る。カードごとに一覧を頭から探すと、999 件で 1 回に数十ミリ秒かかる）。
+// 表の中の並びは一覧の並びのまま。表は関数に持たせる（読み込みの途中で呼ばれても動くように）
+function fh6InstanceIndex(current) {{
+  const indexes = fh6InstanceIndex.indexes || (fh6InstanceIndex.indexes = new WeakMap());
+  let index = indexes.get(current);
+  if (index && index.size === current.length) return index;
+  index = {{size:current.length, byId:new Map(), byKey:new Map(), byLivery:new Map()}};
+  const push = (map, key, instance) => {{
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(instance);
+  }};
+  current.forEach(instance => {{
+    const id = String(instance.instance_id || "");
+    if (!index.byId.has(id)) index.byId.set(id, instance);
+    push(index.byKey, String(instance.ui_key || instance.fingerprint || ""), instance);
+    push(index.byLivery, String(instance.livery_id || ""), instance);
+  }});
+  indexes.set(current, index);
+  return index;
+}}
+
 function currentFh6InstancesForCard(card) {{
   if (!card) return [];
   const current = Array.isArray(FH6_CURRENT_MY_DESIGN_INSTANCES) ? FH6_CURRENT_MY_DESIGN_INSTANCES : [];
+  const index = fh6InstanceIndex(current);
   const explicitId = String(card.dataset.fh6InstanceId || card.dataset.fh6CurrentInstanceId || "");
   if (explicitId) {{
-    const exact = current.find(instance => String(instance.instance_id || "") === explicitId);
+    const exact = index.byId.get(explicitId);
     if (exact) return [exact];
   }}
   const key = String(card.dataset.key || "");
   const liveryId = String(card.dataset.liveryId || "");
   const timestamp = String(card.dataset.timestamp || "");
   const originalSlot = Number(card.dataset.myDesignIndex || 0);
-  let matching = current.filter(instance =>
-    String(instance.ui_key || instance.fingerprint || "") === key
-    && (!liveryId || String(instance.livery_id || "") === liveryId)
+  const sameKey = index.byKey.get(key) || [];
+  let matching = sameKey.filter(instance =>
+    (!liveryId || String(instance.livery_id || "") === liveryId)
     && (!timestamp || String(instance.timestamp_raw || "") === timestamp)
   );
   if (!matching.length) {{
-    matching = current.filter(instance =>
-      String(instance.ui_key || instance.fingerprint || "") === key
-      && (!liveryId || String(instance.livery_id || "") === liveryId)
+    matching = sameKey.filter(instance =>
+      (!liveryId || String(instance.livery_id || "") === liveryId)
     );
   }}
   if (!matching.length && liveryId) {{
-    matching = current.filter(instance =>
-      String(instance.livery_id || "") === liveryId
-      && (!timestamp || String(instance.timestamp_raw || "") === timestamp)
+    matching = (index.byLivery.get(liveryId) || []).filter(instance =>
+      !timestamp || String(instance.timestamp_raw || "") === timestamp
     );
   }}
   if (matching.length > 1 && originalSlot > 0) {{
@@ -16002,9 +16031,12 @@ function applySort() {{
         .sort((a, b) => collator.compare(a, b));
       return creators[0] || "";
     }};
+    // 組の情報は、比べるたびに数え直さず、組ごとに 1 回だけ求める
+    const groupInfoCache = new Map();
     const groupInfo = group => {{
+      if (groupInfoCache.has(group)) return groupInfoCache.get(group);
       const members = groupCards(group);
-      return {{
+      const info = {{
         make: firstNonEmpty(members.map(card => card.dataset.make)),
         vehicle: firstNonEmpty(members.map(card => card.dataset.model || card.dataset.vehicle)),
         year: Math.max(0, ...members.map(card => Number(card.dataset.year || 0))),
@@ -16012,6 +16044,8 @@ function applySort() {{
         progress: vehicleProgressInfo(group.dataset.carGroup),
         carId: Number(group.dataset.carGroup || 0),
       }};
+      groupInfoCache.set(group, info);
+      return info;
     }};
     const compareTextMissingLast = (a, b) => {{
       if (!a && b) return 1;
@@ -16044,7 +16078,11 @@ function applySort() {{
         if (creatorResult !== 0) return creatorResult;
         return String(a.dataset.timestamp || "").localeCompare(String(b.dataset.timestamp || ""));
       }});
-      orderedCards.forEach(card => grid.appendChild(card));
+      // 並びが今と同じなら動かさない（カードを付け直すと、画面の組み直しが起きる）
+      const current = grid.children;
+      if (orderedCards.length !== current.length || orderedCards.some((card, index) => current[index] !== card)) {{
+        orderedCards.forEach(card => grid.appendChild(card));
+      }}
     }});
 
     groups.sort((a, b) => {{
@@ -16097,7 +16135,7 @@ function applySort() {{
       return av.carId - bv.carId;
     }});
 
-    groups.forEach(group => grouped.appendChild(group));
+    if (groups.some((group, index) => grouped.children[index] !== group)) groups.forEach(group => grouped.appendChild(group));
     return;
   }}
 
@@ -16365,8 +16403,19 @@ function applySort() {{
   }}
 }}
 
+// 絞り込みで比べる形（前後の空白を除き、小文字にする）。同じ文字は何度も来るので覚える（toLocaleLowerCase は遅い）。
+// 覚える表は関数に持たせる（ページの読み込みの途中、表を置く行より前に呼ばれても動くように）
 function normFilterValue(value) {{
-  return String(value || "").trim().toLocaleLowerCase(REPORT_LOCALE);
+  if (!value) return "";
+  const text = String(value);
+  const cache = normFilterValue.cache || (normFilterValue.cache = new Map());
+  let normalized = cache.get(text);
+  if (normalized === undefined) {{
+    if (cache.size > 20000) cache.clear();
+    normalized = text.trim().toLocaleLowerCase(REPORT_LOCALE);
+    cache.set(text, normalized);
+  }}
+  return normalized;
 }}
 
 function staticCardSearchData(card) {{
@@ -17733,7 +17782,9 @@ cards.forEach(card => {{
   applyCardMeta(card);
   card.querySelector(".card-select")?.addEventListener("change", e => {{
     if (e.target.checked) selectedKeys.add(card.dataset.key); else selectedKeys.delete(card.dataset.key);
-    applyFilters();
+    // 選択は絞り込みに関わらないので、選択の表示だけを直す（全部のカードの絞り込みの計算し直しは約 0.6 秒かかる）。
+    // 「選択中のみ」で絞り込んでいるときだけ、絞り込みを計算し直す
+    if (selectedOnlyMode) applyFilters(); else updateSelectionUi();
   }});
   card.querySelector(".favorite-toggle")?.addEventListener("click", e => {{
     e.stopPropagation();
