@@ -7017,6 +7017,12 @@ body.dark-theme input,body.dark-theme select,body.dark-theme button,body.dark-th
 }}
 
 
+/* 2件を選んだときだけ、画面の下の真ん中に出す「選んだ2件を3Dで並べる」 */
+.side-by-side-float {{
+  position:fixed; left:50%; bottom:48px; z-index:85; transform:translateX(-50%);
+  padding:10px 18px; border-radius:999px; font-weight:800;
+  box-shadow:0 6px 18px rgba(0,0,0,.28); pointer-events:auto;
+}}
 .keyboard-guide {{
   position:fixed; right:12px; bottom:12px; z-index:80;
   display:flex; gap:6px; flex-wrap:wrap; max-width:470px; justify-content:flex-end;
@@ -12621,6 +12627,7 @@ body.dark-theme .creator-color-palette {{
 
 <div id="emptyState" class="empty-state">条件に一致するペイントがありません。検索条件や絞り込みを変更してください。</div>
 <div class="keyboard-guide">
+  <button id="sideBySideFloat" class="side-by-side-float hidden" type="button" title="選んだ2件を、Livery Viewer for FH6 で左右に並べて3D表示します">選んだ2件を3Dで並べる</button>
   <a class="keyboard-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©yomogigari</a><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span>
 </div>
 <nav class="mobile-bottom-nav" aria-label="スマホ用ナビゲーション">
@@ -12854,7 +12861,7 @@ body.dark-theme .creator-color-palette {{
           で古い版をまとめて削除候補にできます（元に戻すで戻せます）。
         </p>
         <p>
-          <b>3Dで並べて比べる</b>：比較の画面の「2件を3Dで並べる」を押すと、Livery Viewer for FH6 で左右に並べて表示します。片方を動かすと、もう片方も同じ向きになります。3件以上を比べているときは、2件を選択してから押してください。
+          <b>3Dで並べて比べる</b>：カードを2件選ぶと画面の下に出る「選んだ2件を3Dで並べる」か、比較の画面の「2件を3Dで並べる」を押すと、Livery Viewer for FH6 で左右に並べて表示します。片方を動かすと、もう片方も同じ向きになります。3件以上を比べているときは、2件を選択してから押してください。
         </p>
         <p>
           <b>控えを残す</b>：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果の知らせを確かめてから、FH6 で消してください。
@@ -16469,6 +16476,8 @@ function updateSelectionUi() {{
     compareSelected.disabled = count < 2;
     compareSelected.title = count < 2 ? "2件以上選択すると比較できます" : `選択中の${{count}}件を比較します`;
   }}
+  // ちょうど2件を選んだら、画面の下に「選んだ2件を3Dで並べる」を出す
+  document.getElementById("sideBySideFloat")?.classList.toggle("hidden", selectedSideBySidePair().length !== 2);
   cards.forEach(card => {{
     const box = card.querySelector(".card-select");
     if (box) box.checked = selectedKeys.has(card.dataset.key);
@@ -18876,8 +18885,12 @@ function compareSideBySidePair() {{
     ? activeCompareMembers : activeCompareMembers.filter(card => selectedKeys.has(card.dataset.key));
   return pair.length === 2 && pair.every(card => card.dataset.previewUri) ? pair : [];
 }}
-function openCompareSideBySide() {{
-  const [left, right] = compareSideBySidePair().map(card => card.dataset.previewUri);
+function selectedSideBySidePair() {{
+  const pair = selectedKeys.size === 2 ? cards.filter(card => selectedKeys.has(card.dataset.key)) : [];
+  return pair.length === 2 && pair.every(card => card.dataset.previewUri) ? pair : [];
+}}
+function openCompareSideBySide(pair = compareSideBySidePair()) {{
+  const [left, right] = pair.map(card => card.dataset.previewUri);
   if (!right) return;
   window.location.href = left.replace("://open?", "://compare?") + right.slice(right.lastIndexOf("&record="));
 }}
@@ -19222,7 +19235,8 @@ document.getElementById("compareSelected")?.addEventListener("click", () => {{
 }});
 
 document.getElementById("compareSelectAll")?.addEventListener("click", () => setCompareSelection(activeCompareMembers, true));
-document.getElementById("compareSideBySide")?.addEventListener("click", openCompareSideBySide);
+document.getElementById("compareSideBySide")?.addEventListener("click", () => openCompareSideBySide());
+document.getElementById("sideBySideFloat")?.addEventListener("click", () => openCompareSideBySide(selectedSideBySidePair()));
 document.getElementById("compareClearSelection")?.addEventListener("click", () => setCompareSelection(activeCompareMembers, false));
 document.getElementById("compareSelectOlder")?.addEventListener("click", () => {{
   if (activeCompareMode !== "similar" || activeCompareMembers.length < 2) return;

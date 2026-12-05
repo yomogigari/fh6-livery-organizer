@@ -27,7 +27,7 @@ This repository and the release package contain three tools:
 ### Livery Viewer for FH6: choosing liveries, side-by-side comparison, body kits
 
 - In the settings window, **Choose** next to "Paint" opens a thumbnail list (search by title, creator, or car, and sort). A ZIP with one livery can also be chosen, and you can drag a livery onto the settings window or the 3D view.
-- **Two liveries can be shown side by side** in 3D ("Compare 2 in 3D" in Organizer's comparison window). Moving one view moves the other to the same angle.
+- **Two liveries can be shown side by side** in 3D ("Compare the 2 selected in 3D", which appears when two cards are selected in the report, or "Compare 2 in 3D" in the comparison window). Moving one view moves the other to the same angle.
 - **A vinyl group can be shown on the car** (from View vinyl groups).
 - The **body kit is chosen from the livery title** (Rocket Bunny, LB, WB, WIDEBODY, and so on). Kit names show the manufacturer, and wide-body parts, tire widths, and wheel positions follow the kit. Kits that have no shape in the game can no longer be chosen.
 - **Without the GameDB**, the car's own wheels with generic tires are shown, sized from the game files. "Use GameDB" can be switched in the settings window.
