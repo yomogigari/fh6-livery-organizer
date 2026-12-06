@@ -172,10 +172,14 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual((args.screen, args.group), ("my-designs", ""))
 
     def test_keys_stay_limited(self):
-        source = screen_tests.BRIDGE_PATH.read_text(encoding="utf-8")
-        self.assertNotIn("VK_UP", source)
         self.assertEqual(BRIDGE.ALLOWED_INTERNAL_SEND_VKS,
-                         frozenset({BRIDGE.VK_ESCAPE, BRIDGE.VK_LEFT, BRIDGE.VK_RIGHT, BRIDGE.VK_DOWN, BRIDGE.VK_RETURN}))
+                         frozenset({BRIDGE.VK_ESCAPE, BRIDGE.VK_LEFT, BRIDGE.VK_RIGHT, BRIDGE.VK_DOWN, BRIDGE.VK_UP,
+                                    BRIDGE.VK_RETURN}))
+        # マイバイナルグループでは、その場からの移動を使わない（上キーを送る道に入らない）
+        self.assertFalse(VINYL.allow_inplace)
+        assist = BRIDGE.ScreenAssist(0, BRIDGE.build_plan("3", 6), screen_wait=True, verify=True, screen=VINYL,
+                                     inplace=True, capture=object(), log=lambda _text: None)
+        self.assertFalse(assist.inplace)
 
 
 class SimVinylOcr:

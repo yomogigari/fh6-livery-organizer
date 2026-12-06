@@ -478,10 +478,16 @@ class CorrectionTests(unittest.TestCase):
         self.assertIsNone(BRIDGE.correction_moves(0, 2 * (BRIDGE.VERIFY_MAX_CORRECTION_COLUMNS + 1)))
 
     def test_allowed_keys_are_unchanged(self):
-        self.assertEqual(BRIDGE.ALLOWED_MOVEMENT_VKS, frozenset({0x25, 0x27, 0x28}))
-        self.assertEqual(BRIDGE.ALLOWED_INTERNAL_SEND_VKS, frozenset({0x1B, 0x25, 0x27, 0x28, 0x0D}))
+        # 上キー（0x26）は、その場から移動する設定のときだけ送れる（名前からの変換は allow_up=True のときだけ）
+        self.assertEqual(BRIDGE.ALLOWED_MOVEMENT_VKS, frozenset({0x25, 0x27, 0x28, 0x26}))
+        self.assertEqual(BRIDGE.ALLOWED_INTERNAL_SEND_VKS, frozenset({0x1B, 0x25, 0x27, 0x28, 0x26, 0x0D}))
+        self.assertEqual(BRIDGE.ALLOWED_MOVEMENT_KEY_NAMES, frozenset({"LEFT", "RIGHT", "DOWN"}))
         with self.assertRaises(ValueError):
             BRIDGE.key_name_to_vk("UP")
+        self.assertEqual(BRIDGE.key_name_to_vk("UP", allow_up=True), 0x26)
+        for name in ("ESC", "RET", "A", "F1", ""):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                BRIDGE.key_name_to_vk(name, allow_up=True)
 
 
 class VerifyAndCorrectTests(unittest.TestCase):
@@ -636,12 +642,18 @@ class SettingsAndHandoffTests(unittest.TestCase):
 
     def test_corrections_go_through_the_guarded_sender(self):
         source = BRIDGE_PATH.read_text(encoding="utf-8")
-        # 送り直しも、移動と同じ「前面を確かめてから送る」関数と、左・右・下だけの変換を通す
-        self.assertEqual(source.count("lambda name: send_fh6_movement_key(hwnd, key_name_to_vk(name))"), 3)
+        # 送り直しも、移動と同じ「前面を確かめてから送る」関数と、決まったキーだけの変換を通す
+        self.assertEqual(source.count("send_fh6_movement_key(hwnd, key_name_to_vk(name, allow_up=assist.inplace))"), 2)
+        self.assertEqual(source.count("lambda name: send_fh6_movement_key(hwnd, key_name_to_vk(name))"), 1)
         section = source[source.index("class ScreenAssist"):source.index("def _work_area_rect")]
         for forbidden in ("SendInput", "_send_allowed_vk", "send_origin_reset_step", "VK_UP"):
             self.assertNotIn(forbidden, section)
-        self.assertNotIn("VK_UP", source)
+        # VK_UP は、定義と、許すキーの集まりと、allow_up のときの変換の 3 か所だけ
+        self.assertEqual(source.count("VK_UP"), 4)
+        self.assertEqual(source.count("return VK_UP"), 1)
+        # 上キーを使ってよいと決めるのは、画面で読んだ今の位置から道を組む所だけ
+        self.assertEqual(source.count(", allow_up=True)"), 1)
+        self.assertIn("route_moves(start.current, start.expected, len(assist.entries), allow_up=True)", source)
 
     def test_every_new_message_has_english(self):
         source = BRIDGE_PATH.read_text(encoding="utf-8")
