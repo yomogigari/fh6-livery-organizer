@@ -149,7 +149,7 @@ of My Designs in the FH6 window (around the yellow selection frame).
     With "Move from the current position" off, it cannot go from the lower row
     back to the upper row (the Up key is not sent), so it also stops in that
     case. With it on, Bridge sends Up only when the frame is read on the lower
-    row, and may also use the left wrap from column #001 to the last column.
+    row, and may also use the wraps between column #001 and the last column.
 
 Text is read with the recognition built into Windows, called through Windows
 PowerShell. The languages it can read are the ones installed in Windows
@@ -272,23 +272,39 @@ and fix the position after moving" is on (otherwise it cannot be selected).
      frame (leftmost column) and finds the current position in the save-data
      order.
   2. It sends only the difference to the target.
-     - It picks the shorter direction for columns (Right, or Left with the wrap
-       from column #001 to the last column).
+     - It picks the fewest keys among four ways: Right, Left, Right with the
+       wrap (last column -> column #001), and Left with the wrap (column #001 ->
+       last column). After a wrap it adds "Extra wait after left wrap" (also
+       for the right wrap).
      - It sends Up once only to move from the lower row to the upper row (only
        when the frame is read on the lower row).
-     - The left wrap always goes along the upper row (from the lower row the
-       order is Up -> Left -> Down).
+     - Wraps always go along the upper row (from the lower row the order is
+       Up -> wrap -> Down, two more keys), because wrapping on the lower row has
+       not been confirmed in the real game yet. Example: with 999 designs, #498D
+       to #002D is Up, Right x4 (wrapping from the last column to #001), Down.
   3. After arriving, it confirms and fixes the position as before (up to twice).
 
-Bridge goes back to the usual route (reopen and move from #001U when "Return to
-#001U" is on; otherwise assume the cursor is at #001U) when:
-  - the My Designs selection frame cannot be found on the FH6 screen (another
-    screen is open, the screen cannot be captured, and so on);
-  - the save data folder is not known, or the target is not in the save data;
-  - the text in the selection frame cannot be read;
+When Bridge cannot confirm that the FH6 screen is My Designs, it stops without
+sending any key, including the reopening Esc -> Return, and tells you why with a
+window and a sound (Esc -> Return on another screen would do something else):
+  - the selection frame cannot be found (another screen is open, the screen
+    cannot be captured, and so on);
+  - the title and date in the selection frame do not match any design in the
+    save data, or cannot be read (a matching date is what tells My Designs
+    apart);
+  - the save data folder is not known.
+Only when the screen is known to be My Designs does Bridge go back to the usual
+route (reopen and move from #001U when "Return to #001U" is on; otherwise assume
+the cursor is at #001U):
   - designs with the same title and date (re-downloaded copies and so on) are
-    next to each other, so the current position cannot be narrowed to one.
+    next to each other, so the current position cannot be narrowed to one;
+  - the target is not in the save data.
 If FH6 is not the foreground window, no key is sent, as before.
+
+When the next move arrives from Organizer while Bridge is moving, Bridge runs it
+right after the current one. It then uses the position confirmed at the end of
+the previous move as the current position and skips reading it again (only when
+the row of the selection frame agrees; the check after arriving is still done).
 
 The completion message tells which route was used ("Moved from the current
 position (from #xx)" or "Reopened and moved from #001U (not moved from the

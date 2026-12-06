@@ -448,7 +448,7 @@ captured images are not sent anywhere. With "Move from the current position"
 on in the Bridge window (off by default), Bridge finds the current position with
 the same reading before moving and sends only the difference without reopening
 My Designs (Up is sent once only to move from the lower row to the upper row; if
-the position cannot be read, it reopens and moves from #001U).
+it cannot confirm that the screen is My Designs, it stops without sending keys).
 See NAVIGATOR-BRIDGE-README_EN.txt.
 
 Bridge does not automate Load Design, paint selection, deletion, or confirmation.
