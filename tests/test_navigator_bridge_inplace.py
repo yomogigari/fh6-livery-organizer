@@ -22,14 +22,16 @@ class InplaceGame(screen_tests.WiredGame):
     """上キーと左の回り込みも受ける、見せかけの FH6。
 
     - 上キーは、下の段からだけ上の段へ。上の段で上キーを受けたら試験を失敗にする（上の段の上には別の部品がある）。
-    - #001 列で左を受けると、最終列（同じ段）へ回り込む。下の段のまま回り込んだら試験を失敗にする。
-    - 右の端では右を受けても動かない（右からの回り込みは当てにしない）。
+    - #001 列で左を受けると最終列へ、最終列で右を受けると #001 列へ（同じ段で）回り込む。
+      下の段のまま回り込んだら試験を失敗にする（lower_wrap=True のときだけ許す）。
+    - 下の段から、下の段の無い最終列へ右で入ったら試験を失敗にする。
     """
     NAMES = {0x25: "LEFT", 0x27: "RIGHT", 0x28: "DOWN", 0x26: "UP"}
 
-    def __init__(self, entries, index: int, **kwargs):
+    def __init__(self, entries, index: int, *, lower_wrap: bool = False, **kwargs):
         super().__init__(entries, blank_after_ret=kwargs.pop("blank_after_ret", 5), **kwargs)
         self.index = index
+        self.lower_wrap = lower_wrap
 
     def press(self, name: str) -> None:
         self.pressed.append(name)
@@ -53,13 +55,19 @@ class InplaceGame(screen_tests.WiredGame):
         elif name == "LEFT":
             if column > 0:
                 self.index -= 2
-            elif row == 1:
+            elif row == 1 and not self.lower_wrap:
                 raise AssertionError("下の段のまま回り込んだ")
             else:
-                self.index = last_column * 2
+                self.index = last_column * 2 + row
         elif name == "RIGHT":
-            if self.index + 2 < total:
+            if column < last_column:
+                if self.index + 2 >= total:
+                    raise AssertionError("下の段から、下の段の無い最終列へ入った")
                 self.index += 2
+            elif row == 1 and not self.lower_wrap:
+                raise AssertionError("下の段のまま回り込んだ")
+            else:
+                self.index = row
 
 
 class FlakyOcr(screen_tests.SimOcr):
@@ -99,8 +107,52 @@ class RouteTests(unittest.TestCase):
 
     def test_no_wrap_without_count_or_when_not_crossing(self):
         self.assertEqual(BRIDGE.route_moves(2, 96, 0), [("RIGHT", 47)])
+        self.assertEqual(BRIDGE.route_moves(96, 2, 0), [("LEFT", 47)])
         self.assertEqual(BRIDGE.wrap_press_number(20, [("LEFT", 5)]), 0)
-        self.assertEqual(BRIDGE.wrap_press_number(20, [("RIGHT", 5)]), 0)
+        self.assertEqual(BRIDGE.wrap_press_number(20, [("RIGHT", 5)], 100), 0)
+        self.assertEqual(BRIDGE.wrap_press_number(96, [("RIGHT", 2)]), 0)
+
+    def test_right_wraps_from_the_last_column_to_the_first(self):
+        # 100 件（最終列は 50 列目）。50 列目の上段から 2 列目の上段へ：左なら 48 回、右なら 50 列目→1 列目→2 列目の 2 回
+        moves = BRIDGE.route_moves(98, 2, 100, allow_up=True)
+        self.assertEqual(moves, [("RIGHT", 2)])
+        self.assertEqual(BRIDGE.wrap_press_number(98, moves, 100), 1)
+        # 48 列目の上段から 1 列目の上段へ：右 3 回（2 回目が回り込みの後… 48→49→50→1）
+        moves = BRIDGE.route_moves(94, 0, 100, allow_up=True)
+        self.assertEqual(moves, [("RIGHT", 3)])
+        self.assertEqual(BRIDGE.wrap_press_number(94, moves, 100), 3)
+
+    def test_example_498d_to_002d(self):
+        # 999 件（最終列 500 列目は上段だけ）。#498D（996 番目）から #002D（4 番目）へ：
+        # 左なら 496 回。右の回り込みは上の段を通る：上 → 右 4（499・500・回り込んで 1・2 列目）→ 下
+        moves = BRIDGE.route_moves(995, 3, 999, allow_up=True)
+        self.assertEqual(moves, [("UP", 1), ("RIGHT", 4), ("DOWN", 1)])
+        self.assertEqual(BRIDGE.wrap_press_number(995, moves, 999), 3)
+        # 件数が偶数でも、今は上の段を通る（下の段のまま回り込むことを、まだ本物で確かめていない）
+        self.assertEqual(BRIDGE.route_moves(995, 3, 1000, allow_up=True), [("UP", 1), ("RIGHT", 4), ("DOWN", 1)])
+        # 下の段のまま回り込んでよいと決めたら（件数が偶数のときだけ）、下の段のまま右 4
+        with mock.patch.object(BRIDGE, "WRAP_ON_LOWER_ROW", True):
+            self.assertEqual(BRIDGE.route_moves(995, 3, 1000, allow_up=True), [("RIGHT", 4)])
+            self.assertEqual(BRIDGE.route_moves(995, 3, 999, allow_up=True), [("UP", 1), ("RIGHT", 4), ("DOWN", 1)])
+
+    def test_picks_the_fewest_of_four_directions(self):
+        # 開始位置 × 行き先の総当たりで、送るキーの数が 4 通り（右・左・右の回り込み・左の回り込み）の最小になっていること。
+        # 回り込みは上の段で通るので、下の段どうしの回り込みは上・下の 2 つが増える
+        for total in (39, 40):
+            last = (total - 1) // 2
+            for actual in range(total):
+                for expected in range(total):
+                    a, e = actual // 2, expected // 2
+                    ra, re_ = actual % 2, expected % 2
+                    row_keys = 0 if ra == re_ else 1
+                    options = [e - a + row_keys] * (e >= a) + [a - e + row_keys] * (e <= a)
+                    wrap_extra = 2 if ra == 1 and re_ == 1 else row_keys
+                    options += [last - a + 1 + e + wrap_extra] * (e < a) + [a + 1 + last - e + wrap_extra] * (e > a)
+                    moves = BRIDGE.route_moves(actual, expected, total, allow_up=True)
+                    with self.subTest(total=total, actual=actual, expected=expected):
+                        self.assertEqual(sum(count for _name, count in moves), min(options))
+                        self.assertLessEqual(sum(count for name, count in moves if name == "UP"), 1)
+                        self.assertLessEqual(sum(count for name, count in moves if name == "DOWN"), 1)
 
     def test_tie_prefers_right_like_the_origin_plan(self):
         # 10 件（最終列は 5 列目）。1 列目から 3 列目へ：右 2 回・左 3 回 → 右。4 列目へ：右 3 回・左 2 回 → 左
@@ -132,8 +184,8 @@ class RouteTests(unittest.TestCase):
     def test_wrapping_from_the_lower_row_goes_through_the_upper_row(self):
         # 2 列目の下段から 49 列目の下段へ：上 → 左 3（回り込み）→ 下
         self.assertEqual(BRIDGE.route_moves(3, 97, 100, allow_up=True), [("UP", 1), ("LEFT", 3), ("DOWN", 1)])
-        # 上キーを使えないなら、下の段からの回り込みはしない
-        self.assertIsNone(BRIDGE.route_moves(3, 97, 100))
+        # 上キーを使えないなら、下の段からの回り込みはしない（回り込まない右へ）
+        self.assertEqual(BRIDGE.route_moves(3, 97, 100), [("RIGHT", 47)])
 
     def test_odd_count_last_column_has_only_the_upper_row(self):
         # 99 件：最終列（50 列目）は上の段だけ。1 列目から左 1 回で着く
@@ -285,14 +337,89 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertEqual(game.index, 20)
         self.assertIn("verify=corrected", result)
 
-    def test_unreadable_position_falls_back_to_reopen(self):
+    def assert_stops_without_keys(self, game, ocr=None, **changes):
+        with self.assertRaises(BRIDGE.PositionCheckError) as caught:
+            self.headless(game, 21, ocr=ocr, **changes)
+        self.assertEqual(game.sent, [])
+        self.assertTrue(any(line.startswith("route: stopped") for line in self.logs))
+        return str(caught.exception)
+
+    def test_unreadable_frame_stops_without_keys(self):
+        # 枠の文字を読めない：マイデザインの画面だと確かめられないので、開き直しの ESC → RET も送らない
         game = InplaceGame(self.entries, 30)
-        ocr = FlakyOcr(game, fail_reads=1)
-        result = self.headless(game, 21, ocr=ocr)
-        self.assertEqual(game.sent, ["ESC", "RET"] + ["RIGHT"] * 10)
-        self.assertIn("route=reopen", result)
+        message = self.assert_stops_without_keys(game, ocr=FlakyOcr(game, fail_reads=1))
+        self.assertIn("マイデザイン", message)
+
+    def test_other_screen_without_frame_stops_without_keys(self):
+        # 枠の無い画面（マイデザイン以外の画面）
+        game = InplaceGame(self.entries, 30)
+        game.blank = 10 ** 6
+        self.assert_stops_without_keys(game)
+        game = InplaceGame(self.entries, 30)
+        game.blank = 10 ** 6
+        self.assert_stops_without_keys(game, reset_origin=False)
+
+    def test_frame_that_matches_no_design_stops_without_keys(self):
+        # 枠はあるが、中身が保存データのどれとも合わない（ほかの画面の見た目）
+        class OtherScreenOcr:
+            def read(self, _image):
+                return ["CREATIVE HUB", "Search results", "Sort by"]
+
+        game = InplaceGame(self.entries, 30)
+        self.assert_stops_without_keys(game, ocr=OtherScreenOcr())
+
+    def test_title_without_date_is_not_enough_to_call_it_my_designs(self):
+        # 題名だけ合い、日付の無い枠（マイバイナルグループのような見た目）は、マイデザインだと言わない
+        title = self.entries[30].title
+
+        class TitleOnlyOcr:
+            def read(self, _image):
+                return [title.upper(), "Maker2"]
+
+        game = InplaceGame(self.entries, 30)
+        self.assert_stops_without_keys(game, ocr=TitleOnlyOcr())
+
+    def test_no_save_data_stops_without_keys(self):
+        game = InplaceGame(self.entries, 30)
+        self.entries = []
+        self.assert_stops_without_keys(game, last_slot=40)
+
+    def test_known_start_skips_reading_for_the_next_move(self):
+        # 続けて届いた移動：前の移動で着いた位置から、文字を読み直さずに送る（確かめは残す）
+        game = InplaceGame(self.entries, 30)
+        ocr = screen_tests.SimOcr(game)
+        chain: dict = {}
+        self.run_with_chain(game, ocr, chain, 21)
+        self.assertEqual(chain["arrived"], (self.entries[20].livery_id, 20))
+        reads_before = ocr.reads
+        result = self.run_with_chain(game, ocr, chain, 25)
+        self.assertEqual(game.sent, ["LEFT"] * 5 + ["RIGHT"] * 2)
         self.assertIn("verify=match", result)
-        self.assertTrue(any(line.startswith("route: reopen") for line in self.logs))
+        self.assertTrue(any("known start index=20" in line for line in self.logs))
+        # 読んだのは着いた後の確かめの分だけ
+        self.assertEqual(ocr.reads - reads_before, 1)
+
+    def test_known_start_is_not_used_when_the_row_differs(self):
+        game = InplaceGame(self.entries, 30)
+        ocr = screen_tests.SimOcr(game)
+        chain = {"arrived": (self.entries[20].livery_id, 20)}
+        game.index = 21  # 間に下の段へ動かされた
+        self.run_with_chain(game, ocr, chain, 25)
+        self.assertEqual(game.sent, ["UP", "RIGHT", "RIGHT"])
+        self.assertFalse(any("known start" in line for line in self.logs))
+
+    def run_with_chain(self, game, ocr, chain, target):
+        values = dict(target=str(target), last_slot=len(self.entries), interval_ms=50.0, switch_delay_ms=0.0,
+                      turn_delay_ms=0.0, wrap_delay_ms=400.0, reset_origin=True, reset_esc_delay_ms=0.0,
+                      reset_ret_delay_ms=1000.0, screen_wait=True, verify_position=True, inplace_move=True, livery="")
+        patches = self.patches(game, ocr)
+        for patch in patches:
+            patch.start()
+        try:
+            return BRIDGE.execute_headless_move(argparse.Namespace(**values), chain)
+        finally:
+            for patch in reversed(patches):
+                patch.stop()
 
     def test_duplicates_fall_back_to_reopen(self):
         same = dict(title="Same Paint Twice", creator="Maker1", date="11/11/2026")
@@ -303,18 +430,13 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertEqual(game.sent[:2], ["ESC", "RET"])
         self.assertIn("route=reopen", result)
 
-    def test_frame_not_found_falls_back(self):
-        # FH6 の画面がマイデザインでない（選択の枠が見つからない）：開き直す道へ。RET の後に枠が出る
-        game = InplaceGame(self.entries, 30)
-        game.blank = 8  # 始めに見るとき（probe：4 回 × 撮り方 2 通り）は枠が無い
-        result = self.headless(game, 21)
-        self.assertEqual(game.sent[:2], ["ESC", "RET"])
-        self.assertIn("route=reopen", result)
-
-    def test_without_reset_falls_back_to_counting_from_origin(self):
+    def test_duplicates_without_reset_count_from_origin(self):
+        # マイデザインだと分かったが位置を決めきれない：開き直さない設定なら #001U にいるとして数える（今までと同じ）
+        same = dict(title="Same Paint Twice", creator="Maker1", date="11/11/2026")
+        self.entries[0] = screen_tests.entry(0, **same)
+        self.entries[4] = screen_tests.entry(4, **same)
         game = InplaceGame(self.entries, 0)
-        ocr = FlakyOcr(game, fail_reads=1)
-        result = self.headless(game, 21, ocr=ocr, reset_origin=False)
+        result = self.headless(game, 21, reset_origin=False)
         self.assertEqual(game.sent, ["RIGHT"] * 10)
         self.assertIn("route=origin", result)
 
@@ -334,18 +456,32 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertFalse(any(line.startswith("route:") for line in self.logs))
 
     def test_up_is_never_sent_from_the_upper_row(self):
-        # どの位置から・どの行き先へでも、上の段で上キーを送らず、下の段のまま回り込まない（InplaceGame が見張る）
-        for start in (0, 1, 2, 3, 18, 19, 38, 39):
-            for target in (1, 2, 3, 4, 20, 21, 37, 38, 39, 40):
-                with self.subTest(start=start, target=target):
-                    game = InplaceGame(self.entries, start)
-                    self.fake_time = screen_tests.FakeTime()
-                    result = self.headless(game, target)
-                    self.assertEqual(game.index, target - 1)
-                    self.assertIn("route=inplace", result)
-                    self.assertNotIn("ESC", game.sent)
+        # どの位置から・どの行き先へでも、上の段で上キーを送らず、下の段のまま回り込まず、
+        # 下の段から下の段の無い最終列へ入らない（InplaceGame が見張る）。件数が偶数・奇数の両方
+        full = self.entries
+        for total in (40, 39):
+            self.entries = full[:total]
+            picks = sorted({0, 1, 2, 3, 4, 5, 18, 19, total - 4, total - 3, total - 2, total - 1})
+            for start in picks:
+                for target in picks:
+                    with self.subTest(total=total, start=start, target=target + 1):
+                        game = InplaceGame(self.entries, start)
+                        self.fake_time = screen_tests.FakeTime()
+                        result = self.headless(game, target + 1)
+                        self.assertEqual(game.index, target)
+                        self.assertIn("route=inplace", result)
+                        self.assertIn("verify=match", result)
+                        self.assertNotIn("ESC", game.sent)
 
-    def gui_worker(self, game, target: int, *, inplace: bool = True, ocr=None):
+    def test_right_wrap_in_the_flow(self):
+        # 40 件。最終列の上段（#39）から 2 列目の上段（#3）へ：右 2 回（1 回目が回り込み）。回り込みの後に追加の待ち
+        game = InplaceGame(self.entries, 38)
+        result = self.headless(game, 3)
+        self.assertEqual(game.sent, ["RIGHT", "RIGHT"])
+        self.assertIn("verify=match", result)
+        self.assertIn(0.45, [round(value, 3) for value in self.fake_time.sleeps])
+
+    def gui_worker(self, game, target: int, *, inplace: bool = True, ocr=None, known_start=None):
         finished: list[tuple] = []
         statuses: list[str] = []
         fake_self = types.SimpleNamespace(
@@ -360,6 +496,8 @@ class InplaceFlowTests(unittest.TestCase):
             patch.start()
         try:
             assist = BRIDGE.ScreenAssist(1, plan, screen_wait=True, verify=True, log=lambda _text: None, inplace=inplace)
+            assist.known_start = known_start
+            self.last_self = fake_self
             BRIDGE.NavigatorApp._move_worker_keys(fake_self, assist, 1, "Forza Horizon 6", plan, 0.05, 0.0, 0.0, 0.4,
                                                   True, 0.0, 1.0)
         finally:
@@ -377,13 +515,34 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertIn("#32", text)
         self.assertTrue(any(status.startswith("▲") for status in statuses))
 
-    def test_gui_worker_fallback_says_why(self):
+    def test_gui_worker_stops_on_other_screen(self):
+        game = InplaceGame(self.entries, 30)
+        game.blank = 10 ** 6
+        finished, _statuses = self.gui_worker(game, 21)
+        self.assertEqual(game.sent, [])
+        self.assertEqual(finished[0][1:], (True, True))
         game = InplaceGame(self.entries, 30)
         finished, _statuses = self.gui_worker(game, 21, ocr=FlakyOcr(game, fail_reads=1))
+        self.assertEqual(game.sent, [])
+        self.assertEqual(finished[0][1:], (True, True))
+
+    def test_gui_worker_fallback_says_why(self):
+        same = dict(title="Same Paint Twice", creator="Maker1", date="11/11/2026")
+        self.entries[30] = screen_tests.entry(30, **same)
+        self.entries[34] = screen_tests.entry(34, **same)
+        game = InplaceGame(self.entries, 30)
+        finished, _statuses = self.gui_worker(game, 21)
         self.assertEqual(game.sent, ["ESC", "RET"] + ["RIGHT"] * 10)
         text = finished[0][0]
-        self.assertIn(BRIDGE._("選択の枠の文字を読み取れませんでした"), text)
+        self.assertIn(BRIDGE._("同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした"), text)
         self.assertFalse(finished[0][1])
+
+    def test_gui_worker_remembers_arrival_and_uses_known_start(self):
+        game = InplaceGame(self.entries, 30)
+        finished, _statuses = self.gui_worker(game, 21)
+        self.assertEqual(self.last_self._last_arrival, (self.entries[20].livery_id, 20))
+        finished, _statuses = self.gui_worker(game, 25, known_start=self.last_self._last_arrival)
+        self.assertIn(BRIDGE.route_note(BRIDGE.InplaceStart("found", 20, 24, known=True), True), finished[0][0])
 
     def test_gui_worker_setting_off_has_no_route_note(self):
         game = InplaceGame(self.entries, 0)
@@ -428,7 +587,7 @@ class InplaceSettingsTests(unittest.TestCase):
         for message in (
             "その場から移動する（マイデザインを開き直さない）",
             "（「移動後に位置を確かめて直す」が切のときは使えません）",
-            "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（読めないときは上の計画）。",
+            "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確かめられないときは止めます）。",
             "FH6 の画面で今の位置を読んでいます…",
             "安全のため中止: 移動前にFH6として前面確認できなくなりました。",
             "マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確かめが入のときだけ）",

@@ -39,9 +39,13 @@ Microsoft、Xbox、Turn 10 Studios、Playground Games、Forzaとの提携・承�
   比べる相手（マイデザインの順の題名・作成者・日付）は、保存データの header を読むだけで作ります。
 - 着いた位置が移動先と違うときは、差の分だけ「左」「右」「下」を送り直します（2回まで）。
   送り直しも、通常の移動と同じ関数・同じキー・同じ直前確認を通ります。「その場から移動する」がONのときだけ、
-  下の段にいると読めたら「上」と、#001 列から最終列への左の回り込みも使います。
-- 「その場から移動する」がONでも、今の位置を読めない・同じ題名のペイントが並んで決めきれない・FH6が前面でない・
-  マイデザインの選択の枠が見つからないときは、開き直して #001U から数える今までの道に戻ります。
+  下の段にいると読めたら「上」と、#001 列と最終列の間の回り込み（左・右）も使います。
+- 「その場から移動する」がONで、FH6の画面がマイデザインだと確かめられないとき（選択の枠が見つからない・
+  枠の題名と日付が保存データのどれとも合わない・読めない・保存データが無い）は、開き直しの Esc → Return も含め、
+  キーを1つも送らずに止めます。マイデザインだと分かったうえで、同じ題名のペイントが並んで位置を決めきれない
+  ときだけ、開き直して #001U から数える今までの道に戻ります。
+- 移動の間に届いた次の移動では、前の移動で確かめて着いた位置を今の位置として使い、読み直しを省きます
+  （選択の枠の段が合うときだけ。着いた後の確かめは行います）。
 - 画面を撮れない・枠が見つからない・文字を読めないときは、Organizerから渡された移動先と設定値に従い、
   指定された間隔で固定キー入力を送信するだけの動きに戻ります。そのためPCやFH6の処理負荷等で入力が
   取りこぼされると、指定位置からずれる場合があります。必要に応じてキー間隔や各待ち時間を長めに調整してください。
@@ -256,7 +260,7 @@ BRIDGE_EN = {
     "{0} {1}/{2}（全体 {3}/{4}）": "{0} {1}/{2} (total {3}/{4})",
     "{0} が許容範囲外です。": "{0} is out of range.",
     "◀ 1/{0}：最終列への循環後 {1:.0f}ms 追加待機": "◀ 1/{0}: extra {1:.0f} ms wait after wrapping to the last column",
-    "「FH6へ移動」でFH6を前面化します。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。読めないときは今までの道（#001U から）に戻ります。\n画面の確認がONのときは、FH6の窓の左端の列（選択の枠の辺り）だけを撮り、題名・日付を読みます（外部へは送りません）。\n画面を撮れない・読めないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}": "“Move in FH6” brings FH6 to the front. Normal moves use only Left, Right and Down; when reset is on, a fixed ESC → RET is sent once before moving.\nWhen “Move from the current position” is on, Bridge reads the current position on the screen before moving and sends only the difference. It sends Up once only to move from the lower row to the upper row. If the position cannot be read, Bridge goes back to the usual route (from #001U).\nWhen the screen checks are on, Bridge captures only the leftmost column of the FH6 window (around the selection frame) and reads the title and date (nothing is sent anywhere).\nIf the screen cannot be captured or read, Bridge only sends keys at the set intervals, and the cursor may end up in a different slot.\nShared settings are saved automatically: {0}",
+    "「FH6へ移動」でFH6を前面化します。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確かめられないときは、キーを1つも送らずに止めます。\n画面の確認がONのときは、FH6の窓の左端の列（選択の枠の辺り）だけを撮り、題名・日付を読みます（外部へは送りません）。\n画面を撮れない・読めないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}": "“Move in FH6” brings FH6 to the front. Normal moves use only Left, Right and Down; when reset is on, a fixed ESC → RET is sent once before moving.\nWhen “Move from the current position” is on, Bridge reads the current position on the screen before moving and sends only the difference. It sends Up once only to move from the lower row to the upper row. If Bridge cannot confirm that the FH6 screen is My Designs, it stops without sending any key.\nWhen the screen checks are on, Bridge captures only the leftmost column of the FH6 window (around the selection frame) and reads the title and date (nothing is sent anywhere).\nIf the screen cannot be captured or read, Bridge only sends keys at the set intervals, and the cursor may end up in a different slot.\nShared settings are saved automatically: {0}",
     "お知らせ": "Information",
     "このユーティリティはWindows専用です。": "This utility works only on Windows.",
     "なし": "none",
@@ -344,7 +348,7 @@ BRIDGE_EN = {
     "通常移動は左・右・下だけです（「その場から移動する」がONで、画面で下の段にいると読めたときだけ上キーも送ります）。画面の確認がOFFのとき、または画面を読み取れないときは、指定間隔でキー入力を送るだけなので、PC/FH6の負荷で位置がずれる場合があります。": "Normal moves use only Left, Right and Down (Up is also sent only when “Move from the current position” is on and the screen shows the selection on the lower row). When the screen checks are off, or the screen cannot be read, Bridge only sends keys at set intervals, so PC or FH6 load may shift the result.",
     "その場から移動する（マイデザインを開き直さない）": "Move from the current position (do not reopen My Designs)",
     "（「移動後に位置を確かめて直す」が切のときは使えません）": "(Not available while “confirm and fix the position after moving” is off)",
-    "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（読めないときは上の計画）。": "Move from the current position: Bridge reads the current position on the FH6 screen before moving and sends only the difference (the plan above is used if it cannot be read).",
+    "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確かめられないときは止めます）。": "Move from the current position: Bridge reads the current position on the FH6 screen before moving and sends only the difference (the plan above is used only when the position cannot be narrowed down; Bridge stops if it cannot confirm My Designs).",
     "マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確かめが入のときだけ）": "Move from the current position read on the FH6 screen without reopening My Designs (only while the position check is on)",
     "いつも #001U から移動する": "Always move from #001U",
     "FH6 の画面で今の位置を読んでいます…": "Reading the current position on the FH6 screen…",
@@ -353,6 +357,10 @@ BRIDGE_EN = {
     "同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした": "Designs with the same title and date are next to each other, so the current position could not be determined",
     "今の位置から移動先への道を組めませんでした": "No route could be planned from the current position to the target",
     " / その場から移動（#{0} から）": " / Moved from the current position (from #{0})",
+    " / その場から移動（#{0} から。前の移動で着いた位置）": " / Moved from the current position (from #{0}, where the previous move arrived)",
+    "FH6 の画面でマイデザインの選択の枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。": "No key was sent because the My Designs selection frame could not be found on the FH6 screen.\nOpen My Designs in FH6, select any design, and try again.",
+    "保存データの場所が分からないか読めないため、FH6 の画面がマイデザインだと確かめられず、キーは送信していません（Organizer でレポートを一度作ると設定されます）。": "No key was sent because the save data folder is unknown or unreadable, so Bridge could not confirm that the FH6 screen is My Designs (it is set once you create a report in Organizer).",
+    "選択の枠の題名・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確かめられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。": "No key was sent because the title and date in the selection frame did not match any design in the save data (or could not be read), so Bridge could not confirm that the FH6 screen is My Designs.\nOpen My Designs in FH6 and try again.",
     " / 開き直して #001U から移動（その場から移動しなかった理由: {0}）": " / Reopened and moved from #001U (not moved from the current position: {0})",
     " / #001U から移動（その場から移動しなかった理由: {0}）": " / Moved from #001U (not moved from the current position: {0})",
     "移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n送り直しでは直せない位置（{2} 列より遠い、または段を読み取れない）のため、止めました。FH6 の画面で位置を確かめてください。": "The position after the move does not match the target design.\nPosition read from the screen: {0}\nTarget: {1}\nIt cannot be fixed by resending keys (more than {2} columns away, or the row could not be read), so Bridge stopped. Check the position on the FH6 screen.",
@@ -3030,11 +3038,13 @@ def locate_selection(text: TileText | None, row: str, entries: list[DesignEntry]
     return Location("elsewhere", index, detail=f"best={best:.2f} expected={expected_score.total:.2f}")
 
 
-def identify_selection(text: TileText | None, row: str, entries: list[DesignEntry]) -> Location:
+def identify_selection(text: TileText | None, row: str, entries: list[DesignEntry], *,
+                       require_date: bool = False) -> Location:
     """読んだ文字と画面の段から、今の選択が並びのどこかを、行き先を当てにせずに割り出します（その場から移動するとき）。
 
     段が合う位置だけを採点し、「言えるほど近い」物のうち一番近い物が 1 つに決まるときだけ "found" を返します。
     同じ題名・日付の枠（取り直した物など）が並んで決めきれないときは "ambiguous"、読めないときは "unknown"。
+    require_date のときは、日付まで合う物だけを「言えるほど近い」と見なします（マイデザインの画面だと確かめるため）。
     """
     if not entries:
         return Location("unknown", detail="no-entries")
@@ -3042,7 +3052,8 @@ def identify_selection(text: TileText | None, row: str, entries: list[DesignEntr
         return Location("unknown", detail="no-text")
     start = 0 if row == "U" else 1
     scored = [(score_entry(text, entries[index]), index) for index in range(start, len(entries), 2)]
-    confident = [(score, index) for score, index in scored if score.confident]
+    confident = [(score, index) for score, index in scored
+                 if score.confident and (score.date_match or not require_date)]
     if not confident:
         return Location("unknown", detail="no-confident-entry")
     best = max(score.total for score, _index in confident)
@@ -3052,15 +3063,38 @@ def identify_selection(text: TileText | None, row: str, entries: list[DesignEntr
     return Location("found", near[0], detail=f"best={best:.2f}")
 
 
+# 回り込み（#001 列 ⇄ 最終列）を下の段のままで通ってよいか。
+# 本物の FH6 で、下の段のまま回り込んで下の段に着くことをまだ確かめていないので、いつも上の段で通る
+# （上 → 回り込み → 下。キーは 2 つ増えるだけ）。最終列に下の段が無い（件数が奇数）ときは、どのみち上の段で通る。
+WRAP_ON_LOWER_ROW = False
+
+
+def _column_options(actual_column: int, expected_column: int, last_column: int | None) -> list[tuple[int, str, bool]]:
+    """列の動かし方の候補（回数・キー・回り込むか）。右・左と、それぞれの回り込み（last_column が分かるとき）。"""
+    options: list[tuple[int, str, bool]] = []
+    if expected_column >= actual_column:
+        options.append((expected_column - actual_column, "RIGHT", False))
+    if expected_column <= actual_column:
+        options.append((actual_column - expected_column, "LEFT", False))
+    if last_column is not None and 0 <= expected_column <= last_column and 0 <= actual_column <= last_column:
+        if expected_column < actual_column:
+            # 右へ：最終列まで → #001 列へ回り込む → 行き先
+            options.append((last_column - actual_column + 1 + expected_column, "RIGHT", True))
+        if expected_column > actual_column:
+            # 左へ：#001 列まで → 最終列へ回り込む → 行き先
+            options.append((actual_column + 1 + last_column - expected_column, "LEFT", True))
+    return options
+
+
 def route_moves(actual_index: int, expected_index: int, total: int = 0, *, allow_up: bool = False,
                 max_columns: int | None = None) -> list[tuple[str, int]] | None:
     """並びの中の位置（0 始まり）actual から expected までの、送るキー（名前・回数）の並び。行けないときは None。
 
-    - 列は近い向きを選ぶ：右へ送るか、左へ送るか（#001 列から左は最終列へ回り込む）。同じ回数なら右。
-      回り込みは total（並びの件数）が分かるときだけ使う。右の端から #001 列への回り込みは使わない。
+    - 列は、右へ・左へ・右へ回り込む（最終列 → #001 列）・左へ回り込む（#001 列 → 最終列）の 4 通りから、
+      回数の一番少ない物を選ぶ。同じ回数なら、回り込まない物、次に右。回り込みは total（並びの件数）が
+      分かるときだけ使う。
     - 上キーは allow_up のときだけ、下の段から上の段へ移るために 1 回だけ使う（列を動く前に送る）。
-    - 回り込みは、いつも上の段で通る（#001U から左へ回り込む、今までの移動と同じ道）。
-      下の段のまま回り込むと、最終列に下の段が無いときの動きが分からないため。
+    - 回り込みは上の段で通る（WRAP_ON_LOWER_ROW を見る）。下の段にいるときは 上 → 回り込み → 下。
     - max_columns を超える列数の移動は None。
     """
     if actual_index < 0 or expected_index < 0:
@@ -3069,28 +3103,25 @@ def route_moves(actual_index: int, expected_index: int, total: int = 0, *, allow
     actual_row, expected_row = actual_index % 2, expected_index % 2
     if actual_row == 1 and expected_row == 0 and not allow_up:
         return None
-    right = expected_column - actual_column if expected_column >= actual_column else None
-    if expected_column <= actual_column:
-        left = actual_column - expected_column
-    elif total > 0:
-        last_column = (total - 1) // 2
-        left = actual_column + 1 + (last_column - expected_column) if expected_column <= last_column else None
-    else:
-        left = None
-    if right is None and left is None:
+    last_column = (total - 1) // 2 if total > 0 else None
+    lower_wrap_ok = WRAP_ON_LOWER_ROW and total > 0 and total % 2 == 0
+    candidates = []
+    for columns, key, wraps in _column_options(actual_column, expected_column, last_column):
+        if max_columns is not None and columns > max_columns:
+            continue
+        # 回り込みを下の段のまま通らないなら、上の段へ移る分（上・下）が要る
+        via_upper = wraps and columns > 0 and actual_row == 1 and not lower_wrap_ok
+        if via_upper and not allow_up:
+            continue
+        # 下の段どうしで上の段を通るときは、上と下の 2 つが増える（上の段へ行くときの上は、どのみち要る）
+        cost = columns + (2 if via_upper and expected_row == 1 else 0)
+        candidates.append((cost, wraps, key != "RIGHT", columns, key, via_upper))
+    if not candidates:
         return None
-    if right is not None and (left is None or right <= left):
-        key, columns, wraps = "RIGHT", right, False
-    else:
-        key, columns, wraps = "LEFT", left, expected_column > actual_column
-    if max_columns is not None and columns > max_columns:
-        return None
-    # 回り込みを下の段のままで通らない：上の段へ移ってから回り込み、着いてから下へ
-    row_on_the_way = actual_row
+    _cost, _wraps, _left, columns, key, via_upper = min(candidates)
+    row_on_the_way = 0 if via_upper else actual_row
     moves: list[tuple[str, int]] = []
-    if actual_row == 1 and (expected_row == 0 or (wraps and columns)):
-        if not allow_up:
-            return None
+    if actual_row == 1 and (expected_row == 0 or via_upper):
         moves.append(("UP", 1))
         row_on_the_way = 0
     if columns:
@@ -3100,12 +3131,20 @@ def route_moves(actual_index: int, expected_index: int, total: int = 0, *, allow
     return moves
 
 
-def wrap_press_number(actual_index: int, moves: list[tuple[str, int]]) -> int:
-    """moves の左の並びの中で、#001 列から最終列へ回り込む押下が何回目か（1 始まり）。回り込まなければ 0。"""
+def wrap_press_number(actual_index: int, moves: list[tuple[str, int]], total: int = 0) -> int:
+    """moves の横の並びの中で、回り込む押下が何回目か（1 始まり）。回り込まなければ 0。
+
+    左は #001 列から最終列へ、右は最終列から #001 列へ回り込む。右の回り込みは total が分かるときだけ数える。
+    """
+    column = actual_index // 2  # 0 始まりの列
     for name, count in moves:
         if name == "LEFT":
-            column = actual_index // 2 + 1  # 1 始まりの列
-            return column if count >= column else 0
+            return column + 1 if count >= column + 1 else 0
+        if name == "RIGHT":
+            if total <= 0:
+                return 0
+            to_wrap = (total - 1) // 2 - column + 1
+            return to_wrap if count >= to_wrap else 0
     return 0
 
 
@@ -3114,7 +3153,7 @@ def correction_moves(actual_index: int, expected_index: int, total: int = 0, *,
     """今の位置から行き先までの、送り直すキー（名前・回数）の並び。直せないときは None。
 
     送るのは左・右・下だけです。その場から移動する設定のとき（allow_up）だけ、画面で下の段にいると読めたら
-    上キーも使い、左の回り込みも使います（total を渡したとき）。それ以外で下段から上段へは直しません。
+    上キーも使い、回り込み（左・右）も使います（total を渡したとき）。それ以外で下段から上段へは直しません。
     """
     return route_moves(actual_index, expected_index, total if allow_up else 0, allow_up=allow_up,
                        max_columns=VERIFY_MAX_CORRECTION_COLUMNS)
@@ -3125,7 +3164,7 @@ def send_moves(moves: list[tuple[str, int]], press, sleep, interval_s: float, tu
     """moves を順に送ります。送った数を返し、中止されたら None。
 
     press(name) は 1 回送る係（FH6 の前面の確かめは press の中で行う）。並びの切れ目では turn_delay_s、
-    左の wrap_at 回目（#001 列から最終列への回り込み）の後は wrap_delay_s を足して待ちます。
+    横の wrap_at 回目（#001 列と最終列の間の回り込み）の後は wrap_delay_s を足して待ちます。
     """
     sent = 0
     for move_index, (name, count) in enumerate(moves):
@@ -3137,7 +3176,7 @@ def send_moves(moves: list[tuple[str, int]], press, sleep, interval_s: float, tu
             if on_key is not None:
                 on_key(name, step + 1, count, sent)
             delay = interval_s
-            if name == "LEFT" and wrap_at and step + 1 == wrap_at:
+            if name in ("LEFT", "RIGHT") and wrap_at and step + 1 == wrap_at:
                 delay += wrap_delay_s
             if not sleep(delay):
                 return None
@@ -3261,10 +3300,15 @@ def record_creator_sighting(header_name: str, screen_name: str, item_id: str = "
 @dataclass
 class InplaceStart:
     """その場から移動する前に読んだ、今の位置。"""
-    status: str  # "found"：今の位置が分かった / "fallback"：分からない（開き直す道へ戻る） / "aborted"
+    # "found"：今の位置が分かった
+    # "fallback"：マイデザインの画面だとは確かに分かったが、位置を 1 つに決められない（開き直す道へ戻る）
+    # "stop"：マイデザインの画面だと確かめられない（キーを 1 つも送らずに止める）
+    # "aborted"：中止
+    status: str
     current: int = -1  # 並びの中の今の位置（0 始まり）
     expected: int = -1  # 行き先の位置（0 始まり）
-    reason: str = ""  # fallback のときの理由（利用者向けの文）
+    reason: str = ""  # fallback・stop のときの理由（利用者向けの文）
+    known: bool = False  # 前の移動で着いた位置を使い、読み直しを省いたか
 
 
 @dataclass
@@ -3311,6 +3355,12 @@ class ScreenAssist:
         self.verify = bool(verify)
         # その場から移動する：位置を確かめる設定が入で、その画面で使えるときだけ
         self.inplace = bool(inplace) and self.verify and screen.allow_inplace
+        # 続けて届いた移動のとき、前の移動で確かめて着いた位置（フォルダーの名前・並びの位置）。読み直しを省くのに使う
+        self.known_start: tuple[str, int] | None = None
+        # この移動で確かめて着いた位置（確かめで合ったときだけ）
+        self.arrived: tuple[str, int] | None = None
+        # 始めに見た選択の枠の段（probe で見つけたとき）
+        self.probe_row: str = ""
         # 行き先のフォルダーの名前（マイデザインは Livery_*、マイバイナルグループは LayerGroup_*）
         self.livery_id = (normalize_group_id(livery_id) if screen.key == VINYL_GROUPS_SCREEN.key
                           else normalize_livery_id(livery_id))
@@ -3379,6 +3429,7 @@ class ScreenAssist:
                     if sight is not None:
                         self.capture.method = method
                         self.layout = layout
+                        self.probe_row = sight.row
                         self._log(
                             f"screen: selection frame found method={method} layout={layout.name} "
                             f"client={width}x{height} scale={layout.scale:.3f} row={sight.row} frame={sight.client_frame}"
@@ -3508,32 +3559,43 @@ class ScreenAssist:
     def locate_current(self, sleep) -> InplaceStart:
         """キーを送る前に、今の選択の位置を画面で読みます（その場から移動する設定のとき）。
 
-        今の位置が 1 つに決まったときだけ "found"。それ以外（画面を見られない・保存データが無い・行き先が無い・
-        文字を読めない・同じ題名の枠が並んで決めきれない）は "fallback" で、理由を付けて返します。
+        マイデザインの画面だと確かめる手掛かりは、(1) 左端の列の決まった位置・大きさに、選択の黄色の枠があること
+        （probe）と、(2) 枠の題名と日付が、保存データのマイデザインのどれかと合うこと（日付まで合う物だけを数える）。
+        どちらかが無いときは "stop"（キーを 1 つも送らない。開き直しの ESC → RET も、ほかの画面では別の操作になる）。
+        マイデザインの画面だと分かったが、位置を 1 つに決められないときだけ "fallback"（開き直す道へ戻る）。
+        続けて届いた移動で、前の移動で着いた位置が分かっているときは、文字の読み直しを省く（枠の段が合うときだけ）。
         """
         if not self.inplace:
             return InplaceStart("fallback", reason=_("その場からの移動は切になっています"))
         if self.layout is None:
-            return InplaceStart("fallback", reason=_("FH6 の画面から選択の枠を見つけられませんでした"))
+            return InplaceStart("stop", reason=_("FH6 の画面でマイデザインの選択の枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。"))
         entries = self._wait_entries()
         if not entries:
-            return InplaceStart("fallback", reason=_("保存データの場所が分からないか、読めませんでした（Organizer でレポートを一度作ると設定されます）"))
+            return InplaceStart("stop", reason=_("保存データの場所が分からないか読めないため、FH6 の画面がマイデザインだと確かめられず、キーは送信していません（Organizer でレポートを一度作ると設定されます）。"))
         expected = self.expected_index(entries)
-        if expected < 0:
-            return InplaceStart("fallback", reason=_("移動先のペイントが保存データの中に見つかりませんでした"))
+        known = self.known_start
+        if known is not None and expected >= 0:
+            wanted = known[0].casefold()
+            index = next((i for i, entry in enumerate(entries) if entry.livery_id.casefold() == wanted), -1)
+            if index >= 0 and self.probe_row == ("U" if index % 2 == 0 else "D"):
+                self._log(f"inplace: known start index={index} expected={expected} (not read again)")
+                return InplaceStart("found", current=index, expected=expected, known=True)
         sight = self._settle(sleep)
         if sight == "aborted":
             return InplaceStart("aborted")
         if sight is None:
-            return InplaceStart("fallback", expected=expected, reason=_("FH6 の画面から選択の枠を見つけられませんでした"))
+            return InplaceStart("stop", expected=expected, reason=_("FH6 の画面でマイデザインの選択の枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。"))
         text = self._read(sight)
-        location = identify_selection(text, sight.row, entries)
+        location = identify_selection(text, sight.row, entries, require_date=True)
         self._log(f"inplace: row={sight.row} date={text.date if text else ''!r} lines={len(text.lines) if text else 0} "
                   f"result={location.status} index={location.index} expected={expected} {location.detail}")
+        if location.status == "unknown":
+            return InplaceStart("stop", expected=expected, reason=_("選択の枠の題名・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確かめられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。"))
+        # ここからは、マイデザインの画面だと確かに分かっている
+        if expected < 0:
+            return InplaceStart("fallback", reason=_("移動先のペイントが保存データの中に見つかりませんでした"))
         if location.status == "ambiguous":
             return InplaceStart("fallback", expected=expected, reason=_("同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした"))
-        if location.status != "found":
-            return InplaceStart("fallback", expected=expected, reason=_("選択の枠の文字を読み取れませんでした"))
         return InplaceStart("found", current=location.index, expected=expected)
 
     def count_note(self, entries: list[DesignEntry] | None = None) -> str:
@@ -3593,11 +3655,12 @@ class ScreenAssist:
                     break  # 違う位置に見えたら、流れの途中かもしれないので、もう一度だけ読む
             if location.status == "match":
                 outcome.status = "corrected" if outcome.corrections else "match"
+                self.arrived = (entries[expected].livery_id, expected)
                 self._note_creator(text, entries[expected])
                 return outcome
             moves: list[tuple[str, int]] | None
             if location.status == "elsewhere":
-                # 上キーと左の回り込みは、その場から移動する設定のときだけ。上キーは枠が下の段に見えたときだけ
+                # 上キーと回り込みは、その場から移動する設定のときだけ。上キーは枠が下の段に見えたときだけ
                 moves = correction_moves(location.index, expected, len(entries),
                                          allow_up=self.inplace and sight.row == "D")
             elif sight.row == "U" and expected_row == "D" and not row_fix_used:
@@ -3630,7 +3693,7 @@ class ScreenAssist:
                 outcome.keys_sent += 1
 
             sent = send_moves(moves, press, sleep, interval_s, turn_delay_s, wrap_delay_s,
-                              wrap_press_number(actual_index, moves) if actual_index >= 0 else 0, counted)
+                              wrap_press_number(actual_index, moves, len(entries)) if actual_index >= 0 else 0, counted)
             if sent is None:
                 outcome.status = "aborted"
                 return outcome
@@ -3941,7 +4004,7 @@ def decide_inplace_route(assist: "ScreenAssist", sleep) -> tuple[InplaceStart, l
     """その場から移動するときの、今の位置と送るキーの並び。使えないときは並びが None（開き直す道へ戻る）。"""
     start = assist.locate_current(sleep)
     if start.status != "found":
-        return start, None
+        return start, None  # fallback・stop・aborted
     if start.current == start.expected:
         return start, []
     # 今の位置は、画面の枠の段と合う候補から決めたので、下の段と読めたときだけ上キーが入る
@@ -3956,6 +4019,8 @@ def route_note(start: "InplaceStart | None", reset_origin: bool) -> str:
     """完了の知らせに添える、どちらの道で移動したかの短い文。その場からの移動が切なら空。"""
     if start is None:
         return ""
+    if start.status == "found" and start.known:
+        return _(" / その場から移動（#{0} から。前の移動で着いた位置）").format(start.current + 1)
     if start.status == "found":
         return _(" / その場から移動（#{0} から）").format(start.current + 1)
     if reset_origin:
@@ -4327,7 +4392,7 @@ class NavigatorApp:
         self._follow_width(ttk.Label(
             settings,
             text=(
-                _("「FH6へ移動」でFH6を前面化します。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。読めないときは今までの道（#001U から）に戻ります。\n画面の確認がONのときは、FH6の窓の左端の列（選択の枠の辺り）だけを撮り、題名・日付を読みます（外部へは送りません）。\n画面を撮れない・読めないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}").format(shared_move_settings_path())
+                _("「FH6へ移動」でFH6を前面化します。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確かめられないときは、キーを1つも送らずに止めます。\n画面の確認がONのときは、FH6の窓の左端の列（選択の枠の辺り）だけを撮り、題名・日付を読みます（外部へは送りません）。\n画面を撮れない・読めないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}").format(shared_move_settings_path())
             ),
             style="Muted.TLabel",
             wraplength=650,
@@ -4715,7 +4780,7 @@ class NavigatorApp:
             _("移動先: #{0} / #{1:03d}{2}\n最終位置: #{3} / {4}\n送信キー数: {5}回 / 推定入力時間: 約 {6:.2f} 秒{7}{8}").format(plan.target.slot, plan.target.column, plan.target.row, plan.last_slot, format_last_position(plan.last_slot), plan.total_presses + reset_keys, estimated_ms / 1000, wrap_note, reset_note)
         )
         if bool(self.inplace_move_var.get()) and bool(self.verify_position_var.get()):
-            self.plan_var.set(self.plan_var.get() + "\n" + _("その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（読めないときは上の計画）。"))
+            self.plan_var.set(self.plan_var.get() + "\n" + _("その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確かめられないときは止めます）。"))
         prefix = "ESC → RET　" if reset_origin else ""
         self.operation_var.set(_("操作: {0}{1}{2}").format(prefix, direction, vertical))
 
@@ -4791,6 +4856,9 @@ class NavigatorApp:
             screen=profile,
             inplace=bool(self.inplace_move_var.get()),
         )
+        # 前の移動の間に届いた移動なら、前の移動で確かめて着いた位置を渡す（文字の読み直しを省く）
+        assist.known_start = getattr(self, "_queued_start", None)
+        self._queued_start = None
         threading.Thread(
             target=self._move_worker,
             args=(
@@ -4850,6 +4918,8 @@ class NavigatorApp:
         reset_ret_delay_s: float,
     ) -> None:
         try:
+            self._last_arrival = None
+
             # 送る係。上キーは、その場から移動する設定のときだけ（どこで使うかは道の組み立てが決める）
             def press(name: str) -> None:
                 send_fh6_movement_key(hwnd, key_name_to_vk(name, allow_up=assist.inplace))
@@ -4896,6 +4966,11 @@ class NavigatorApp:
                 if inplace_start.status == "aborted":
                     self._finish(_("中止しました。"))
                     return
+                if inplace_start.status == "stop":
+                    # マイデザインの画面だと確かめられない：開き直しの ESC → RET も含め、キーは 1 つも送らない
+                    bridge_log("route: stopped (" + inplace_start.reason.replace("\n", " ") + ")")
+                    self._finish(inplace_start.reason, error=True, alert=True)
+                    return
                 if inplace_moves is None:
                     bridge_log("route: reopen (inplace not used: " + inplace_start.reason + ")")
 
@@ -4914,7 +4989,7 @@ class NavigatorApp:
                         _("{0} {1}/{2}（全体 {3}/{4}）").format(symbols[name], step, count, sent, total))
 
                 sent = send_moves(inplace_moves, press, self._sleep_abortable, interval_s, turn_delay_s, wrap_delay_s,
-                                  wrap_press_number(inplace_start.current, inplace_moves), on_key)
+                                  wrap_press_number(inplace_start.current, inplace_moves, len(assist.entries)), on_key)
                 if sent is None:
                     self._finish(_("中止しました。"))
                     return
@@ -5019,6 +5094,7 @@ class NavigatorApp:
                     return
 
             text = _("完了: #{0} / #{1:03d}{2}（{3}キー送信）").format(plan.target.slot, plan.target.column, plan.target.row, done)
+            self._last_arrival = assist.arrived
             text += route_note(inplace_start, reset_origin)
             text += verify_note(outcome)
             note = assist.count_note() if outcome is not None else ""
@@ -5183,6 +5259,8 @@ class NavigatorApp:
                 self.apply_language(self._pending_language)
             pending = self.pending_ipc_payload
             self.pending_ipc_payload = None
+            # 続けて届いた移動にだけ、今の移動で着いた位置を引き継ぐ（間に FH6 を操作されていない前提が立つため）
+            self._queued_start = getattr(self, "_last_arrival", None) if pending else None
             if pending:
                 self.root.after(120, lambda payload=pending: self._apply_ipc_move_payload(payload))
         self.root.after(0, finish_ui)
@@ -5250,7 +5328,7 @@ def activate_fh6_window_confirmed(hwnd: int, timeout_s: float = 1.2) -> bool:
         time.sleep(0.08)
 
 
-def execute_headless_move(args: argparse.Namespace) -> str:
+def execute_headless_move(args: argparse.Namespace, chain: dict | None = None) -> str:
     """Tk のアプリの窓を作らず・隠さずに、Organizer からの依頼を 1 つ行う。"""
     if not IS_WINDOWS:
         raise RuntimeError(_("Navigator BridgeはWindows専用です。"))
@@ -5275,6 +5353,10 @@ def execute_headless_move(args: argparse.Namespace) -> str:
         screen=profile,
         inplace=bool(getattr(args, "inplace_move", False)),
     )
+    # 続けて届いた移動なら、前の移動で確かめて着いた位置を渡す（文字の読み直しを省く）
+    if chain is not None:
+        assist.known_start = chain.get("arrived")
+        chain["arrived"] = None
     try:
         return _execute_headless_move_keys(
             hwnd, plan, assist, interval_s, switch_delay_s, turn_delay_s, wrap_delay_s,
@@ -5282,6 +5364,8 @@ def execute_headless_move(args: argparse.Namespace) -> str:
         )
     finally:
         assist.close()
+        if chain is not None:
+            chain["arrived"] = assist.arrived
 
 
 class PositionCheckError(RuntimeError):
@@ -5336,6 +5420,10 @@ def _execute_headless_move_keys(
     inplace_moves: list[tuple[str, int]] | None = None
     if assist.inplace:
         inplace_start, inplace_moves = decide_inplace_route(assist, _plain_sleep)
+        if inplace_start.status == "stop":
+            # マイデザインの画面だと確かめられない：開き直しの ESC → RET も含め、キーは 1 つも送らない
+            bridge_log("route: stopped (" + inplace_start.reason.replace("\n", " ") + ")")
+            raise PositionCheckError(inplace_start.reason)
         if inplace_moves is None:
             bridge_log("route: reopen (inplace not used: " + inplace_start.reason + ")")
 
@@ -5343,7 +5431,7 @@ def _execute_headless_move_keys(
     if inplace_moves is not None:
         bridge_log(f"route: inplace from={inplace_start.current} to={inplace_start.expected} moves={inplace_moves}")
         done = send_moves(inplace_moves, press, _plain_sleep, interval_s, turn_delay_s, wrap_delay_s,
-                          wrap_press_number(inplace_start.current, inplace_moves)) or 0
+                          wrap_press_number(inplace_start.current, inplace_moves, len(assist.entries))) or 0
     else:
         if reset_origin:
             if not is_foreground_fh6_window(hwnd):
@@ -5471,13 +5559,16 @@ def pop_latest_ipc_move() -> argparse.Namespace | None:
 def run_headless_bridge(args: argparse.Namespace) -> None:
     """Organizer からの Bridge の動きを直に行い、その後、移動の間に届いた依頼を処理する。"""
     current = args
+    # 移動の間に届いた次の移動へ、着いた位置を引き継ぐ（その場から移動するときの読み直しを省く）
+    chain: dict = {}
     while current is not None:
         try:
-            execute_headless_move(current)
+            execute_headless_move(current, chain)
         except PositionCheckError as exc:
             play_alert_sound()
             show_bridge_error(str(exc), title=_("FH6での位置の確認"))
         except Exception as exc:
+            chain["arrived"] = None
             show_bridge_error(_("FH6への移動を実行できませんでした。\n\n{0}").format(exc))
         # 少し待って、ほぼ同時にブラウザーから起動した物が、依頼を書き終えられるようにする。
         time.sleep(0.18)
