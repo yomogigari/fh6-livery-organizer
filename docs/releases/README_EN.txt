@@ -268,6 +268,8 @@ responsibility and check the game's terms of use.
   to clear the selection when nothing is open
 - "In use on a car" marks for liveries applied to your current cars, with
   in-use / not-in-use filters
+- Liveries bought at the auction house are listed too ("Auction" mark, with
+  "Auction only" / "My Designs only" filters)
 - "Selected -> Save copies" keeps copies of selected liveries outside the save
   data (still viewable in the Viewer after deleting them in FH6)
 - A notice in the Organizer window when liveries were added or deleted after
@@ -621,6 +623,24 @@ LocalCache\Local\LocalStorage_Cache\CacheThumbnails\.manifest).
 - Without that list (for example, before FH6 has been started), no mark is
   shown and the filters are unavailable.
 - Marking an in-use livery as a delete candidate asks for confirmation.
+
+
+■ Liveries bought at the auction house
+
+Liveries bought at the auction house (SoulBoundLivery_* folders in the save
+data) are listed in the report too. The card shows an "Auction" mark at the
+upper left instead of the FH6 move numbers, and the "Auction only" / "My
+Designs only" filters separate them.
+- They are not listed in My Designs, so they have no FH6 position and Navigator
+  Bridge cannot move to them. They do not appear in the "FH6 My Designs order"
+  view or in "Deleted in FH6 (temporary)".
+- The save data has no creator or title for them, so the creator is "—" and the
+  title is "Forza SoulBoundLivery". They are not used in Creator links or the
+  updated-version marks.
+- Their thumbnails come from the image table of the car thumbnail list above
+  (read only). Without an entry there, no image is shown.
+- They are included in similar candidates, the in-use mark, and 3D preview, but
+  not in "Selected -> Save copies".
 
 
 ■ Demo

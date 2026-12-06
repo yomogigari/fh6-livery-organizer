@@ -253,6 +253,7 @@ STRINGS.update({
     "progress.applied.complete": "車に使用中のペイント: {applied}件 / 未使用 {not_found}件 / 不明 {unknown}件",
     "progress.livery.parse": "ペイントフォルダー解析: {current:,}/{total:,}件",
     "progress.livery.complete": "ペイント探索完了: {folders:,} folders → {paints:,}件のペイント / {vehicles:,}車種 / 完全一致再DL {duplicates:,}件を別表示",
+    "progress.livery.auction": "うちオークションで買ったペイント: {count:,}件（縮小画像あり {thumbnails:,}件）",
 })
 
 

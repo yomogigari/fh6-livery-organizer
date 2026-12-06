@@ -236,6 +236,7 @@ STRINGS.update({
     "progress.applied.complete": "Paints in use on your cars: {applied} / not in use {not_found} / unknown {unknown}",
     "progress.livery.parse": "Parsing paint folders: {current:,}/{total:,}",
     "progress.livery.complete": "Paint scan complete: {folders:,} folders → {paints:,} paints / {vehicles:,} vehicles / {duplicates:,} exact re-download duplicates shown separately",
+    "progress.livery.auction": "Of these, paints bought at the auction house: {count:,} (with thumbnail: {thumbnails:,})",
 })
 
 
@@ -737,6 +738,13 @@ REPORT_TEXT = {
     "：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果の知らせを確かめてから、FH6 で消してください。": ": copies the selected paints outside the save data (the save data is only read). After deleting them in FH6, you can still view them: in the Livery Viewer for FH6 settings window, open Choose a paint and select Saved copies. They cannot be put back into the game. Check the result message before deleting anything in FH6.",
     "車に未使用のみ": "Not in use only",
     "今の車に貼ってあるペイントだけを表示": "Show only paints applied to your current cars",
+    "オークション": "Auction",
+    "：オークションで買ったペイント（保存データの SoulBoundLivery_*）の印です。カードの左上に、FH6移動の番号の代わりに出します。マイデザインには並ばないため、FH6での位置は無く、Navigator Bridge で移動できません。作成者・題名は保存データに無いため「—」と「Forza SoulBoundLivery」になります。縮小画像は、FH6 がこのパソコンに作る縮小画像の一覧から引きます（一覧に無いときは画像なし）。類似候補・車に使用中・3D表示の対象になりますが、「選択→控えを残す」には入りません。": ": marks paints bought at the auction house (SoulBoundLivery_* in the save data). It is shown at the upper left of the card instead of the FH6 move numbers. These paints are not listed in My Designs, so they have no FH6 position and Navigator Bridge cannot move to them. The save data has no creator or title for them, so they show \"—\" and \"Forza SoulBoundLivery\". The thumbnail is taken from the thumbnail list FH6 keeps on this PC (no image when it is not in that list). They are included in similar candidates, In use on a car, and 3D preview, but not in \"Selected → Save copies\".",
+    "オークションのみ": "Auction only",
+    "マイデザインのみ": "My Designs only",
+    "オークションで買ったペイントだけを表示": "Show only paints bought at the auction house",
+    "マイデザインのペイント（オークションで買った物を除く）だけを表示": "Show only paints in My Designs (excluding paints bought at the auction house)",
+    "オークションで買ったペイントです。マイデザインには並ばないため、FH6での位置は無く、Navigator Bridge で移動できません": "A paint bought at the auction house. It is not listed in My Designs, so it has no FH6 position and Navigator Bridge cannot move to it",
     "今の車に貼っていないペイントだけを表示": "Show only paints not applied to any of your current cars",
     "このペイントは、今の車に貼ってあります（レポートを作った時点）": "This paint is applied to one of your cars (as of when the report was generated)",
     "：今の車に貼ってあるペイントの印です。FH6 がこのパソコンに作る、車の縮小画像の一覧から調べます（読むだけです）。レポートを作った時点の状態なので、貼り替えた後はレポートを作り直してください。一覧が無いときは印を付けず、絞り込みも使えません。": ": marks paints applied to your current cars. It is read (never changed) from the car thumbnail list that FH6 keeps on this PC. It shows the state when the report was generated, so regenerate the report after changing a paint. Without that list, no mark is shown and the filters are unavailable.",
@@ -1521,6 +1529,9 @@ REPORT_DYNAMIC_RULES_JS = r'''
       [/^車に使用中のみ \((\d+)件\)$/, "In use on a car only ($1 items)"],
       [/^選択解除 \((\d+)件\)$/, "Clear selection ($1)"],
       [/^車に未使用のみ \((\d+)件\)$/, "Not in use only ($1 items)"],
+      [/^オークションのみ \((\d+)件\)$/, "Auction only ($1 items)"],
+      [/^マイデザインのみ \((\d+)件\)$/, "My Designs only ($1 items)"],
+      [/^オークションで買ったペイント (\d+)件は、控えに入れません。$/, "$1 paints bought at the auction house are not included in the copies."],
       [/^車に使用中のペイントが (\d+)件あります。削除候補にしますか？$/, "Paints in use on your cars: $1. Mark as delete candidates?"],
       [/^表示中の古い版(\d+)件→削除候補$/, "Visible older versions ($1) → Delete candidates"],
       [/^同じ作成者の新しい版があります（(.+)に取得）$/, "A newer version by the same creator exists (acquired $1)"],

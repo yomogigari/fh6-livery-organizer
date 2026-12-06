@@ -74,6 +74,7 @@ import sys
 import threading
 import traceback
 import unicodedata
+import uuid
 import webbrowser
 import zlib
 import zipfile
@@ -1197,7 +1198,21 @@ def position_child_window(win, parent, width: int, height: int) -> None:
         win.geometry(f"{width}x{height}+80+60")
 
 LIVERY_DIR_RE = re.compile(r"^Livery_(\d{4})_(\d{14})$", re.IGNORECASE)
+# オークションで買ったペイント。中身（header・C_livery）は Livery_* と同じ形で、bigThumb.webp は無い。
+# マイデザインには並ばないので、マイデザインの位置（Bridge の移動）は持たない。
+AUCTION_LIVERY_DIR_RE = re.compile(r"^SoulBoundLivery_(\d{4})_(\d{14})$", re.IGNORECASE)
+SOURCE_KIND_OWN = "own"
+SOURCE_KIND_AUCTION = "auction"
 CONTAINERS_ROOT_NAME = "ContainersRoot"
+
+
+def match_livery_dir_name(name: str) -> tuple[Optional[re.Match], str]:
+    """ペイントのフォルダー名なら、(一致, 出どころ) を返します。出どころは own（マイデザイン）か auction です。"""
+    match = LIVERY_DIR_RE.match(name)
+    if match:
+        return match, SOURCE_KIND_OWN
+    match = AUCTION_LIVERY_DIR_RE.match(name)
+    return match, (SOURCE_KIND_AUCTION if match else "")
 
 
 @dataclass
@@ -1277,6 +1292,9 @@ class LiveryRecord:
     # 結び付けていない作成者は、代表名が creator と同じで、一覧は空です。
     creator_representative: str = ""
     creator_aliases: list[str] = field(default_factory=list)
+
+    # 出どころ。own はマイデザインのペイント（Livery_*）、auction はオークションで買ったペイント（SoulBoundLivery_*）。
+    source_kind: str = SOURCE_KIND_OWN
 
 
 def localized_authorship_audit_display(audit: Optional[dict[str, object]]) -> str:
@@ -2910,6 +2928,81 @@ def read_applied_tokens(path: Path) -> set[str]:
     return {match[1] for match in map(THUMBNAIL_CACHE_NAME_RE.match, names) if match}
 
 
+def read_thumbnail_images(path: Path) -> dict[str, Path]:
+    """一覧の画像の表から、ペイントの識別番号（26 文字）→ 縮小画像のファイル（同じフォルダーの <GUID>.webp）を返します。
+
+    画像の表の 1 行は「名前」と「16 バイトの GUID」です。GUID は Windows の並び（bytes_le）で、
+    ファイル名はその GUID の文字列です。知らない形のときは ValueError です。読むだけです。
+    """
+    data = path.read_bytes()
+    position = 0
+
+    def number() -> int:
+        nonlocal position
+        if position + 4 > len(data):
+            raise ValueError("thumbnail manifest: truncated")
+        position += 4
+        return int.from_bytes(data[position - 4:position], "little")
+
+    if number() != 2:
+        raise ValueError("thumbnail manifest: unknown version")
+    found: dict[str, Path] = {}
+    for _ in range(number()):
+        size = number()
+        if size > 512 or position + size + 16 > len(data):
+            raise ValueError("thumbnail manifest: bad image row")
+        name = data[position:position + size].decode("utf-8")
+        position += size
+        guid = data[position:position + 16]
+        position += 16
+        match = THUMBNAIL_CACHE_NAME_RE.match(name)
+        if match:
+            # 同じペイントの行が何度かあるときは、後の行（新しい物）を使う
+            found[match[1]] = path.parent / f"{uuid.UUID(bytes_le=guid)}.webp"
+    return found
+
+
+def attach_auction_thumbnails(
+    records: list[LiveryRecord],
+    manifests: Optional[list[Path]] = None,
+) -> int:
+    """オークションで買ったペイント（bigThumb.webp が無い）に、FH6 の縮小画像の一覧から画像を付けます。
+
+    識別番号は header の末尾 16 バイトです（車に使用中の見分けと同じ）。付けた件数を返します。
+    指紋（fingerprint）は変えません（レポートの整理状態の鍵を保つため）。
+    """
+    wanted = [record for record in records if record.source_kind == SOURCE_KIND_AUCTION and not record.image_path]
+    if not wanted:
+        return 0
+    attached = 0
+    for path in thumbnail_manifest_paths() if manifests is None else manifests:
+        try:
+            images = read_thumbnail_images(path)
+        except (OSError, ValueError):
+            continue
+        for record in wanted:
+            if record.image_path or not record.header_path:
+                continue
+            try:
+                reference = Path(record.header_path).read_bytes()[-16:]
+            except OSError:
+                continue
+            if len(reference) != 16:
+                continue
+            image = images.get(livery_token(reference))
+            try:
+                data = image.read_bytes() if image is not None and image.is_file() else b""
+            except OSError:
+                data = b""
+            if not data:
+                continue
+            record.image_path = normpath(image)
+            record.image_size = len(data)
+            record.image_sha256_16 = hashlib.sha256(data).hexdigest()[:16]
+            attached += 1
+    return attached
+
+
 def mark_applied_liveries(
     records: list[LiveryRecord],
     progress: Optional[Callable[[str], None]] = None,
@@ -3659,7 +3752,7 @@ def find_livery_dirs(root: Path) -> Iterable[Path]:
     for dirpath, dirnames, _ in os.walk(root):
         # 探索中の除外処理で一覧が変化するため、名前一覧をコピーしてから処理します。
         for name in list(dirnames):
-            if LIVERY_DIR_RE.match(name):
+            if match_livery_dir_name(name)[0]:
                 yield Path(dirpath) / name
                 # Liveryディレクトリ内部へ降りる必要はありません。
                 try:
@@ -4009,7 +4102,7 @@ def _livery_dir_parts(livery_dir: Path, header_path: Path, c_livery_path: Path, 
 
 def _parse_livery_dir(root: Path, livery_dir: Path) -> Optional[LiveryRecord]:
     """1つのLiveryフォルダーを独立して解析します。並列workerから呼び出せる純粋な単位です。"""
-    m = LIVERY_DIR_RE.match(livery_dir.name)
+    m, source_kind = match_livery_dir_name(livery_dir.name)
     if not m:
         return None
 
@@ -4090,6 +4183,7 @@ def _parse_livery_dir(root: Path, livery_dir: Path) -> Optional[LiveryRecord]:
         parse_warnings=warnings,
         authorship_audit=authorship_audit,
         content_signature=content_signature,
+        source_kind=source_kind,
     )
 
 
@@ -4170,6 +4264,7 @@ def _scan_liveries_unlocked(
     fh6_instances = [
         r for r in raw_records
         if (r.snapshot_name == preferred_snapshot if preferred_snapshot else True)
+        and r.source_kind != SOURCE_KIND_AUCTION
     ]
     fh6_instances.sort(
         key=lambda r: (r.car_id, r.timestamp_raw, r.fingerprint, r.livery_id)
@@ -4227,6 +4322,7 @@ def _scan_liveries_unlocked(
     records.sort(
         key=lambda r: (r.car_id, r.timestamp_raw, r.fingerprint, r.livery_id)
     )
+    auction_thumbnails = attach_auction_thumbnails(records)
 
     fh6_fingerprint_counts: dict[str, int] = {}
     for record in fh6_instances:
@@ -4253,6 +4349,9 @@ def _scan_liveries_unlocked(
         "fh6_exact_duplicate_groups": exact_redownload_groups,
         "fh6_exact_duplicate_cards": exact_redownload_cards,
         "fh6_exact_duplicate_instances": exact_redownload_instances,
+        # オークションで買ったペイント（SoulBoundLivery_*）の件数と、縮小画像を一覧から付けられた件数
+        "auction_liveries": sum(r.source_kind == SOURCE_KIND_AUCTION for r in records),
+        "auction_with_thumbnail": auction_thumbnails,
     }
 
     if progress:
@@ -4263,6 +4362,12 @@ def _scan_liveries_unlocked(
             vehicles=stats["unique_car_ids"],
             duplicates=stats["fh6_exact_duplicate_instances"],
         ))
+        if stats["auction_liveries"]:
+            progress(tr(
+                "progress.livery.auction",
+                count=stats["auction_liveries"],
+                thumbnails=stats["auction_with_thumbnail"],
+            ))
     return records, fh6_instances, stats
 
 
@@ -5687,8 +5792,9 @@ def write_report(
 
     # FH6「マイデザイン」画面と同じ固定順（Car ID昇順 → 同一Car ID内は取得日時昇順）で
     # 各ペイントの絶対位置を保持します。絞り込み中も番号は詰め直さず、FH6画面との照合位置を維持します。
+    # オークションで買ったペイントはマイデザインに並ばないので、番号を付けません（Bridge の移動の対象にもしない）。
     my_design_order = sorted(
-        records,
+        (r for r in records if r.source_kind != SOURCE_KIND_AUCTION),
         key=lambda r: (r.car_id, r.timestamp_raw, r.fingerprint, r.livery_id),
     )
     my_design_index_by_key = {
@@ -5910,6 +6016,22 @@ def write_report(
                 f"#{fh6_my_design_column:0{fh6_my_design_column_width}d}{fh6_my_design_row}"
                 if fh6_my_design_column else "#---"
             )
+            is_auction = r.source_kind == SOURCE_KIND_AUCTION
+            if is_auction:
+                move_target_html = (
+                    '<span class="pill auction-badge" title="オークションで買ったペイントです。'
+                    'マイデザインには並ばないため、FH6での位置は無く、Navigator Bridge で移動できません">オークション</span>'
+                )
+            else:
+                move_target_html = (
+                    '<span class="fh6-move-target-group" role="group" aria-label="FH6移動位置">\n'
+                    '        <span class="fh6-move-target-caption">FH6移動:</span>\n'
+                    '        <button class="pill my-design-index fh6-move-target-trigger" type="button" '
+                    f'title="クリックしてFH6移動対象に設定">{my_design_index_label}</button>\n'
+                    '        <button class="pill fh6-my-design-position fh6-move-target-trigger" type="button" '
+                    f'title="クリックしてFH6移動対象に設定">{fh6_my_design_position_label}</button>\n'
+                    '      </span>'
+                )
             vinyl_level = (
                 "extreme" if (r.vinyl_count or 0) >= 10000 else
                 "high" if (r.vinyl_count or 0) >= 5000 else
@@ -5994,16 +6116,13 @@ def write_report(
          data-preview-index="{preview_index.get(record_key, "")}"
          data-is-new="0"
          data-tags=""
-         data-applied="{html.escape(r.applied_state)}">
+         data-applied="{html.escape(r.applied_state)}"
+         data-source="{html.escape(r.source_kind)}">
   {image_html}
   <div class="body">
     <div class="topline">
       <label class="select-box compact-optional-selection" title="一括操作の対象"><input class="card-select" type="checkbox"></label>
-      <span class="fh6-move-target-group" role="group" aria-label="FH6移動位置">
-        <span class="fh6-move-target-caption">FH6移動:</span>
-        <button class="pill my-design-index fh6-move-target-trigger" type="button" title="クリックしてFH6移動対象に設定">{my_design_index_label}</button>
-        <button class="pill fh6-my-design-position fh6-move-target-trigger" type="button" title="クリックしてFH6移動対象に設定">{fh6_my_design_position_label}</button>
-      </span>
+      {move_target_html}
       <span class="fh6-secondary-badges">
         <span class="pill new-badge hidden">新規</span>
         {preview_link_html}
@@ -10063,6 +10182,12 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-normal-upload-date-row {
   border-color:#c94b4b;
   background:color-mix(in srgb, #c94b4b 22%, Canvas);
 }}
+/* オークションで買ったペイント。マイデザインの位置（FH6移動）の代わりに出す */
+.pill.auction-badge {{
+  border-color:color-mix(in srgb, #7c3aed 55%, transparent);
+  background:color-mix(in srgb, #7c3aed 14%, Canvas);
+  font-weight:750;
+}}
 /* 更新版（同じ作成者が出し直したペイント）。古い版は灰色、最新は緑 */
 .pill.update-older {{
   border-color:color-mix(in srgb, #64748b 55%, transparent);
@@ -12231,6 +12356,8 @@ body.dark-theme .creator-color-palette {{
           <button id="updateOnly" type="button" title="同じ作成者が出し直したペイント（同じ題名か中身が近く、同じ車種）の組だけを表示">更新版の組のみ</button>
           <button id="appliedOnly" type="button" title="今の車に貼ってあるペイントだけを表示">車に使用中のみ</button>
           <button id="unappliedOnly" type="button" title="今の車に貼っていないペイントだけを表示">車に未使用のみ</button>
+          <button id="auctionOnly" type="button" title="オークションで買ったペイントだけを表示">オークションのみ</button>
+          <button id="ownOnly" type="button" title="マイデザインのペイント（オークションで買った物を除く）だけを表示">マイデザインのみ</button>
           <button id="favoriteOnly" type="button">お気に入りのみ</button>
           <button id="reviewOnly" type="button">後で確認のみ</button>
         </div>
@@ -12882,6 +13009,9 @@ body.dark-theme .creator-color-palette {{
         </p>
         <p>
           <b>車に使用中</b>：今の車に貼ってあるペイントの印です。FH6 がこのパソコンに作る、車の縮小画像の一覧から調べます（読むだけです）。レポートを作った時点の状態なので、貼り替えた後はレポートを作り直してください。一覧が無いときは印を付けず、絞り込みも使えません。
+        </p>
+        <p>
+          <b>オークション</b>：オークションで買ったペイント（保存データの SoulBoundLivery_*）の印です。カードの左上に、FH6移動の番号の代わりに出します。マイデザインには並ばないため、FH6での位置は無く、Navigator Bridge で移動できません。作成者・題名は保存データに無いため「—」と「Forza SoulBoundLivery」になります。縮小画像は、FH6 がこのパソコンに作る縮小画像の一覧から引きます（一覧に無いときは画像なし）。類似候補・車に使用中・3D表示の対象になりますが、「選択→控えを残す」には入りません。
         </p>
       </section>
 
@@ -13542,6 +13672,9 @@ const CREATOR_COLOR_DEFS = Object.freeze({{
 }});
 const cards = [...document.querySelectorAll(".card")];
 const appliedStateKnown = cards.some(card => card.dataset.applied !== "unknown");
+// オークションで買ったペイント（マイデザインに並ばない。FH6での位置・Bridge の移動は無い）
+const hasAuctionCards = cards.some(card => card.dataset.source === "auction");
+const ownCards = cards.filter(card => card.dataset.source !== "auction");
 
 function sanitizeCreatorColorMap(value) {{
   const result = {{}};
@@ -13690,6 +13823,7 @@ let similarKindMode = "all";
 let exactDuplicateOnlyMode = false;
 let updateOnlyMode = false;
 let appliedMode = "all";  // all・applied（車に使用中）・not_found（車に未使用）
+let sourceMode = "all";  // all・auction（オークションで買った物）・own（マイデザイン）
 const SIMILAR_KIND_LABELS = Object.freeze({{
   all:"すべて",
   image:"画像一致",
@@ -13901,6 +14035,7 @@ function clearCriteriaForVehicleFocus() {{
   exactDuplicateOnlyMode = false;
   updateOnlyMode = false;
   appliedMode = "all";
+  sourceMode = "all";
   newOnlyMode = false;
   favoriteOnlyMode = false;
   reviewOnlyMode = false;
@@ -14635,10 +14770,10 @@ function restoreFh6SnapshotPositionLabel(card) {{
   const slotLabel = card.querySelector(".my-design-index");
   const positionLabel = card.querySelector(".fh6-my-design-position");
   if (originalSlot > 0) {{
-    const slotWidth = Math.max(3, String(Math.max(1, cards.length)).length);
+    const slotWidth = Math.max(3, String(Math.max(1, ownCards.length)).length);
     const column = Math.ceil(originalSlot / 2);
     const row = originalSlot % 2 === 1 ? "U" : "D";
-    const columnWidth = Math.max(3, String(Math.max(1, Math.ceil(cards.length / 2))).length);
+    const columnWidth = Math.max(3, String(Math.max(1, Math.ceil(ownCards.length / 2))).length);
     if (slotLabel) slotLabel.textContent = `#${{String(originalSlot).padStart(slotWidth, "0")}}`;
     if (positionLabel) positionLabel.textContent = `#${{String(column).padStart(columnWidth, "0")}}${{row}}`;
   }}
@@ -16081,6 +16216,8 @@ function applySort() {{
       if (!grid) return;
       const orderedCards = groupCards(group).sort((a, b) => {{
         if (mode === "my-designs") {{
+          const sourceResult = Number(a.dataset.source === "auction") - Number(b.dataset.source === "auction");
+          if (sourceResult !== 0) return sourceResult;
           const timestampResult = String(a.dataset.timestamp || "").localeCompare(String(b.dataset.timestamp || ""));
           if (timestampResult !== 0) return timestampResult;
           return String(a.dataset.key || "").localeCompare(String(b.dataset.key || ""));
@@ -16568,7 +16705,13 @@ function keepSelectedCopies() {{
     alert("このレポートでは控えを残せません（FH6本体のインストール先を確認できたレポートで使えます）。");
     return;
   }}
-  const indexes = selectedCardsForBulk("控えを残す").map(card => card.dataset.previewIndex).filter(value => value !== "").map(Number);
+  const chosenCards = selectedCardsForBulk("控えを残す");
+  const auctionCount = chosenCards.filter(card => card.dataset.source === "auction").length;
+  if (auctionCount) {{
+    alert(`オークションで買ったペイント ${{auctionCount}}件は、控えに入れません。`);
+  }}
+  const indexes = chosenCards.filter(card => card.dataset.source !== "auction")
+    .map(card => card.dataset.previewIndex).filter(value => value !== "").map(Number);
   if (!indexes.length) return;
   const bytes = new Uint8Array(Math.floor(Math.max(...indexes) / 8) + 1);
   indexes.forEach(index => {{ bytes[index >> 3] |= 1 << (index & 7); }});
@@ -16775,6 +16918,7 @@ function buildCardCriteriaContext(overrides = {{}}) {{
     exactDuplicateOnly: Boolean(pick("exactDuplicateOnly", exactDuplicateOnlyMode)),
     updateOnly: Boolean(pick("updateOnly", updateOnlyMode)),
     applied: pick("applied", appliedMode),
+    source: pick("source", sourceMode),
     newOnly: Boolean(pick("newOnly", newOnlyMode)),
     favoriteOnly: Boolean(pick("favoriteOnly", favoriteOnlyMode)),
     reviewOnly: Boolean(pick("reviewOnly", reviewOnlyMode)),
@@ -16788,7 +16932,7 @@ function cardMatchesCriteria(card, overrides = {{}}, criteria = null) {{
   const {{
     parsedQuery, decisions, progressStates, vehicles, makes, years, creators, paintCountValues,
     vinylMin, vinylMax, tagValues, tagMode, similarOnly, similarKind, exactDuplicateOnly, updateOnly, applied,
-    newOnly, favoriteOnly, reviewOnly, selectedOnly
+    source, newOnly, favoriteOnly, reviewOnly, selectedOnly
   }} = ctx;
 
   const meta = loadCardMeta(card);
@@ -16849,6 +16993,7 @@ function cardMatchesCriteria(card, overrides = {{}}, criteria = null) {{
   if (exactDuplicateOnly && card.dataset.exactDuplicate !== "1") return false;
   if (updateOnly && !card.dataset.updateRole) return false;
   if (applied !== "all" && card.dataset.applied !== applied) return false;
+  if (source && source !== "all" && (card.dataset.source || "own") !== source) return false;
   if (newOnly && card.dataset.isNew !== "1") return false;
   if (favoriteOnly && !meta.favorite) return false;
   if (reviewOnly && !meta.reviewLater) return false;
@@ -17003,6 +17148,15 @@ function updateDynamicFilterCounts() {{
     button.disabled = !appliedStateKnown;
     button.classList.toggle("active", appliedMode === state);
     button.setAttribute("aria-pressed", appliedMode === state ? "true" : "false");
+  }});
+  const sourceCards = matchingCards({{source:"all"}});
+  [["auctionOnly", "auction", "オークションのみ"], ["ownOnly", "own", "マイデザインのみ"]].forEach(([id, state, label]) => {{
+    const button = document.getElementById(id);
+    if (!button) return;
+    button.textContent = `${{label}} (${{sourceCards.filter(c => (c.dataset.source || "own") === state).length}}件)`;
+    button.disabled = !hasAuctionCards;
+    button.classList.toggle("active", sourceMode === state);
+    button.setAttribute("aria-pressed", sourceMode === state ? "true" : "false");
   }});
   const olderButton = document.getElementById("bulkOlderVersions");
   if (olderButton) {{
@@ -17433,6 +17587,7 @@ document.getElementById("deleteReview").addEventListener("click", () => {{
   exactDuplicateOnlyMode = false;
   updateOnlyMode = false;
   appliedMode = "all";
+  sourceMode = "all";
   newOnlyMode = false;
   setFilterValues(tagFilter, []);
   document.getElementById("similarOnly").classList.remove("active");
@@ -17471,6 +17626,10 @@ function toggleExactDuplicateOnlyFilter() {{
 }}
 function toggleAppliedFilter(state) {{
   appliedMode = appliedMode === state ? "all" : state;
+  applyAndPersist();
+}}
+function toggleSourceFilter(state) {{
+  sourceMode = sourceMode === state ? "all" : state;
   applyAndPersist();
 }}
 function toggleUpdateOnlyFilter() {{
@@ -17519,6 +17678,8 @@ document.getElementById("exactDuplicateOnly")?.addEventListener("click", toggleE
 document.getElementById("updateOnly")?.addEventListener("click", toggleUpdateOnlyFilter);
 document.getElementById("appliedOnly")?.addEventListener("click", () => toggleAppliedFilter("applied"));
 document.getElementById("unappliedOnly")?.addEventListener("click", () => toggleAppliedFilter("not_found"));
+document.getElementById("auctionOnly")?.addEventListener("click", () => toggleSourceFilter("auction"));
+document.getElementById("ownOnly")?.addEventListener("click", () => toggleSourceFilter("own"));
 document.getElementById("bulkOlderVersions")?.addEventListener("click", markVisibleOlderVersionsForDelete);
 document.getElementById("exactDuplicateStatAction")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
 document.getElementById("newOnly").addEventListener("click", toggleNewOnlyFilter);
@@ -18481,8 +18642,9 @@ function collectReportDataIntegrity() {{
   }});
 
   const cardsWithImage = cards.filter(card => Boolean(card.querySelector("img.livery-image")));
+  // オークションで買ったペイントは、FH6 の縮小画像の一覧に無いことがあるので数えない
   const thumbnailMissingElements = cards
-    .filter(card => !card.querySelector("img.livery-image"))
+    .filter(card => !card.querySelector("img.livery-image") && card.dataset.source !== "auction")
     .map(card => String(card.dataset.key || card.dataset.car || "?"));
   const thumbnailMissingSources = cardsWithImage
     .filter(card => {{
@@ -18491,14 +18653,14 @@ function collectReportDataIntegrity() {{
     }})
     .map(card => String(card.dataset.key || card.dataset.car || "?"));
 
-  const myDesignIndexes = cards.map(card => Number(card.dataset.myDesignIndex || 0));
+  const myDesignIndexes = ownCards.map(card => Number(card.dataset.myDesignIndex || 0));
   const myDesignIndexSet = new Set(myDesignIndexes);
   const myDesignIndexIssues = [];
-  if (cards.length) {{
+  if (ownCards.length) {{
     if (myDesignIndexes.some(value => !Number.isInteger(value) || value < 1)) myDesignIndexIssues.push("無効な番号あり");
-    if (myDesignIndexSet.size !== cards.length) myDesignIndexIssues.push("番号重複あり");
-    if (Math.min(...myDesignIndexes) !== 1 || Math.max(...myDesignIndexes) !== cards.length) {{
-      myDesignIndexIssues.push(`範囲 ${{Math.min(...myDesignIndexes)}}〜${{Math.max(...myDesignIndexes)}} / 期待 1〜${{cards.length}}`);
+    if (myDesignIndexSet.size !== ownCards.length) myDesignIndexIssues.push("番号重複あり");
+    if (Math.min(...myDesignIndexes) !== 1 || Math.max(...myDesignIndexes) !== ownCards.length) {{
+      myDesignIndexIssues.push(`範囲 ${{Math.min(...myDesignIndexes)}}〜${{Math.max(...myDesignIndexes)}} / 期待 1〜${{ownCards.length}}`);
     }}
   }}
 
@@ -18537,8 +18699,8 @@ function collectReportDataIntegrity() {{
   if (!Array.isArray(FH6_MY_DESIGN_INSTANCES)) {{
     fh6SlotIssues.push("実スロット配列なし");
   }} else {{
-    if (FH6_MY_DESIGN_INSTANCES.length !== cards.length) {{
-      fh6SlotIssues.push(`実スロット ${{FH6_MY_DESIGN_INSTANCES.length}} / カード ${{cards.length}}`);
+    if (FH6_MY_DESIGN_INSTANCES.length !== ownCards.length) {{
+      fh6SlotIssues.push(`実スロット ${{FH6_MY_DESIGN_INSTANCES.length}} / カード ${{ownCards.length}}`);
     }}
     const positions = new Set();
     const cardByKey = new Map(cards.map(card => [String(card.dataset.key || ""), card]));
@@ -18804,8 +18966,8 @@ async function runSelfDiagnostics() {{
         "新規 + 消滅を同一画面で確認"],
       ["マイデザイン通し番号", cards.length > 0
         && integrity.myDesignIndexIssues.length === 0
-        && cards.every(card => Boolean(card.querySelector(".my-design-index"))),
-        `#001〜#${{String(cards.length).padStart(Math.max(3, String(cards.length).length), "0")}} / 不整合 ${{integrity.myDesignIndexIssues.length}}件`],
+        && ownCards.every(card => Boolean(card.querySelector(".my-design-index"))),
+        `#001〜#${{String(ownCards.length).padStart(Math.max(3, String(ownCards.length).length), "0")}} / 不整合 ${{integrity.myDesignIndexIssues.length}}件`],
       ["FH6表示日付", integrity.fh6DateIssues.length === 0,
         `DD/MM/YYYY / 不整合 ${{integrity.fh6DateIssues.length}}件`],
       ["再DL重複グループ整合", integrity.exactDuplicateIssues.length === 0,
@@ -19797,6 +19959,7 @@ document.getElementById("clearFilters").addEventListener("click", () => {{
   exactDuplicateOnlyMode = false;
   updateOnlyMode = false;
   appliedMode = "all";
+  sourceMode = "all";
   newOnlyMode = false;
   favoriteOnlyMode = false;
   reviewOnlyMode = false;
@@ -20571,6 +20734,7 @@ function currentUiState() {{
     exactDuplicateOnly: exactDuplicateOnlyMode,
     updateOnly: updateOnlyMode,
     applied: appliedMode,
+    source: sourceMode,
     newOnly: newOnlyMode,
     favoriteOnly: favoriteOnlyMode,
     reviewOnly: reviewOnlyMode,
@@ -20630,6 +20794,7 @@ function applyFilterState(state) {{
   exactDuplicateOnlyMode = Boolean(state.exactDuplicateOnly);
   updateOnlyMode = Boolean(state.updateOnly);
   appliedMode = appliedStateKnown && ["applied", "not_found"].includes(state.applied) ? state.applied : "all";
+  sourceMode = hasAuctionCards && ["auction", "own"].includes(state.source) ? state.source : "all";
   newOnlyMode = Boolean(state.newOnly);
   favoriteOnlyMode = Boolean(state.favoriteOnly);
   reviewOnlyMode = Boolean(state.reviewOnly);
@@ -20769,6 +20934,7 @@ function renderActiveFilterChips() {{
   if (exactDuplicateOnlyMode) add("再DL重複のみ", () => {{exactDuplicateOnlyMode=false;}});
   if (updateOnlyMode) add("更新版の組のみ", () => {{updateOnlyMode=false;}});
   if (appliedMode !== "all") add(appliedMode === "applied" ? "車に使用中のみ" : "車に未使用のみ", () => {{appliedMode="all";}});
+  if (sourceMode !== "all") add(sourceMode === "auction" ? "オークションのみ" : "マイデザインのみ", () => {{sourceMode="all";}});
   if (favoriteOnlyMode) add("お気に入りのみ", () => {{favoriteOnlyMode=false;}});
   if (reviewOnlyMode) add("後で確認のみ", () => {{reviewOnlyMode=false;}});
   if (selectedOnlyMode) add("選択中のみ", () => {{selectedOnlyMode=false;}});
@@ -20806,6 +20972,7 @@ function updateMobileFilterSummary() {{
   if (exactDuplicateOnlyMode) parts.push("再DL重複のみ");
   if (updateOnlyMode) parts.push("更新版の組のみ");
   if (appliedMode !== "all") parts.push(appliedMode === "applied" ? "車に使用中のみ" : "車に未使用のみ");
+  if (sourceMode !== "all") parts.push(sourceMode === "auction" ? "オークションのみ" : "マイデザインのみ");
   if (favoriteOnlyMode) parts.push("お気に入りのみ");
   if (reviewOnlyMode) parts.push("後で確認のみ");
   if (selectedOnlyMode) parts.push("選択中のみ");
