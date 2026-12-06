@@ -128,7 +128,9 @@ Navigator Bridge does not read the game's internal (in-memory) paint position or
 cursor position.
 
 It calculates a fixed input sequence from the Organizer target and sends that
-sequence at configured intervals.
+sequence at configured intervals (with the optional "Move from the current
+position" on, it calculates from the current position read on the screen; see
+"Move from the current position" below).
 
 To make moves accurate, while the two "Screen check" options in the Bridge
 window are on (both are on by default), Bridge captures only the leftmost column
@@ -144,8 +146,10 @@ of My Designs in the FH6 window (around the yellow selection frame).
     frame and compares them with the target design. If they differ, it resends
     Left / Right / Down for the difference. If the position still does not match
     after two attempts, Bridge stops and notifies you with a window and a sound.
-    It cannot go from the lower row back to the upper row (the Up key is never
-    sent), so it also stops in that case.
+    With "Move from the current position" off, it cannot go from the lower row
+    back to the upper row (the Up key is not sent), so it also stops in that
+    case. With it on, Bridge sends Up only when the frame is read on the lower
+    row, and may also use the left wrap from column #001 to the last column.
 
 Text is read with the recognition built into Windows, called through Windows
 PowerShell. The languages it can read are the ones installed in Windows
@@ -257,6 +261,47 @@ screen cannot be read, the reset is a fixed input sequence with the configured
 waits.
 
 
+■ Move from the current position (optional, off by default)
+
+With "Move from the current position (do not reopen My Designs)" on in the
+Bridge window, Bridge does not reopen My Designs for every move and moves from
+the current position instead. It is available only while "Screen check: confirm
+and fix the position after moving" is on (otherwise it cannot be selected).
+
+  1. Before moving, Bridge reads the title, creator, and date in the selection
+     frame (leftmost column) and finds the current position in the save-data
+     order.
+  2. It sends only the difference to the target.
+     - It picks the shorter direction for columns (Right, or Left with the wrap
+       from column #001 to the last column).
+     - It sends Up once only to move from the lower row to the upper row (only
+       when the frame is read on the lower row).
+     - The left wrap always goes along the upper row (from the lower row the
+       order is Up -> Left -> Down).
+  3. After arriving, it confirms and fixes the position as before (up to twice).
+
+Bridge goes back to the usual route (reopen and move from #001U when "Return to
+#001U" is on; otherwise assume the cursor is at #001U) when:
+  - the My Designs selection frame cannot be found on the FH6 screen (another
+    screen is open, the screen cannot be captured, and so on);
+  - the save data folder is not known, or the target is not in the save data;
+  - the text in the selection frame cannot be read;
+  - designs with the same title and date (re-downloaded copies and so on) are
+    next to each other, so the current position cannot be narrowed to one.
+If FH6 is not the foreground window, no key is sent, as before.
+
+The completion message tells which route was used ("Moved from the current
+position (from #xx)" or "Reopened and moved from #001U (not moved from the
+current position: ...)"). Moves from Organizer (no window) record
+route=inplace / reopen / origin in the diagnostic log (the IPC / log folder
+below).
+
+The assumption is the same as for moves counted from #001U: the save-data order
+must match the My Designs order in FH6 (mark designs deleted in FH6 as "Deleted
+in FH6 (temporary)" in Organizer). Moves in My Vinyl Groups do not use this setting and
+always reopen the screen and move from #1.
+
+
 ■ First-time Organizer integration
 
 1. Start Navigator Bridge by itself.
@@ -330,6 +375,7 @@ Extra wait after left wrap     400 ms
 Return to #001U                OFF
 Wait after Esc                 500 ms
 Wait after Return              1000 ms
+Move from the current position OFF
 
 PC/FH6 performance can require longer waits than the defaults.
 
@@ -345,6 +391,11 @@ Normal FH6 position movement can send only these three cursor keys:
 - Right
 - Down
 
+Only when "Move from the current position" is on and the FH6 selection frame is
+read on the lower row, Bridge also sends Up to move from the lower row to the
+upper row (at most once per move and once per resend). Moves counted from #001U
+never send Up.
+
 Only when Return to #001U is enabled, Bridge additionally sends this fixed
 pre-movement sequence:
 
@@ -352,8 +403,9 @@ pre-movement sequence:
 - Return once
 
 Organizer and the external URI cannot specify arbitrary key codes, arbitrary key
-names, or arbitrary key order. Up, character keys, function keys, and other keys
-are not available as normal movement commands.
+names, or arbitrary key order (the "Move from the current position" setting
+cannot be changed from the URI either). Up outside the case above, character
+keys, function keys, and other keys are not available as movement commands.
 
 Bridge selects a movement target only when:
 
@@ -361,7 +413,7 @@ Bridge selects a movement target only when:
 2. its owning process image is forzahorizon6.exe; and
 3. exactly one window satisfies both identity checks.
 
-Before every normal Left / Right / Down movement key, Bridge revalidates that the
+Before every Left / Right / Down / Up movement key, Bridge revalidates that the
 same target HWND is still foreground and still passes the title + process checks.
 If any check fails, the next movement key is not sent.
 

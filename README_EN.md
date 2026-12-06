@@ -157,7 +157,7 @@ Organizer can display a position such as:
 
 After selecting a move target, press `F` or use **Move to Selected Design in FH6**. Organizer passes the target position, current final real-slot number, and movement timing settings to Navigator Bridge.
 
-Bridge calculates the required Left / Right / Down cursor inputs from `#001U`, brings the FH6 window to the foreground, verifies the foreground state, and sends the fixed cursor-key sequence using the standard Windows input API.
+Bridge calculates the required Left / Right / Down cursor inputs from `#001U`, brings the FH6 window to the foreground, verifies the foreground state, and sends the fixed cursor-key sequence using the standard Windows input API. With the optional **Move from the current position** setting on (off by default), Bridge does not reopen My Designs and sends only the difference from the current position read on the screen (see below).
 
 There are two main uses:
 
@@ -200,7 +200,7 @@ None of Organizer, the Viewer, or Navigator Bridge has a network feature for sen
 
 Navigator Bridge does not modify the FH6 GameSave, game files, or game memory.
 
-The current Bridge accepts an FH6 target only when its title, after trimming outer spaces, **exactly matches `Forza Horizon 6`** and the owning process is **`forzahorizon6.exe`**. If more than one window satisfies both checks, Bridge stops instead of choosing one automatically. Before every normal Left / Right / Down movement key, Bridge revalidates that the same target HWND is still foreground, has the exact title, and belongs to the FH6 process; if any check fails, the next movement key is not sent.
+The current Bridge accepts an FH6 target only when its title, after trimming outer spaces, **exactly matches `Forza Horizon 6`** and the owning process is **`forzahorizon6.exe`**. If more than one window satisfies both checks, Bridge stops instead of choosing one automatically. Before every Left / Right / Down / Up movement key, Bridge revalidates that the same target HWND is still foreground, has the exact title, and belongs to the FH6 process; if any check fails, the next movement key is not sent.
 
 Normal position movement can send only:
 
@@ -208,7 +208,9 @@ Normal position movement can send only:
 - Right
 - Down
 
-If the optional **Return to #001U** setting is enabled, Bridge additionally sends one fixed `Esc` followed by one fixed `Return` before normal movement. Arbitrary key codes, key names, or key sequences cannot be supplied through Organizer or the external URI.
+Only when the optional **Move from the current position** setting is on and the FH6 selection frame is read on the lower row, Bridge also sends `Up` to move from the lower row to the upper row (at most once per move and once per resend). Moves counted from `#001U` never send `Up`.
+
+If the optional **Return to #001U** setting is enabled, Bridge additionally sends one fixed `Esc` followed by one fixed `Return` before normal movement. Arbitrary key codes, key names, or key sequences cannot be supplied through Organizer or the external URI (the Move from the current position setting cannot be changed from the URI either).
 
 Bridge does **not** automate:
 
@@ -383,7 +385,7 @@ FH6 save-data and game-asset structures are not controlled by this project. Game
 
 The 3D rendering of Livery Viewer for FH6 is an independent reproduction from the game files and does not exactly match the in-game appearance. It has not been verified to match the Xbox or PC game screen.
 
-Navigator Bridge does not read the cursor position from the game's memory. With “Screen check” on (the default; you can turn it off in the Bridge window), it captures only the leftmost column of My Designs in the FH6 window, waits for the selection frame after reopening My Designs, reads the title and date of the selected design with the text recognition built into Windows (through Windows PowerShell), and resends Left / Right / Down (up to twice) if the position is wrong. Captured images are not sent anywhere. If the screen cannot be captured or read, Bridge only sends keys at the set intervals; dropped key input can then leave the cursor at a different position. Adjust the timing settings when necessary and confirm the final state in FH6.
+Navigator Bridge does not read the cursor position from the game's memory. With “Screen check” on (the default; you can turn it off in the Bridge window), it captures only the leftmost column of My Designs in the FH6 window, waits for the selection frame after reopening My Designs, reads the title and date of the selected design with the text recognition built into Windows (through Windows PowerShell), and resends Left / Right / Down (up to twice) if the position is wrong. With **Move from the current position** on (off by default; available only while the position check is on), Bridge reads the title, creator, and date in the selection frame before moving, finds the current position, and sends only the difference without reopening My Designs. It picks the shorter direction for columns (Right, or Left with the wrap from column `#001` to the last column) and sends `Up` once only to move from the lower row to the upper row. When the current position cannot be read, designs with the same title sit next to each other, or the My Designs selection frame is not found, Bridge goes back to the usual route (reopen and move from `#001U`); the completion message tells which route was used. As before, the save-data order must match the order in FH6 (mark designs deleted in FH6 as “Deleted in FH6 (temporary)”). This setting is not used for My Vinyl Groups. Captured images are not sent anywhere. If the screen cannot be captured or read, Bridge only sends keys at the set intervals; dropped key input can then leave the cursor at a different position. Adjust the timing settings when necessary and confirm the final state in FH6.
 
 When the check after a move reads a creator on the tile (the current gamertag on the FH6 screen) that differs from the name in the save data, Bridge counts “save-data name → screen name” in `navigator-bridge-creator-sightings.json`, in the same folder as the navigation settings. Names that look like misread text (`I` and `1`, `O` and `0`, and so on) are not counted. Creator Links in the Organizer offers only pairs read at least twice as candidates and never links them automatically.
 

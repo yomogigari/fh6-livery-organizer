@@ -431,7 +431,7 @@ key sequences.
 Bridge accepts a target only when the title, after trimming outer spaces,
 exactly matches "Forza Horizon 6" and the owning process is forzahorizon6.exe.
 If multiple windows satisfy both checks, Bridge stops instead of selecting one.
-Before every normal Left / Right / Down movement key, it revalidates that the same
+Before every Left / Right / Down / Up movement key, it revalidates that the same
 HWND is foreground, has the exact title, and belongs to the FH6 process. If any
 check fails, the next movement key is not sent.
 
@@ -444,7 +444,12 @@ frame). After reopening My Designs it waits for the selection frame, and after
 moving it reads the title and date of the selected design, confirms the
 position, and resends Left / Right / Down (up to twice) if it is wrong. Text is
 read with the recognition built into Windows (through Windows PowerShell), and
-captured images are not sent anywhere. See NAVIGATOR-BRIDGE-README_EN.txt.
+captured images are not sent anywhere. With "Move from the current position"
+on in the Bridge window (off by default), Bridge finds the current position with
+the same reading before moving and sends only the difference without reopening
+My Designs (Up is sent once only to move from the lower row to the upper row; if
+the position cannot be read, it reopens and moves from #001U).
+See NAVIGATOR-BRIDGE-README_EN.txt.
 
 Bridge does not automate Load Design, paint selection, deletion, or confirmation.
 Final actions remain the user's responsibility in FH6.
