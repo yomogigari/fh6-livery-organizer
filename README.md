@@ -46,7 +46,7 @@ GameSaveから取得した情報をもとに、サムネイル付きのHTMLレ�
 
 ### 版の番号
 
-Organizer・Livery Viewer for FH6・Navigator Bridge for FH6 の3つは、そろって **v0.8.2** です（v0.5.0から、3つを同じ版の番号で公開しています）。同梱車両メタデータは v0.8.0 と同じ **2026-11更新 / 667車種 / package revision 4** です。
+Organizer・Livery Viewer for FH6・Navigator Bridge for FH6 の3つは、そろって **v0.8.2** です（v0.5.0から、3つを同じ版の番号で公開しています）。同梱車両メタデータは **2026-11更新 / 681車種 / package revision 5** です（2026年12月のFH6の更新で増えた14車種を足しました。v0.8.2 でも「車種データ更新確認」で取り込めます）。
 
 詳しい変更内容は [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) を参照してください。
 

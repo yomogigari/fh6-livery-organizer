@@ -40,14 +40,14 @@ class MonthPrecisionTests(unittest.TestCase):
     def test_bundled_metadata_accepts_month_precision(self) -> None:
         state = mod.inspect_local_metadata(METADATA)
         self.assertEqual(state["source_updated"], "2026-11")
-        self.assertEqual(state["package_revision"], 4)
-        self.assertEqual(state["record_count"], 667)
+        self.assertEqual(state["package_revision"], 5)
+        self.assertEqual(state["record_count"], 681)
 
     def test_current_manifest_accepts_month_precision(self) -> None:
         state = mod.validate_manifest_bytes(CURRENT_MANIFEST.read_bytes())
         self.assertEqual(state["source_updated"], "2026-11")
-        self.assertEqual(state["package_revision"], 4)
-        self.assertEqual(state["record_count"], 667)
+        self.assertEqual(state["package_revision"], 5)
+        self.assertEqual(state["record_count"], 681)
 
     def test_invalid_month_is_rejected(self) -> None:
         payload = json.loads(METADATA.read_text(encoding="utf-8"))

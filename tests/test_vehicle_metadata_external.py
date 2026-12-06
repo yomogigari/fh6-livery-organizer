@@ -11,8 +11,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 METADATA_PATH = REPO_ROOT / "src" / "organizer" / "fh6-vehicle-metadata.json"
 ORGANIZER_PATH = REPO_ROOT / "src" / "organizer" / "livery-organizer-for-fh6.py"
 
-EXPECTED_RECORD_COUNT = 667
-EXPECTED_MAPPING_SHA256 = "010a1dc08d6284af14e7f125f1e0fd45a36ec6b64886fab76f84637ce6c8bafd"
+EXPECTED_RECORD_COUNT = 681
+EXPECTED_MAPPING_SHA256 = "c471a9891776e84f45dcc8237c712bd8d4dbdc7d2f940a41c72b6a91bec5da69"
 EXPECTED_SOURCE_URL = 'https://forza.net/fh6cars'
 EXPECTED_SOURCE_UPDATED = '2026-11'
 
@@ -43,7 +43,7 @@ def test_vehicle_metadata_baseline_equivalence():
     payload = _payload()
     assert payload["schema_version"] == 1
     assert payload["dataset"] == "fh6-official-vehicle-metadata"
-    assert payload["package_revision"] == 4
+    assert payload["package_revision"] == 5
     assert payload["generated_from"] == "Vehicle DB Generator for FH6 0.6.3"
     assert payload["source"]["name"] == "Forza official car list"
     assert payload["source"]["url"] == EXPECTED_SOURCE_URL

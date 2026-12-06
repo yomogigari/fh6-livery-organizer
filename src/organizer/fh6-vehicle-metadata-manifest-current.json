@@ -4,12 +4,12 @@
   "metadata": {
     "dataset": "fh6-official-vehicle-metadata",
     "schema_version": 1,
-    "package_revision": 4,
+    "package_revision": 5,
     "source_updated": "2026-11",
-    "record_count": 667,
-    "records_sha256": "010a1dc08d6284af14e7f125f1e0fd45a36ec6b64886fab76f84637ce6c8bafd",
-    "file_sha256": "1037d2481418c0a53a9f927e54f5807517cb4770709e504f1e37863156bcc19e",
-    "file_size": 100694,
+    "record_count": 681,
+    "records_sha256": "c471a9891776e84f45dcc8237c712bd8d4dbdc7d2f940a41c72b6a91bec5da69",
+    "file_sha256": "608b416784ae50bc203ba7f974eb726053127a996683b013ad19a331ef908733",
+    "file_size": 102868,
     "generated_from": "Vehicle DB Generator for FH6 0.6.3",
     "curation": {
       "in_game_vehicle_name_overrides": {

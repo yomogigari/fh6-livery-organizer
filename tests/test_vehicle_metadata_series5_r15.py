@@ -31,17 +31,17 @@ def test_current_metadata_package_identity() -> None:
     metadata = _load(METADATA)
     manifest = _load(MANIFEST)
 
-    assert metadata["package_revision"] == 4
+    assert metadata["package_revision"] == 5
     assert metadata["source"]["updated"] == "2026-11"
     assert metadata["generated_from"] == "Vehicle DB Generator for FH6 0.6.3"
-    assert len(metadata["records"]) == 667
+    assert len(metadata["records"]) == 681
 
     manifest_metadata = manifest["metadata"]
-    assert manifest_metadata["package_revision"] == 4
+    assert manifest_metadata["package_revision"] == 5
     assert manifest_metadata["source_updated"] == "2026-11"
-    assert manifest_metadata["record_count"] == 667
+    assert manifest_metadata["record_count"] == 681
     assert manifest_metadata["records_sha256"] == (
-        "010a1dc08d6284af14e7f125f1e0fd45a36ec6b64886fab76f84637ce6c8bafd"
+        "c471a9891776e84f45dcc8237c712bd8d4dbdc7d2f940a41c72b6a91bec5da69"
     )
 
 

@@ -46,7 +46,7 @@ This repository and the release package contain three tools:
 
 ### Version number
 
-Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.8.2** (since v0.5.0, the three tools share the same version number). The bundled vehicle metadata is the same as in v0.8.0: **2026-11 update / 667 vehicles / package revision 4**.
+Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.8.2** (since v0.5.0, the three tools share the same version number). The bundled vehicle metadata is the **2026-11 update / 681 vehicles / package revision 5** (adds the 14 cars from the December 2026 FH6 update; v0.8.2 can also get it with "Check vehicle data update").
 
 See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the detailed change history.
 

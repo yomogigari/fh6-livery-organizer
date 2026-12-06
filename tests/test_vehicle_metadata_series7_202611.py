@@ -1,4 +1,4 @@
-"""November 2026 FH6 Series 7 car metadata, revision 4 and legacy-contract regression."""
+"""November 2026 FH6 Series 7 car metadata, revision 5 and legacy-contract regression."""
 from __future__ import annotations
 
 import hashlib
@@ -27,11 +27,11 @@ EXPECTED = {
 
 
 class FH6Series7MetadataTests(unittest.TestCase):
-    def test_package_contract_and_667_rows(self) -> None:
+    def test_package_contract_and_681_rows(self) -> None:
         m, f = json.loads(METADATA.read_text('utf-8')), json.loads(MANIFEST.read_text('utf-8'))
-        self.assertEqual((m['package_revision'], m['source']['updated']), (4, '2026-11'))
-        self.assertEqual((len(m['records']), f['metadata']['record_count']), (667, 667))
-        self.assertEqual((f['metadata']['package_revision'], f['metadata']['source_updated']), (4, '2026-11'))
+        self.assertEqual((m['package_revision'], m['source']['updated']), (5, '2026-11'))
+        self.assertEqual((len(m['records']), f['metadata']['record_count']), (681, 681))
+        self.assertEqual((f['metadata']['package_revision'], f['metadata']['source_updated']), (5, '2026-11'))
         self.assertEqual(f['metadata']['file_sha256'], hashlib.sha256(METADATA.read_bytes()).hexdigest())
         self.assertEqual(f['metadata']['file_size'], METADATA.stat().st_size)
         self.assertEqual(f['metadata']['curation'], m['curation'])
@@ -48,7 +48,7 @@ class FH6Series7MetadataTests(unittest.TestCase):
             'year': 1990, 'make': 'Eunos', 'model': 'Cosmo', 'display_name': '1990 Eunos Cosmo'})
         self.assertEqual(records['2487']['model'], 'S660 Alpha')
         self.assertEqual(records['3735']['display_name'], '2022 Subaru BRZS')
-        self.assertEqual(len(set(records)), 667)
+        self.assertEqual(len(set(records)), 681)
 
     def test_rev2_legacy_files_still_pinned(self) -> None:
         old = json.loads(OLD_META.read_text('utf-8'))

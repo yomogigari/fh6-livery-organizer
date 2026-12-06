@@ -42,8 +42,8 @@ The release ZIP contains only the EXEs and the files they need to run. The Pytho
 version (python folder) is not included. The source code is published in the
 GitHub repository.
 
-The bundled vehicle metadata is the same as in v0.8.0: the 2026-11 update with
-667 vehicles and metadata package revision 4. See the bundled CHANGELOG.md
+The bundled vehicle metadata is the 2026-11 update with 681 vehicles and metadata
+package revision 5 (adds the 14 cars from the December 2026 FH6 update). See the bundled CHANGELOG.md
 (Japanese) for the detailed change history.
 
 

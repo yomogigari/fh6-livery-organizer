@@ -31,16 +31,16 @@ class Series6OctoberMetadataTests(unittest.TestCase):
     def test_current_package_identity_and_rows(self) -> None:
         metadata = json.loads(METADATA.read_text(encoding="utf-8"))
         manifest = json.loads(CURRENT_MANIFEST.read_text(encoding="utf-8"))
-        self.assertEqual(metadata["package_revision"], 4)
+        self.assertEqual(metadata["package_revision"], 5)
         self.assertEqual(metadata["source"]["updated"], "2026-11")
         self.assertEqual(metadata["generated_from"], "Vehicle DB Generator for FH6 0.6.3")
-        self.assertEqual(len(metadata["records"]), 667)
-        self.assertEqual(manifest["metadata"]["package_revision"], 4)
+        self.assertEqual(len(metadata["records"]), 681)
+        self.assertEqual(manifest["metadata"]["package_revision"], 5)
         self.assertEqual(manifest["metadata"]["source_updated"], "2026-11")
-        self.assertEqual(manifest["metadata"]["record_count"], 667)
+        self.assertEqual(manifest["metadata"]["record_count"], 681)
         self.assertEqual(
             manifest["metadata"]["records_sha256"],
-            "010a1dc08d6284af14e7f125f1e0fd45a36ec6b64886fab76f84637ce6c8bafd",
+            "c471a9891776e84f45dcc8237c712bd8d4dbdc7d2f940a41c72b6a91bec5da69",
         )
         for car_id, display_name in EXPECTED_OCTOBER_2026.items():
             self.assertEqual(metadata["records"][car_id]["display_name"], display_name)

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "dataset": "fh6-official-vehicle-metadata",
-  "package_revision": 4,
+  "package_revision": 5,
   "source": {
     "name": "Forza official car list",
     "url": "https://forza.net/fh6cars",
@@ -1083,6 +1083,12 @@
       "model": "Bel Air",
       "display_name": "1957 Chevrolet Bel Air"
     },
+    "1460": {
+      "year": 2011,
+      "make": "Ford",
+      "model": "F-150 SVT Raptor",
+      "display_name": "2011 Ford F-150 SVT Raptor"
+    },
     "1477": {
       "year": 2011,
       "make": "Ford",
@@ -1953,6 +1959,12 @@
       "model": "GT R",
       "display_name": "2017 Mercedes-AMG GT R"
     },
+    "2656": {
+      "year": 2007,
+      "make": "Toyota",
+      "model": "Hilux Arctic Trucks AT38",
+      "display_name": "2007 Toyota Hilux Arctic Trucks AT38"
+    },
     "2659": {
       "year": 1998,
       "make": "Nissan",
@@ -2120,6 +2132,12 @@
       "make": "Ferrari",
       "model": "812 Superfast",
       "display_name": "2017 Ferrari 812 Superfast"
+    },
+    "2985": {
+      "year": 1973,
+      "make": "Land Rover",
+      "model": "Range Rover",
+      "display_name": "1973 Land Rover Range Rover"
     },
     "2986": {
       "year": 2014,
@@ -2403,6 +2421,12 @@
       "model": "Macan LPR Rally Raid",
       "display_name": "2018 Porsche Macan LPR Rally Raid"
     },
+    "3188": {
+      "year": 1989,
+      "make": "Porsche",
+      "model": "#65 Rothsport Racing 911 'Desert Flyer'",
+      "display_name": "1989 Porsche #65 Rothsport Racing 911 'Desert Flyer'"
+    },
     "3189": {
       "year": 2019,
       "make": "Hennessey",
@@ -2510,6 +2534,12 @@
       "make": "Nissan",
       "model": "Pulsar GTI-R",
       "display_name": "1990 Nissan Pulsar GTI-R"
+    },
+    "3261": {
+      "year": 1968,
+      "make": "Renault",
+      "model": "4L Export",
+      "display_name": "1968 Renault 4L Export"
     },
     "3277": {
       "year": 2020,
@@ -3429,6 +3459,12 @@
       "model": "SLC 43 Final Edition",
       "display_name": "2020 Mercedes-AMG SLC 43 Final Edition"
     },
+    "3898": {
+      "year": 2024,
+      "make": "Subaru",
+      "model": "Outback Wilderness",
+      "display_name": "2024 Subaru Outback Wilderness"
+    },
     "3903": {
       "year": 2023,
       "make": "Ford",
@@ -3615,6 +3651,12 @@
       "model": "M3",
       "display_name": "1988 BMW M3"
     },
+    "4071": {
+      "year": 2024,
+      "make": "Lexus",
+      "model": "GX 550 Overtrail",
+      "display_name": "2024 Lexus GX 550 Overtrail"
+    },
     "4081": {
       "year": 2024,
       "make": "Koenigsegg",
@@ -3668,6 +3710,12 @@
       "make": "Nissan",
       "model": "Skyline GT-R 40th Anniversary",
       "display_name": "1998 Nissan Skyline GT-R 40th Anniversary"
+    },
+    "4120": {
+      "year": 1996,
+      "make": "Nissan",
+      "model": "NISMO 400R",
+      "display_name": "1996 Nissan NISMO 400R"
     },
     "4122": {
       "year": 2025,
@@ -3789,6 +3837,12 @@
       "model": "240Z #5 Rallye",
       "display_name": "1972 Datsun 240Z #5 Rallye"
     },
+    "4189": {
+      "year": 1964,
+      "make": "Datsun",
+      "model": "Baby",
+      "display_name": "1964 Datsun Baby"
+    },
     "4197": {
       "year": 1994,
       "make": "Mazda",
@@ -3852,8 +3906,8 @@
     "4221": {
       "year": 2025,
       "make": "GR",
-      "model": "GT Prototype",
-      "display_name": "2025 GR GT Prototype"
+      "model": "GT (Prototype)",
+      "display_name": "2025 GR GT (Prototype)"
     },
     "4222": {
       "year": 1989,
@@ -3951,6 +4005,12 @@
       "model": "Mustang GTD",
       "display_name": "2025 Ford Mustang GTD"
     },
+    "4274": {
+      "year": 1971,
+      "make": "Datsun",
+      "model": "#46 V-Sport 1600 WTAC",
+      "display_name": "1971 Datsun #46 V-Sport 1600 WTAC"
+    },
     "4277": {
       "year": 1992,
       "make": "Honda",
@@ -3975,6 +4035,24 @@
       "model": "Vivio RX-R Forza Edition",
       "display_name": "1994 Subaru Vivio RX-R Forza Edition"
     },
+    "4301": {
+      "year": 1986,
+      "make": "Mazda",
+      "model": "TRMNL Racing RX-7",
+      "display_name": "1986 Mazda TRMNL Racing RX-7"
+    },
+    "4302": {
+      "year": 1993,
+      "make": "Mazda",
+      "model": "TRMNL Racing RX-7",
+      "display_name": "1993 Mazda TRMNL Racing RX-7"
+    },
+    "4309": {
+      "year": 2025,
+      "make": "Toyota",
+      "model": "4Runner TRD Pro",
+      "display_name": "2025 Toyota 4Runner TRD Pro"
+    },
     "4311": {
       "year": 2025,
       "make": "Citroën",
@@ -3992,6 +4070,12 @@
       "make": "Peel",
       "model": "P50 Trolli Edition",
       "display_name": "1962 Peel P50 Trolli Edition"
+    },
+    "4327": {
+      "year": 2005,
+      "make": "Subaru",
+      "model": "Forester STI Version",
+      "display_name": "2005 Subaru Forester STI Version"
     },
     "4341": {
       "year": 2017,
