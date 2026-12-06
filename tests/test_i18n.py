@@ -947,17 +947,23 @@ class GuiLocalizationAuditTests(unittest.TestCase):
             r'^から、1 件ずつまたは全件を復元できます。仮削除は現在の生成 HTML 専用の localStorage に保存し、新しい HTML には引き継ぎません。'
             r'再 DL 完全一致は \d+ 組 / \d+ 件（余分 \d+ 件）です。「再DL重複のみ」から直接絞り込めます。$'
         )
+        # 類似候補「中身が近い」の一致の割合は、利用者が選んだ値をヘルプに出す
+        dynamic_content_threshold = re.compile(
+            r'^ペイントの中身は、図形の種類・位置・大きさ・色を丸めて比べ、一致が \{content_threshold_percent\}% 以上の物を候補にします。'
+        )
         missing_text = sorted({
             value for value in parser.texts
             if value not in en_locale.REPORT_TEXT
             and not dynamic_version.fullmatch(value)
             and not dynamic_duplicates.fullmatch(value)
+            and not dynamic_content_threshold.match(value)
         })
         missing_attr = sorted({value for value in parser.attrs if value not in en_locale.REPORT_ATTR})
         self.assertEqual(missing_text, [], msg=f"英語化されないヘルプ本文があります: {missing_text[:5]}")
         self.assertEqual(missing_attr, [], msg=f"英語化されないヘルプ属性があります: {missing_attr[:5]}")
         self.assertIn('現在仕様 \\/ 操作の流れに沿ったガイド', en_locale.REPORT_DYNAMIC_RULES_JS)
         self.assertIn('仮削除は現在の生成 HTML 専用の localStorage', en_locale.REPORT_DYNAMIC_RULES_JS)
+        self.assertIn(r'一致が (\d+)% 以上の物を候補にします。', en_locale.REPORT_DYNAMIC_RULES_JS)
 
         self.assertIn('表示と基本移動', source)
         self.assertIn('GameSave と安全性', source)

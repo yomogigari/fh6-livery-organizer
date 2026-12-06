@@ -78,6 +78,7 @@ See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the 
 - Save copies of selected paints outside the save data, so you can still view them in Livery Viewer for FH6 after deleting them in FH6
 - Creator upload-date display and newest-first / oldest-first sorting
 - Similar-candidate review (exact thumbnail match and similar paint content) with Similar: highest first / lowest first sorting
+- The match rate for "Similar content" can be chosen in the main window (60, 70, 80, or 90%; the default 70% gives the same results as before). **"Similar image candidates"** in the report filters (Very close / Close / Somewhat close; off by default) adds paints whose thumbnails have a similar perceptual hash (only cards without other similar candidates; available in reports with thumbnails embedded in the HTML)
 - Re-download duplicate comparison and organization
 - Organization-state changes and “Deleted in FH6” marking from comparison views
 - Per-vehicle organization progress

@@ -3496,6 +3496,26 @@ def _save_authorship_audit_cache() -> None:
 PAINT_CONTENT_SIMILARITY_THRESHOLD = 0.70
 PAINT_CONTENT_SKETCH_SIZE = 256
 PAINT_CONTENT_EXACT_BAND = (0.55, 0.85)
+# 利用者が選べる一致の割合（百分率）。既定は 70%（今までと同じ結果）。
+# 正確に数え直す帯は、選んだ割合の前後 15 ポイントにします（70% のときは今までと同じ 55〜85%）。
+PAINT_CONTENT_THRESHOLD_CHOICES = (60, 70, 80, 90)
+PAINT_CONTENT_THRESHOLD_DEFAULT_PERCENT = 70
+PAINT_CONTENT_THRESHOLD_SETTINGS_KEY = "similar_content_threshold_percent"
+
+
+def normalize_content_threshold_percent(value: object) -> int:
+    """設定・引数の一致の割合を、選べる値（60・70・80・90）にします。知らない値は既定の 70 です。"""
+    try:
+        percent = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return PAINT_CONTENT_THRESHOLD_DEFAULT_PERCENT
+    return percent if percent in PAINT_CONTENT_THRESHOLD_CHOICES else PAINT_CONTENT_THRESHOLD_DEFAULT_PERCENT
+
+
+def paint_content_exact_band(threshold: float) -> tuple[float, float]:
+    if abs(threshold - PAINT_CONTENT_SIMILARITY_THRESHOLD) < 1e-9:
+        return PAINT_CONTENT_EXACT_BAND
+    return (max(0.0, threshold - 0.15), min(1.0, threshold + 0.15))
 _PAINT_CONTENT_HASH_MASK = (1 << 64) - 1
 # 鍵のハッシュには、整数だけのタプルの hash() を使います（BLAKE2b より約 10 倍速い）。
 # 整数とタプルの hash() は PYTHONHASHSEED に左右されませんが、Python の版で変わり得るため、
@@ -3606,17 +3626,21 @@ def _paint_content_pair_estimate(a: dict, b: dict, set_a: frozenset, set_b: froz
     return both / len(union_k), False
 
 
-def build_paint_content_groups(records: list[LiveryRecord]) -> list[tuple[int, list[LiveryRecord], dict[str, float]]]:
+def build_paint_content_groups(
+    records: list[LiveryRecord],
+    threshold: Optional[float] = None,
+) -> list[tuple[int, list[LiveryRecord], dict[str, float]]]:
     """同じCar IDの中で、中身の一致がしきい値以上の組をつなげた塊を返します。
 
     中身の近さは推移的でないため（A〜B・B〜Cが近くてもA〜Cは遠いことがある）、
     近い組でつながった物を1つのグループにします。比べの画面はこのグループを並べ、
     各ペイントには同じグループの中で一番近い相手との一致（best）を表示します。
     戻り値は (Car ID, メンバー, {ui_key: best}) の並びです。
+    threshold を省くと今までの 70% です。
     """
     global _AUTHORSHIP_AUDIT_CACHE_DIRTY
-    threshold = PAINT_CONTENT_SIMILARITY_THRESHOLD
-    low, high = PAINT_CONTENT_EXACT_BAND
+    threshold = PAINT_CONTENT_SIMILARITY_THRESHOLD if threshold is None else float(threshold)
+    low, high = paint_content_exact_band(threshold)
     by_car: dict[int, list[LiveryRecord]] = {}
     for r in records:
         signature = r.content_signature or {}
@@ -5607,7 +5631,9 @@ def write_report(
     vehicle_db: Optional[dict[int, VehicleInfo]] = None,
     export_analysis_data: bool = False,
     fh6_records: Optional[list[LiveryRecord]] = None,
+    content_threshold_percent: Optional[int] = None,
 ) -> Path:
+    """content_threshold_percent は類似候補「中身が近い」の一致の割合（60・70・80・90。省くと 70）です。"""
     # v0.4.40: レポート書込層でも読み取り専用境界を強制し、
     # 直接関数呼び出しでGUI/CLIのチェックを迂回できないようにします。
     ensure_safe_output_directory(root, outdir)
@@ -5921,7 +5947,10 @@ def write_report(
                 ("image", r.car_id, r.image_sha256_16), []
             ).append(r)
     content_score_by_group: dict[tuple, dict[str, float]] = {}
-    for car_id, members, scores in build_paint_content_groups(records):
+    content_threshold_percent = normalize_content_threshold_percent(
+        PAINT_CONTENT_THRESHOLD_DEFAULT_PERCENT if content_threshold_percent is None else content_threshold_percent)
+    stats["similar_content_threshold_percent"] = content_threshold_percent
+    for car_id, members, scores in build_paint_content_groups(records, content_threshold_percent / 100):
         member_keys = tuple(sorted(member.ui_key or member.fingerprint for member in members))
         group_key = ("content", car_id, hashlib.sha1(repr(member_keys).encode("utf-8")).hexdigest())
         similarity_groups[group_key] = members
@@ -10385,6 +10414,13 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-normal-upload-date-row {
   border-color:#c94b4b;
   background:color-mix(in srgb, #c94b4b 22%, Canvas);
 }}
+.image-near-card {{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 10px;
+  margin:8px 0;
+}}
 /* オークションで買ったペイント。マイデザインの位置（FH6移動）の代わりに出す */
 .pill.auction-badge {{
   border-color:color-mix(in srgb, #7c3aed 55%, transparent);
@@ -12555,6 +12591,7 @@ body.dark-theme .creator-color-palette {{
           <button id="similarOnly" type="button" title="類似候補を理由に関係なく表示">類似候補のみ</button>
           <button id="similarImageOnly" type="button" title="サムネイル完全一致の類似候補だけを表示">画像一致のみ</button>
           <button id="similarContentOnly" type="button" title="ペイントの中身が近い類似候補だけを表示">中身が近いのみ</button>
+          <button id="similarPhashOnly" type="button" title="縮小画像が近い類似候補だけを表示">画像が近いのみ</button>
           <button id="exactDuplicateOnly" type="button" title="現在のFH6に同一内容で複数スロット存在する再ダウンロード重複だけを表示">再DL重複のみ</button>
           <button id="updateOnly" type="button" title="同じ作成者が出し直したペイント（同じ題名か中身が近く、同じ車種）の組だけを表示">更新版の組のみ</button>
           <button id="appliedOnly" type="button" title="今の車に貼ってあるペイントだけを表示">車に使用中のみ</button>
@@ -12563,6 +12600,17 @@ body.dark-theme .creator-color-palette {{
           <button id="ownOnly" type="button" title="マイデザインのペイント（オークションで買った物を除く）だけを表示">マイデザインのみ</button>
           <button id="favoriteOnly" type="button">お気に入りのみ</button>
           <button id="reviewOnly" type="button">後で確認のみ</button>
+        </div>
+
+        <div class="image-near-card">
+          <label for="imageNearLevel">画像が近い候補</label>
+          <select id="imageNearLevel" title="縮小画像の知覚ハッシュで、同じ車種の近いペイントを類似候補に足します（既定は使わない）">
+            <option value="off">使わない</option>
+            <option value="strict">とても近い</option>
+            <option value="normal">近い</option>
+            <option value="loose">やや近い</option>
+          </select>
+          <span id="imageNearStatus" class="small"></span>
         </div>
 
         <div class="filter-preset-card">
@@ -13252,8 +13300,11 @@ body.dark-theme .creator-color-palette {{
           比較画面の変更は一覧カードと同じ保存・Undo 経路を使うため、閉じた後の一覧にも反映します。
         </p>
         <p>
-          ペイントの中身は、図形の種類・位置・大きさ・色を丸めて比べ、一致が 70% 以上の物を候補にします。題名や作成者名が違っても、中身が同じなら候補になります。
+          ペイントの中身は、図形の種類・位置・大きさ・色を丸めて比べ、一致が {content_threshold_percent}% 以上の物を候補にします。題名や作成者名が違っても、中身が同じなら候補になります。
           近い組でつながったペイントを 1 つのグループにし、比較画面では各ペイントの、グループ内で一番近い相手との一致を表示します。
+        </p>
+        <p>
+          <span class="help-path">絞り込み → 条件 → 画像が近い候補</span> で「とても近い / 近い / やや近い」を選ぶと、縮小画像を色ごとの知覚ハッシュと小さく縮めた色で比べ、同じ車種で縮小画像が近いペイントを <b>「画像が近い ○件」</b> の類似候補に足します。画像一致・中身が近いの候補が無いカードだけを組にします。既定は「使わない」です。計算はブラウザーの中だけで行い、サムネイルをHTMLに埋め込んだレポートで使えます。
         </p>
         <p>
           <span class="help-path">絞り込み → 条件</span> では、<b>類似候補のみ</b>、<b>画像一致のみ</b>、<b>中身が近いのみ</b> を使って判定理由ごとに絞り込めます。
@@ -14030,7 +14081,8 @@ let sourceMode = "all";  // all・auction（オークションで買った物）
 const SIMILAR_KIND_LABELS = Object.freeze({{
   all:"すべて",
   image:"画像一致",
-  content:"中身が近い"
+  content:"中身が近い",
+  phash:"画像が近い"
 }});
 // 以前の「同一作者・同名」（creator-title）など、今は無い理由の保存値は "all" として扱います。
 function normalizeSimilarKind(value) {{
@@ -17325,6 +17377,7 @@ function updateDynamicFilterCounts() {{
   const similarCount = similarCandidates.length;
   const similarImageCount = similarCandidates.filter(c => String(c.dataset.similarKind || "") === "image").length;
   const similarContentCount = similarCandidates.filter(c => String(c.dataset.similarKind || "") === "content").length;
+  const similarPhashCount = similarCandidates.filter(c => String(c.dataset.similarKind || "") === "phash").length;
   const baseWithoutExactDuplicate = matchingCards({{exactDuplicateOnly:false}});
   const exactDuplicateCards = baseWithoutExactDuplicate.filter(c => c.dataset.exactDuplicate === "1");
   const exactDuplicateCount = exactDuplicateCards.length;
@@ -17340,6 +17393,11 @@ function updateDynamicFilterCounts() {{
   document.getElementById("similarOnly").textContent = `類似候補のみ (${{similarCount}}件)`;
   document.getElementById("similarImageOnly").textContent = `画像一致のみ (${{similarImageCount}}件)`;
   document.getElementById("similarContentOnly").textContent = `中身が近いのみ (${{similarContentCount}}件)`;
+  const phashButton = document.getElementById("similarPhashOnly");
+  if (phashButton) {{
+    phashButton.textContent = `画像が近いのみ (${{similarPhashCount}}件)`;
+    phashButton.disabled = imageNearLevel === "off";
+  }}
   document.getElementById("exactDuplicateOnly").textContent = `再DL重複のみ (${{exactDuplicateGroups}}組 / ${{exactDuplicateCount}}件)`;
   const updateButton = document.getElementById("updateOnly");
   if (updateButton) updateButton.textContent = `更新版の組のみ (${{updateGroups}}組 / ${{updateCards.length}}件)`;
@@ -17483,10 +17541,12 @@ function updateSimilarityFilterUi() {{
   const allActive = similarOnlyMode && similarKindMode === "all";
   const imageActive = similarOnlyMode && similarKindMode === "image";
   const contentActive = similarOnlyMode && similarKindMode === "content";
+  const phashActive = similarOnlyMode && similarKindMode === "phash";
   [
     ["similarOnly", allActive],
     ["similarImageOnly", imageActive],
-    ["similarContentOnly", contentActive]
+    ["similarContentOnly", contentActive],
+    ["similarPhashOnly", phashActive]
   ].forEach(([id, active]) => {{
     const button = document.getElementById(id);
     button?.classList.toggle("active", active);
@@ -17818,6 +17878,235 @@ function toggleSimilarKindFilter(kind) {{
   similarKindMode = active ? "all" : target;
   applyAndPersist();
 }}
+
+// =======================================================================
+// 類似候補「画像が近い」（縮小画像の知覚ハッシュ）
+// =======================================================================
+// 縮小画像を、色ごと（R・G・B）の DCT の知覚ハッシュ（各 64 ビット、合わせて 192 ビット）と、
+// 16×16 の色の平均の差の 2 つで比べます。同じ車種の縮小画像は車の形が同じなので、
+// 明るさだけのハッシュでは別のペイントも近く出ます。色の差も小さい物だけを候補にします。
+// 同じ車種の中で、ほかの類似候補（画像一致・中身が近い）が無いカードだけを組にします（今の候補は変えません）。
+// 既定は「使わない」で、今までと同じ結果です。計算はこのブラウザーの中だけで行います。
+const IMAGE_NEAR_LEVELS = Object.freeze({{
+  off: null,
+  strict: Object.freeze({{hash: 6, color: 2.0}}),
+  normal: Object.freeze({{hash: 10, color: 3.5}}),
+  loose: Object.freeze({{hash: 14, color: 5.0}}),
+}});
+const IMAGE_HASH_SIZE = 32;
+const IMAGE_HASH_LOW = 8;
+const IMAGE_TINY_SIZE = 16;
+const IMAGE_HASH_COS = (() => {{
+  const table = new Float64Array(IMAGE_HASH_LOW * IMAGE_HASH_SIZE);
+  for (let u = 0; u < IMAGE_HASH_LOW; u++) {{
+    for (let x = 0; x < IMAGE_HASH_SIZE; x++) {{
+      table[u * IMAGE_HASH_SIZE + x] = Math.cos(((2 * x + 1) * u * Math.PI) / (2 * IMAGE_HASH_SIZE));
+    }}
+  }}
+  return table;
+}})();
+let imageNearLevel = "off";
+let imageNearRun = 0;
+const imageSignatureCache = new Map();
+
+// 32×32 の 1 色の値から、DCT の低い周波数 8×8（直流を除く 63 個）を中央値で 0/1 にした 64 ビット
+function imageChannelHash(values) {{
+  const rows = new Float64Array(IMAGE_HASH_SIZE * IMAGE_HASH_LOW);
+  for (let y = 0; y < IMAGE_HASH_SIZE; y++) {{
+    for (let u = 0; u < IMAGE_HASH_LOW; u++) {{
+      let sum = 0;
+      for (let x = 0; x < IMAGE_HASH_SIZE; x++) sum += values[y * IMAGE_HASH_SIZE + x] * IMAGE_HASH_COS[u * IMAGE_HASH_SIZE + x];
+      rows[y * IMAGE_HASH_LOW + u] = sum;
+    }}
+  }}
+  const coefficients = [];
+  for (let v = 0; v < IMAGE_HASH_LOW; v++) {{
+    for (let u = 0; u < IMAGE_HASH_LOW; u++) {{
+      let sum = 0;
+      for (let y = 0; y < IMAGE_HASH_SIZE; y++) sum += rows[y * IMAGE_HASH_LOW + u] * IMAGE_HASH_COS[v * IMAGE_HASH_SIZE + y];
+      coefficients.push(sum);
+    }}
+  }}
+  const sorted = coefficients.slice(1).sort((a, b) => a - b);
+  const median = (sorted[31] + sorted[32]) / 2;
+  let high = 0, low = 0;
+  for (let index = 1; index < coefficients.length; index++) {{
+    if (coefficients[index] <= median) continue;
+    if (index < 32) low |= 1 << index; else high |= 1 << (index - 32);
+  }}
+  return [high >>> 0, low >>> 0];
+}}
+function imageBitCount(value) {{
+  value -= (value >>> 1) & 0x55555555;
+  value = (value & 0x33333333) + ((value >>> 2) & 0x33333333);
+  return (((value + (value >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}}
+function imageHashDistance(a, b) {{
+  let total = 0;
+  for (let index = 0; index < a.length; index++) total += imageBitCount((a[index] ^ b[index]) >>> 0);
+  return total;
+}}
+function imageColorDistance(a, b) {{
+  let total = 0;
+  for (let index = 0; index < a.length; index++) total += Math.abs(a[index] - b[index]);
+  return total / a.length;
+}}
+function readCanvasPixels(image, size) {{
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d", {{willReadFrequently: true}});
+  context.drawImage(image, 0, 0, size, size);
+  return context.getImageData(0, 0, size, size).data;  // 画像が別の出どころだと SecurityError
+}}
+// カードの縮小画像の特徴（ハッシュ 6 つ・16×16 の色）。読めなければ null。
+async function imageSignatureOf(card) {{
+  const key = String(card.dataset.key || "");
+  if (imageSignatureCache.has(key)) return imageSignatureCache.get(key);
+  const thumbnail = card.querySelector("img.livery-image");
+  const source = thumbnail ? (thumbnail.dataset.full || thumbnail.getAttribute("src") || "") : "";
+  let signature = null;
+  if (source) {{
+    const image = new Image();
+    image.src = source;
+    await image.decode();
+    const pixels = readCanvasPixels(image, IMAGE_HASH_SIZE);
+    const hash = [];
+    for (let channel = 0; channel < 3; channel++) {{
+      const values = new Float64Array(IMAGE_HASH_SIZE * IMAGE_HASH_SIZE);
+      for (let index = 0; index < values.length; index++) values[index] = pixels[index * 4 + channel];
+      hash.push(...imageChannelHash(values));
+    }}
+    const tinyPixels = readCanvasPixels(image, IMAGE_TINY_SIZE);
+    const color = new Uint8Array(IMAGE_TINY_SIZE * IMAGE_TINY_SIZE * 3);
+    for (let index = 0, out = 0; index < tinyPixels.length; index += 4) {{
+      color[out++] = tinyPixels[index];
+      color[out++] = tinyPixels[index + 1];
+      color[out++] = tinyPixels[index + 2];
+    }}
+    signature = {{hash, color}};
+  }}
+  imageSignatureCache.set(key, signature);
+  return signature;
+}}
+function imageNearBadgeText(count) {{
+  return `画像が近い ${{count}}件`;
+}}
+function clearImageNearGroups() {{
+  cards.forEach(card => {{
+    if (card.dataset.similarKind !== "phash") return;
+    ["similarCount", "similarGroup", "similarKind", "similarReason", "imageNearLow", "imageNearHigh"]
+      .forEach(name => {{ delete card.dataset[name]; }});
+    card.dataset.similarCount = "0";
+    card.querySelectorAll(".image-near-badge").forEach(button => button.remove());
+  }});
+}}
+function setImageNearStatus(text) {{
+  const status = document.getElementById("imageNearStatus");
+  if (status) status.textContent = text;
+}}
+async function applyImageNearLevel(level, {{persist = true}} = {{}}) {{
+  const run = ++imageNearRun;
+  imageNearLevel = Object.prototype.hasOwnProperty.call(IMAGE_NEAR_LEVELS, level) ? level : "off";
+  const select = document.getElementById("imageNearLevel");
+  if (select) select.value = imageNearLevel;
+  clearImageNearGroups();
+  const limits = IMAGE_NEAR_LEVELS[imageNearLevel];
+  if (!limits) {{
+    setImageNearStatus("");
+    if (persist) applyAndPersist(); else refreshOrganizerUi({{mobile:true, persist:false}});
+    return;
+  }}
+  setImageNearStatus("画像を比べています…");
+  const byCar = new Map();
+  cards.forEach(card => {{
+    if (Number(card.dataset.similarCount || 0) >= 2) return;  // ほかの類似候補があるカードはそのまま
+    if (!card.querySelector("img.livery-image")) return;
+    const car = String(card.dataset.car || "");
+    if (!byCar.has(car)) byCar.set(car, []);
+    byCar.get(car).push(card);
+  }});
+  let unreadable = 0;
+  let blocked = false;
+  const signatures = new Map();
+  for (const members of byCar.values()) {{
+    if (members.length < 2) continue;
+    for (const card of members) {{
+      try {{
+        signatures.set(card, await imageSignatureOf(card));
+      }} catch (error) {{
+        if (error && error.name === "SecurityError") blocked = true;
+        unreadable += 1;
+        signatures.set(card, null);
+      }}
+      if (run !== imageNearRun) return;  // 途中で段階を変えた
+    }}
+  }}
+  let groups = 0;
+  for (const [car, members] of byCar.entries()) {{
+    const usable = members.filter(card => signatures.get(card));
+    if (usable.length < 2) continue;
+    const parent = usable.map((_, index) => index);
+    const find = index => {{ while (parent[index] !== index) {{ parent[index] = parent[parent[index]]; index = parent[index]; }} return index; }};
+    const distances = usable.map(() => []);
+    for (let i = 0; i < usable.length; i++) {{
+      for (let j = i + 1; j < usable.length; j++) {{
+        const a = signatures.get(usable[i]);
+        const b = signatures.get(usable[j]);
+        const hashDistance = imageHashDistance(a.hash, b.hash);
+        if (hashDistance > limits.hash || imageColorDistance(a.color, b.color) > limits.color) continue;
+        distances[i].push(hashDistance);
+        distances[j].push(hashDistance);
+        const rootA = find(i), rootB = find(j);
+        if (rootA !== rootB) parent[rootB] = rootA;
+      }}
+    }}
+    const byRoot = new Map();
+    usable.forEach((card, index) => {{
+      if (!distances[index].length) return;
+      const root = find(index);
+      if (!byRoot.has(root)) byRoot.set(root, []);
+      byRoot.get(root).push(index);
+    }});
+    for (const [root, indexes] of byRoot.entries()) {{
+      groups += 1;
+      const group = `phash-${{car}}-${{String(usable[root].dataset.key || root)}}`;
+      const best = indexes.map(index => Math.min(...distances[index]));
+      const low = Math.min(...best), high = Math.max(...best);
+      indexes.forEach((index, position) => {{
+        const card = usable[index];
+        card.dataset.similarCount = String(indexes.length);
+        card.dataset.similarGroup = group;
+        card.dataset.similarKind = "phash";
+        card.dataset.similarReason = "画像が近い";
+        card.dataset.imageNearLow = String(low);
+        card.dataset.imageNearHigh = String(high);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "pill similar compare-similar image-near-badge";
+        button.title = `類似候補: 画像が近い（ハッシュの差 ${{best[position]}}）`;
+        button.textContent = imageNearBadgeText(indexes.length);
+        button.addEventListener("click", event => {{
+          event.preventDefault();
+          event.stopPropagation();
+          renderCompareModal(card);
+          openModal("compareModal");
+        }});
+        const badges = card.querySelector(".fh6-secondary-badges");
+        if (badges) badges.appendChild(button);
+      }});
+    }}
+  }}
+  if (blocked) {{
+    setImageNearStatus("縮小画像を読めないため、画像が近い候補を作れません（サムネイルをHTMLに埋め込んだレポートで使えます）。");
+  }} else {{
+    setImageNearStatus(unreadable ? `画像が近い候補: ${{groups}}組（読めない画像 ${{unreadable}}件）` : `画像が近い候補: ${{groups}}組`);
+  }}
+  if (persist) applyAndPersist(); else refreshOrganizerUi({{mobile:true, persist:false}});
+}}
+document.getElementById("imageNearLevel")?.addEventListener("change", event => {{
+  applyImageNearLevel(String(event.target.value || "off"));
+}});
 function toggleSimilarStatFilter() {{
   similarOnlyMode = !similarOnlyMode;
   similarKindMode = "all";
@@ -17876,6 +18165,7 @@ document.getElementById("undecidedStatAction")?.addEventListener("click", toggle
 document.getElementById("similarOnly").addEventListener("click", toggleSimilarOnlyFilter);
 document.getElementById("similarImageOnly")?.addEventListener("click", () => toggleSimilarKindFilter("image"));
 document.getElementById("similarContentOnly")?.addEventListener("click", () => toggleSimilarKindFilter("content"));
+document.getElementById("similarPhashOnly")?.addEventListener("click", () => toggleSimilarKindFilter("phash"));
 document.getElementById("similarStatAction")?.addEventListener("click", toggleSimilarStatFilter);
 document.getElementById("exactDuplicateOnly")?.addEventListener("click", toggleExactDuplicateOnlyFilter);
 document.getElementById("updateOnly")?.addEventListener("click", toggleUpdateOnlyFilter);
@@ -19466,6 +19756,12 @@ function similarContentScoreLabel(card) {{
 }}
 function similarReasonSummaryLabel(card) {{
   const reason = card?.dataset.similarReason || "類似条件一致";
+  if (card?.dataset.similarKind === "phash") {{
+    const nearLow = String(card.dataset.imageNearLow || "");
+    const nearHigh = String(card.dataset.imageNearHigh || "");
+    if (!nearLow || !nearHigh) return reason;
+    return nearLow === nearHigh ? `${{reason}}（ハッシュの差 ${{nearHigh}}）` : `${{reason}}（ハッシュの差 ${{nearLow}}〜${{nearHigh}}）`;
+  }}
   if (card?.dataset.similarKind !== "content") return reason;
   const low = String(card.dataset.similarScoreLow || "");
   const high = String(card.dataset.similarScoreHigh || "");
@@ -20938,6 +21234,7 @@ function currentUiState() {{
     updateOnly: updateOnlyMode,
     applied: appliedMode,
     source: sourceMode,
+    imageNear: imageNearLevel,
     newOnly: newOnlyMode,
     favoriteOnly: favoriteOnlyMode,
     reviewOnly: reviewOnlyMode,
@@ -21023,6 +21320,8 @@ function restoreUiState() {{
     if (!raw) return;
     const state = JSON.parse(raw);
     applyFilterState(state);
+    // 画像が近い候補は、画像を読み終えてから組を作る（読み終えたら絞り込みを掛け直す）
+    if (IMAGE_NEAR_LEVELS[state.imageNear]) setTimeout(() => applyImageNearLevel(state.imageNear, {{persist:false}}), 0);
 
     document.body.classList.toggle("dark-theme", Boolean(state.darkTheme));
     document.getElementById("themeToggle").textContent = document.body.classList.contains("dark-theme") ? "ライトテーマ" : "ダークテーマ";
@@ -21302,8 +21601,9 @@ def scan_and_report(
     game_root: Optional[Path] = None,
     export_analysis_data: bool = False,
     creator_links: Optional[list[list[str]]] = None,
+    content_threshold_percent: Optional[int] = None,
 ) -> Path:
-    """creator_links を省くと、Organizer の設定（settings.json）の作成者のまとめを使います。"""
+    """creator_links・content_threshold_percent を省くと、Organizer の設定（settings.json）の値を使います。"""
     # 任意のdata/出力を作成する前に安全性を確認します。
     ensure_safe_output_directory(root, outdir)
 
@@ -21314,6 +21614,9 @@ def scan_and_report(
     records, fh6_records, stats = scan_liveries(root, progress=progress)
     if creator_links is None:
         creator_links = normalize_creator_links(load_settings().get(CREATOR_LINKS_SETTINGS_KEY))
+    if content_threshold_percent is None:
+        content_threshold_percent = load_settings().get(PAINT_CONTENT_THRESHOLD_SETTINGS_KEY)
+    content_threshold_percent = normalize_content_threshold_percent(content_threshold_percent)
     apply_creator_links([*records, *fh6_records], creator_links)
     applied_stats = mark_applied_liveries(records, progress=progress)
     stats = dict(stats)
@@ -21349,6 +21652,7 @@ def scan_and_report(
         vehicle_db=vehicle_db,
         export_analysis_data=export_analysis_data,
         fh6_records=fh6_records,
+        content_threshold_percent=content_threshold_percent,
     )
 
     if verbose:
@@ -21400,6 +21704,7 @@ class App:
         default_out = saved_out or detected_out
         default_copy = bool(saved.get("embed_thumbnails", saved.get("copy_thumbnails", True)))
         default_analysis = bool(saved.get("export_analysis_data", False))
+        default_content_threshold = normalize_content_threshold_percent(saved.get(PAINT_CONTENT_THRESHOLD_SETTINGS_KEY))
         # 作成者のまとめ（名前が変わった作成者を同じ人として扱う結び付け）
         self._creator_links_raw = saved.get(CREATOR_LINKS_SETTINGS_KEY)
         self._creator_links = normalize_creator_links(self._creator_links_raw)
@@ -21419,6 +21724,13 @@ class App:
         self.out_var = tk.StringVar(value=display_path_text(default_out))
         self.copy_var = tk.BooleanVar(value=default_copy)
         self.analysis_var = tk.BooleanVar(value=default_analysis)
+        self._content_threshold_labels = {
+            percent: (tr("option.content_threshold_default", percent=percent)
+                      if percent == PAINT_CONTENT_THRESHOLD_DEFAULT_PERCENT
+                      else tr("option.content_threshold_value", percent=percent))
+            for percent in PAINT_CONTENT_THRESHOLD_CHOICES
+        }
+        self.content_threshold_var = tk.StringVar(value=self._content_threshold_labels[default_content_threshold])
         self._language_labels = {code: label for code, label in available_languages()}
         self._language_codes = {label: code for code, label in available_languages()}
         self._language_env_override = bool(os.environ.get("FH6_ORGANIZER_LANG"))
@@ -21441,6 +21753,7 @@ class App:
             self.out_var,
             self.copy_var,
             self.analysis_var,
+            self.content_threshold_var,
         ):
             var.trace_add("write", self._schedule_save_settings)
             var.trace_add("write", self._schedule_preflight_update)
@@ -21548,6 +21861,17 @@ class App:
             text=tr("option.export_analysis"),
             variable=self.analysis_var,
         ).pack(anchor="w", pady=(0, 6))
+        # 類似候補「中身が近い」の一致の割合（既定 70% は今までと同じ結果）
+        threshold_row = ttk.Frame(frm)
+        threshold_row.pack(anchor="w", pady=(0, 6))
+        ttk.Label(threshold_row, text=tr("option.content_threshold")).pack(side="left")
+        ttk.Combobox(
+            threshold_row,
+            textvariable=self.content_threshold_var,
+            values=[self._content_threshold_labels[percent] for percent in PAINT_CONTENT_THRESHOLD_CHOICES],
+            state="readonly",
+            width=14,
+        ).pack(side="left", padx=(8, 0))
 
         preflight = ttk.LabelFrame(frm, text=tr("preflight.title"), padding=9)
         preflight.pack(fill="x", pady=(6, 8))
@@ -21801,8 +22125,17 @@ class App:
             "output_root": native_path_text(self.out_var.get().strip()),
             "embed_thumbnails": bool(self.copy_var.get()),
             "export_analysis_data": bool(self.analysis_var.get()),
+            PAINT_CONTENT_THRESHOLD_SETTINGS_KEY: self._content_threshold_percent(),
             CREATOR_LINKS_SETTINGS_KEY: self._creator_links_setting(),
         }
+
+    def _content_threshold_percent(self) -> int:
+        """選んでいる類似候補「中身が近い」の一致の割合（百分率）。"""
+        label = self.content_threshold_var.get()
+        for percent, text in self._content_threshold_labels.items():
+            if text == label:
+                return percent
+        return PAINT_CONTENT_THRESHOLD_DEFAULT_PERCENT
 
     def _schedule_save_settings(self, *_):
         if self._settings_save_job is not None:
@@ -22986,6 +23319,7 @@ class App:
 
         embed_images = bool(self.copy_var.get())
         export_analysis_data = bool(self.analysis_var.get())
+        content_threshold_percent = self._content_threshold_percent()
         self._scan_running = True
         self.scan_btn.configure(state="disabled")
         self.progress.start(10)
@@ -23048,6 +23382,7 @@ class App:
                     vehicle_db=vehicle_db,
                     export_analysis_data=export_analysis_data,
                     fh6_records=fh6_records,
+                    content_threshold_percent=content_threshold_percent,
                 )
                 stats = dict(stats)
                 stats["vehicle_db_count"] = len(vehicle_db)
@@ -23236,6 +23571,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--export-analysis-data",
         action="store_true",
         help=tr("cli.export_analysis_help"),
+    )
+    p.add_argument(
+        "--similar-content-threshold",
+        type=int,
+        choices=PAINT_CONTENT_THRESHOLD_CHOICES,
+        default=None,
+        help=tr("cli.content_threshold_help"),
     )
     p.add_argument(
         "--environment-check",
@@ -23599,6 +23941,7 @@ def main() -> int:
         verbose=True,
         game_root=args.game_root,
         export_analysis_data=args.export_analysis_data,
+        content_threshold_percent=args.similar_content_threshold,
     )
     try:
         webbrowser.open(report.resolve().as_uri())

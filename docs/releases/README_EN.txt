@@ -254,7 +254,10 @@ responsibility and check the game's terms of use.
 - Real-slot numbers such as #001 and FH6 positions such as #001U / #001D
 - Position or vehicle-name jump within FH6 My Designs order
 - Creator upload date in FH6-style DD/MM/YYYY format
-- Similar-design comparison by exact image match or similar paint content (70% or more)
+- Similar-design comparison by exact image match or similar paint content (70% or
+  more; 60, 70, 80, or 90% can be chosen in the main window)
+- "Similar image candidates" adds liveries with similar thumbnails (perceptual
+  hash) to the similar candidates (chosen in the report filters; off by default)
 - Separate handling of identical re-downloaded liveries that currently occupy
   different GameSave slots
 - Dedicated re-download duplicate review
@@ -625,6 +628,27 @@ LocalCache\Local\LocalStorage_Cache\CacheThumbnails\.manifest).
 - Without that list (for example, before FH6 has been started), no mark is
   shown and the filters are unavailable.
 - Marking an in-use livery as a delete candidate asks for confirmation.
+
+
+■ Similar-content match rate and "Similar image candidates"
+
+- In the main window, the "Similar content" match rate can be 60%, 70% (default),
+  80%, or 90%. It is used from the next report. 70% gives the same results as
+  before; lower values add candidates and higher values remove them. The
+  "Newer version exists / Latest version" marks also use these groups.
+- In the report, "Filter -> Conditions -> Similar image candidates" can be set to
+  Very close / Close / Somewhat close. Thumbnails (bigThumb.webp) are compared by
+  a per-color perceptual hash and their downscaled colors, and liveries of the
+  same vehicle with similar thumbnails are added as "Similar image: N items"
+  similar candidates. "Similar image only" filters them.
+- Only cards without Image match or Similar content candidates are grouped (the
+  existing candidates do not change). The default is Off.
+- The calculation runs only in the browser and works in reports with thumbnails
+  embedded in the HTML (not when thumbnails are copied to the thumbnails folder,
+  because the browser does not allow reading those images).
+- It is good at finding versions of the same design by the same creator. Since
+  the car shape is the same, a different livery can also be included; check them
+  in the comparison view.
 
 
 ■ ZIP backup of the whole save data
