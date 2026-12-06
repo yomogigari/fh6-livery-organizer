@@ -46,7 +46,7 @@ STRINGS = {
     "button.creator_links": "作成者のまとめ",
     "button.save_backup": "保存データのZIP控え",
     "save_backup.title": "保存データのZIP控え",
-    "save_backup.intro": "GameSave の保存データのフォルダーの中のファイルを全部（マイデザインのペイント・オークションで買ったペイント・チューニングなど）、1つのZIPに写します。保存データは読むだけで、変えません。ZIPからゲームへ戻す機能はありません。FH6で大量に消す前の控えに使ってください。",
+    "save_backup.intro": "GameSave の保存データのフォルダーの中のファイルを全部（マイデザインのペイント・購入したペイント・チューニングなど）、1つのZIPに写します。保存データは読むだけで、変えません。ZIPからゲームへ戻す機能はありません。FH6で大量に消す前の控えに使ってください。",
     "save_backup.source": "写す元: {path}",
     "save_backup.destination": "置き場: {path}（名前は FH6-save-日時.zip）",
     "save_backup.counting": "大きさを数えています…",
@@ -277,7 +277,7 @@ STRINGS.update({
     "progress.applied.complete": "車に使用中のペイント: {applied}件 / 未使用 {not_found}件 / 不明 {unknown}件",
     "progress.livery.parse": "ペイントフォルダー解析: {current:,}/{total:,}件",
     "progress.livery.complete": "ペイント探索完了: {folders:,} folders → {paints:,}件のペイント / {vehicles:,}車種 / 完全一致再DL {duplicates:,}件を別表示",
-    "progress.livery.auction": "うちオークションで買ったペイント: {count:,}件（縮小画像あり {thumbnails:,}件）",
+    "progress.livery.auction": "うち購入したペイント: {count:,}件（縮小画像あり {thumbnails:,}件）",
 })
 
 

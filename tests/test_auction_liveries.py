@@ -1,4 +1,4 @@
-"""オークションで買ったペイント（SoulBoundLivery_*）を一覧に入れる試験。値はすべて架空です。"""
+"""購入したペイント（SoulBoundLivery_*）を一覧に入れる試験。値はすべて架空です。"""
 from __future__ import annotations
 
 import os

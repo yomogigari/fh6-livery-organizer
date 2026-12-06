@@ -271,8 +271,8 @@ responsibility and check the game's terms of use.
   to clear the selection when nothing is open
 - "In use on a car" marks for liveries applied to your current cars, with
   in-use / not-in-use filters
-- Liveries bought at the auction house are listed too ("Auction" mark, with
-  "Auction only" / "My Designs only" filters)
+- Purchased liveries are listed too ("Purchased" mark, with
+  "Purchased only" / "My Designs only" filters)
 - ZIP backup of the whole save data ("Back up save data (ZIP)..." in the main
   window)
 - "Selected -> Save copies" keeps copies of selected liveries outside the save
@@ -670,12 +670,12 @@ ZIP. Use it as a backup before deleting many liveries in FH6.
   game.
 
 
-■ Liveries bought at the auction house
+■ Purchased liveries
 
-Liveries bought at the auction house (SoulBoundLivery_* folders in the save
-data) are listed in the report too. The card shows an "Auction" mark at the
-upper left instead of the FH6 move numbers, and the "Auction only" / "My
-Designs only" filters separate them.
+Purchased liveries (bought at the auction house or the aftermarket;
+SoulBoundLivery_* folders in the save data) are listed in the report too. The
+card shows a "Purchased" mark at the upper left instead of the FH6 move
+numbers, and the "Purchased only" / "My Designs only" filters separate them.
 - They are not listed in My Designs, so they have no FH6 position and Navigator
   Bridge cannot move to them. They do not appear in the "FH6 My Designs order"
   view or in "Deleted in FH6 (temporary)".
