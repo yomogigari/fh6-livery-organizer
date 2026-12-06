@@ -270,6 +270,8 @@ responsibility and check the game's terms of use.
   in-use / not-in-use filters
 - Liveries bought at the auction house are listed too ("Auction" mark, with
   "Auction only" / "My Designs only" filters)
+- ZIP backup of the whole save data ("Back up save data (ZIP)..." in the main
+  window)
 - "Selected -> Save copies" keeps copies of selected liveries outside the save
   data (still viewable in the Viewer after deleting them in FH6)
 - A notice in the Organizer window when liveries were added or deleted after
@@ -625,6 +627,25 @@ LocalCache\Local\LocalStorage_Cache\CacheThumbnails\.manifest).
 - Marking an in-use livery as a delete candidate asks for confirmation.
 
 
+■ ZIP backup of the whole save data
+
+"Back up save data (ZIP)..." in the main window copies every file in the
+GameSave save data folder (the "Save data" folder in the main window) into one
+ZIP. Use it as a backup before deleting many liveries in FH6.
+- The destination is Documents\Livery-Organizer-for-FH6\save-backups, and the
+  file is named FH6-save-date-time.zip.
+- The window shows the number of files and the size first. While the ZIP is
+  being created, it shows the size written, the number of files, and the
+  elapsed time; "Stop" stops it (the partial ZIP is deleted).
+- The ZIP is read back and verified before it gets its final name.
+- If FH6 is running, a confirmation is shown, because files being written may
+  be included. Closing FH6 first is recommended.
+- The "current" junction that FH6 creates (pointing to the current version
+  folder) is not followed; only the real folder is included.
+- The save data is only read. There is no function to put the ZIP back into the
+  game.
+
+
 ■ Liveries bought at the auction house
 
 Liveries bought at the auction house (SoulBoundLivery_* folders in the save
@@ -640,7 +661,8 @@ Designs only" filters separate them.
 - Their thumbnails come from the image table of the car thumbnail list above
   (read only). Without an entry there, no image is shown.
 - They are included in similar candidates, the in-use mark, and 3D preview, but
-  not in "Selected -> Save copies".
+  not in "Selected -> Save copies" (the ZIP backup of the whole save data
+  includes them).
 
 
 ■ Demo

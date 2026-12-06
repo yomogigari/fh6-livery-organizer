@@ -72,6 +72,7 @@ import stat as stat_module
 import struct
 import sys
 import threading
+import time
 import traceback
 import unicodedata
 import uuid
@@ -2490,6 +2491,208 @@ def ensure_safe_output_directory(scan_root: Path, outdir: Path) -> None:
     error = output_location_error(scan_root, outdir)
     if error:
         raise ValueError(error)
+
+
+# =======================================================================
+# 保存データ全体の ZIP の控え。保存データのフォルダーの中のファイルを全部、1 つの ZIP に写します。
+# 保存データは読むだけです。ZIP からゲームへ戻す機能は持ちません。
+# 「選択→控えを残す」と同じく Documents\Livery-Organizer-for-FH6 の下に置き、
+# 書いた物を読み直して確かめてから、名前を付けて置きます（途中の物は .partial のまま消します）。
+SAVE_BACKUP_DIR_NAME = "save-backups"
+# もう圧縮されている物は、圧縮し直さずにそのまま入れます（時間だけかかり、ほとんど小さくならない）。
+SAVE_BACKUP_STORED_SUFFIXES = frozenset({".webp", ".zip", ".png", ".jpg", ".jpeg"})
+SAVE_BACKUP_STORED_NAMES = frozenset({"c_livery"})
+SAVE_BACKUP_READ_CHUNK = 1 << 20
+FH6_PROCESS_IMAGE_NAME = "forzahorizon6.exe"
+
+
+def save_backup_root() -> Path:
+    return Path.home() / "Documents" / DEFAULT_REPORT_DIR_NAME / SAVE_BACKUP_DIR_NAME
+
+
+class SaveBackupPlan(NamedTuple):
+    """控える元のフォルダーと、入れるファイル（実際のパス・ZIP の中の名前・大きさ）。"""
+
+    root: Path
+    files: list[tuple[Path, str, int]]
+    total_bytes: int
+
+
+class SaveBackupResult(NamedTuple):
+    path: Optional[Path]
+    files: int
+    source_bytes: int
+    zip_bytes: int
+    cancelled: bool
+    skipped: list[str]
+
+
+class SaveBackupCancelled(Exception):
+    """利用者が止めた。"""
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return True
+    return stat_module.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
+def plan_save_backup(save_root: Path) -> SaveBackupPlan:
+    """保存データのフォルダーの中の普通のファイルを全部数えます（リンク・ジャンクションの先へは入りません）。
+
+    FH6 の current（今の版のフォルダーへのジャンクション）も入れず、実際のフォルダーの側だけを入れます。
+
+    ZIP の中の名前は、フォルダーの名前から始めます（例 pgs/u_…/770/ContainersRoot/Livery_…/header）。
+    """
+    root = Path(save_root).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(str(root))
+    files: list[tuple[Path, str, int]] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        # os.walk はジャンクションの先へも入る。FH6 は current を今の版のフォルダーへのジャンクションにするので、
+        # 同じファイルを 2 回入れないよう、リンク・ジャンクション（再解析点）は入りません。
+        dirnames[:] = [name for name in sorted(dirnames) if not _is_link_or_junction(Path(dirpath) / name)]
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            try:
+                info = path.lstat()
+            except OSError:
+                continue
+            if not stat_module.S_ISREG(info.st_mode):
+                continue
+            files.append((path, f"{root.name}/{path.relative_to(root).as_posix()}", info.st_size))
+    return SaveBackupPlan(root, files, sum(size for _, _, size in files))
+
+
+def _save_backup_target(dest_root: Path, now: datetime) -> Path:
+    stamp = now.strftime("%Y%m%d-%H%M%S")
+    target = dest_root / f"FH6-save-{stamp}.zip"
+    number = 2
+    while target.exists():
+        target = dest_root / f"FH6-save-{stamp}-{number}.zip"
+        number += 1
+    return target
+
+
+def write_save_backup(
+    plan: SaveBackupPlan,
+    dest_root: Optional[Path] = None,
+    progress: Optional[Callable[[str, int, int, int, int], None]] = None,
+    cancel: Optional[threading.Event] = None,
+    now: Optional[datetime] = None,
+) -> SaveBackupResult:
+    """plan のファイルを ZIP に書き、読み直して確かめてから置きます。
+
+    progress は (段 "write"・"verify", 済んだバイト, 全部のバイト, 済んだファイル, 全部のファイル) で呼びます。
+    cancel が立つと、途中の ZIP を消して cancelled の結果を返します。読めなかったファイルは入れずに skipped に書きます。
+    """
+    dest_root = Path(dest_root) if dest_root is not None else save_backup_root()
+    ensure_safe_output_directory(plan.root, dest_root)
+    dest_root.mkdir(parents=True, exist_ok=True)
+    target = _save_backup_target(dest_root, now or datetime.now())
+    partial = target.with_name(f".{target.name}.partial")
+    skipped: list[str] = []
+    written: dict[str, int] = {}
+    done_bytes = 0
+
+    def check_cancel() -> None:
+        if cancel is not None and cancel.is_set():
+            raise SaveBackupCancelled()
+
+    try:
+        with zipfile.ZipFile(partial, "w", allowZip64=True) as archive:
+            for index, (path, name, _size) in enumerate(plan.files, 1):
+                check_cancel()
+                try:
+                    data = path.read_bytes()
+                    modified = path.stat().st_mtime
+                except OSError as error:
+                    skipped.append(f"{name}: {error}")
+                    continue
+                stamp = max(datetime.fromtimestamp(modified), datetime(1980, 1, 1))
+                entry = zipfile.ZipInfo(name, date_time=stamp.timetuple()[:6])
+                stored = path.suffix.lower() in SAVE_BACKUP_STORED_SUFFIXES or path.name.lower() in SAVE_BACKUP_STORED_NAMES
+                entry.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+                archive.writestr(entry, data, compresslevel=None if stored else 6)
+                written[name] = zlib.crc32(data)
+                done_bytes += len(data)
+                if progress:
+                    progress("write", done_bytes, plan.total_bytes, index, len(plan.files))
+        # 読み直して、名前・CRC が書いた物と同じかを確かめます（zipfile は読み終わりで CRC を確かめる）
+        checked_bytes = 0
+        with zipfile.ZipFile(partial) as archive:
+            entries = archive.infolist()
+            if {entry.filename for entry in entries} != set(written):
+                raise OSError("the ZIP entries differ from the written files")
+            for index, entry in enumerate(entries, 1):
+                check_cancel()
+                if entry.CRC != written[entry.filename]:
+                    raise OSError(f"CRC differs: {entry.filename}")
+                with archive.open(entry) as stream:
+                    while True:
+                        chunk = stream.read(SAVE_BACKUP_READ_CHUNK)
+                        if not chunk:
+                            break
+                        checked_bytes += len(chunk)
+                        if progress:
+                            progress("verify", checked_bytes, done_bytes, index, len(entries))
+        check_cancel()
+        os.replace(partial, target)
+    except SaveBackupCancelled:
+        partial.unlink(missing_ok=True)
+        return SaveBackupResult(None, len(written), done_bytes, 0, True, skipped)
+    except BaseException:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return SaveBackupResult(target, len(written), done_bytes, target.stat().st_size, False, skipped)
+
+
+def fh6_process_running() -> bool:
+    """FH6（forzahorizon6.exe）が動いているかを、プロセスの一覧から調べます。調べられなければ False です。"""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class ProcessEntry(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry)]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+        if ctypes.cast(snapshot, ctypes.c_void_p).value in (None, ctypes.c_void_p(-1).value):
+            return False
+        try:
+            entry = ProcessEntry()
+            entry.dwSize = ctypes.sizeof(ProcessEntry)
+            ok = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+            while ok:
+                if entry.szExeFile.casefold() == FH6_PROCESS_IMAGE_NAME:
+                    return True
+                ok = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snapshot)
+    except Exception:
+        return False
+    return False
 
 
 def output_bundle_label(
@@ -16708,7 +16911,7 @@ function keepSelectedCopies() {{
   const chosenCards = selectedCardsForBulk("控えを残す");
   const auctionCount = chosenCards.filter(card => card.dataset.source === "auction").length;
   if (auctionCount) {{
-    alert(`オークションで買ったペイント ${{auctionCount}}件は、控えに入れません。`);
+    alert(`オークションで買ったペイント ${{auctionCount}}件は、控えに入れません。保存データ全体のZIPの控えには入ります。`);
   }}
   const indexes = chosenCards.filter(card => card.dataset.source !== "auction")
     .map(card => card.dataset.previewIndex).filter(value => value !== "").map(Number);
@@ -21324,6 +21527,9 @@ class App:
         # 名前が変わった作成者を、同じ人として結び付ける窓
         ttk.Button(language_row, text=tr("button.creator_links"), command=self.show_creator_links_dialog).pack(
             side="right", padx=(0, 8))
+        # 保存データ全体を ZIP に控える窓（読むだけ）
+        ttk.Button(language_row, text=tr("button.save_backup"), command=self.show_save_backup_dialog).pack(
+            side="right", padx=(0, 8))
         ttk.Label(
             language_row,
             text=tr("language.env_override") if self._language_env_override else tr("language.note"),
@@ -22212,6 +22418,190 @@ class App:
         win.deiconify()
         win.lift()
         search_entry.focus_set()
+
+    def show_save_backup_dialog(self):
+        """保存データ全体を ZIP に控える窓。大きさ・進み・経過の時間を出し、途中で止められます。
+
+        保存データは読むだけです。ZIP からゲームへ戻す機能はありません。
+        """
+        import queue
+        root_text = native_path_text(self.root_var.get().strip())
+        root = Path(root_text) if root_text else None
+        if root is None or not root.is_dir():
+            messagebox.showwarning(tr("save_backup.title"), tr("save_backup.no_root"))
+            return
+        existing = getattr(self, "_save_backup_window", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.deiconify()
+                    existing.lift()
+                    return
+            except tk.TclError:
+                pass
+        dest_root = save_backup_root()
+        try:
+            ensure_safe_output_directory(root, dest_root)
+        except ValueError as error:
+            messagebox.showerror(tr("save_backup.title"), str(error))
+            return
+
+        win = tk.Toplevel(self.master)
+        win.withdraw()
+        self._save_backup_window = win
+        win.title(f"{APP_NAME} — {tr('save_backup.title')}")
+        try:
+            win.transient(self.master)
+        except Exception:
+            pass
+        apply_child_window_theme(win)
+        outer = ttk.Frame(win, padding=14)
+        outer.pack(fill="both", expand=True)
+        ttk.Label(outer, text=tr("save_backup.title"), font=(GUI_FONT_FAMILY, GUI_FONT_SIZE + 2, "bold")).pack(anchor="w")
+        ttk.Label(outer, text=tr("save_backup.intro"), wraplength=620, justify="left").pack(anchor="w", pady=(6, 8))
+        ttk.Label(outer, text=tr("save_backup.source", path=display_path_text(root)), wraplength=620,
+                  justify="left").pack(anchor="w")
+        ttk.Label(outer, text=tr("save_backup.destination", path=display_path_text(dest_root)), wraplength=620,
+                  justify="left").pack(anchor="w", pady=(2, 8))
+        plan_var = tk.StringVar(value=tr("save_backup.counting"))
+        ttk.Label(outer, textvariable=plan_var, wraplength=620, justify="left").pack(anchor="w")
+        bar = ttk.Progressbar(outer, mode="determinate", maximum=1000, length=620)
+        bar.pack(fill="x", pady=(8, 4))
+        status_var = tk.StringVar(value="")
+        ttk.Label(outer, textvariable=status_var, wraplength=620, justify="left").pack(anchor="w")
+        buttons = ttk.Frame(outer)
+        buttons.pack(fill="x", pady=(12, 0))
+        start_button = ttk.Button(buttons, text=tr("save_backup.start"), state="disabled")
+        start_button.pack(side="left")
+        stop_button = ttk.Button(buttons, text=tr("save_backup.stop"), state="disabled")
+        stop_button.pack(side="left", padx=(8, 0))
+        open_button = ttk.Button(buttons, text=tr("save_backup.open_folder"))
+        open_button.pack(side="left", padx=(8, 0))
+        close_button = ttk.Button(buttons, text=tr("button.close"))
+        close_button.pack(side="right")
+
+        events: "queue.Queue[tuple]" = queue.Queue()
+        state: dict = {"plan": None, "running": False, "cancel": threading.Event(), "started": 0.0, "last": 0.0}
+
+        def elapsed_text() -> str:
+            seconds = int(time.monotonic() - state["started"])
+            return f"{seconds // 60}:{seconds % 60:02d}"
+
+        def count() -> None:
+            try:
+                events.put(("plan", plan_save_backup(root)))
+            except Exception as error:
+                events.put(("plan_failed", error))
+
+        def run() -> None:
+            try:
+                def progress(phase: str, done: int, total: int, files_done: int, files_total: int) -> None:
+                    now = time.monotonic()
+                    # 画面への知らせは 0.1 秒に 1 回まで（最後の 1 件は必ず）
+                    if now - state["last"] >= 0.1 or files_done == files_total:
+                        state["last"] = now
+                        events.put(("progress", phase, done, total, files_done, files_total))
+
+                events.put(("done", write_save_backup(state["plan"], dest_root, progress, state["cancel"])))
+            except Exception as error:
+                events.put(("failed", error))
+
+        def start() -> None:
+            if state["running"] or state["plan"] is None:
+                return
+            if fh6_process_running() and not messagebox.askyesno(
+                    tr("save_backup.title"), tr("save_backup.fh6_running"), parent=win):
+                return
+            state["running"] = True
+            state["cancel"].clear()
+            state["started"] = time.monotonic()
+            bar.configure(value=0)
+            start_button.configure(state="disabled")
+            stop_button.configure(state="normal")
+            status_var.set("")
+            threading.Thread(target=run, name="lo4fh6-save-backup", daemon=True).start()
+
+        def stop() -> None:
+            if state["running"]:
+                state["cancel"].set()
+                stop_button.configure(state="disabled")
+                status_var.set(tr("save_backup.stopping"))
+
+        def open_folder() -> None:
+            try:
+                dest_root.mkdir(parents=True, exist_ok=True)
+                if os.name == "nt":
+                    os.startfile(str(dest_root))
+                else:
+                    webbrowser.open(dest_root.resolve().as_uri())
+            except OSError as error:
+                messagebox.showerror(tr("save_backup.title"), str(error), parent=win)
+
+        def close() -> None:
+            if state["running"]:
+                if not messagebox.askyesno(tr("save_backup.title"), tr("save_backup.close_running"), parent=win):
+                    return
+                state["cancel"].set()
+            win.destroy()
+
+        def poll() -> None:
+            if not win.winfo_exists():
+                return
+            try:
+                while True:
+                    kind, *values = events.get_nowait()
+                    if kind == "plan":
+                        state["plan"] = values[0]
+                        plan_var.set(tr("save_backup.planned", files=len(values[0].files),
+                                        size=human_size(values[0].total_bytes)))
+                        start_button.configure(state="normal" if values[0].files else "disabled")
+                    elif kind == "plan_failed":
+                        plan_var.set(tr("save_backup.failed", error=values[0]))
+                    elif kind == "progress":
+                        phase, done, total, files_done, files_total = values
+                        # 書き込みを全体の 8 割、読み直しを 2 割として 1 本の棒にします
+                        part = done / total if total else 1.0
+                        bar.configure(value=int(1000 * (0.8 * part if phase == "write" else 0.8 + 0.2 * part)))
+                        numbers = dict(done=human_size(done), total=human_size(total),
+                                      files_done=files_done, files_total=files_total, elapsed=elapsed_text())
+                        status_var.set(tr("save_backup.writing", **numbers) if phase == "write"
+                                       else tr("save_backup.verifying", **numbers))
+                    elif kind in ("done", "failed"):
+                        state["running"] = False
+                        stop_button.configure(state="disabled")
+                        start_button.configure(state="normal")
+                        if kind == "failed":
+                            bar.configure(value=0)
+                            status_var.set(tr("save_backup.failed", error=values[0]))
+                            self.log(tr("save_backup.failed", error=values[0]))
+                            continue
+                        result = values[0]
+                        if result.cancelled:
+                            bar.configure(value=0)
+                            status_var.set(tr("save_backup.cancelled"))
+                            continue
+                        bar.configure(value=1000)
+                        text = tr("save_backup.done", path=display_path_text(result.path), size=human_size(result.zip_bytes),
+                                  files=result.files, elapsed=elapsed_text())
+                        if result.skipped:
+                            text += "\n" + tr("save_backup.skipped", count=len(result.skipped), first=result.skipped[0])
+                        status_var.set(text)
+                        self.log(text)
+            except queue.Empty:
+                pass
+            win.after(100, poll)
+
+        start_button.configure(command=start)
+        stop_button.configure(command=stop)
+        open_button.configure(command=open_folder)
+        close_button.configure(command=close)
+        win.protocol("WM_DELETE_WINDOW", close)
+        threading.Thread(target=count, name="lo4fh6-save-backup-count", daemon=True).start()
+        win.after(100, poll)
+        width, height = fit_window_to_content(win)
+        position_child_window(win, self.master, width, height)
+        win.deiconify()
+        win.lift()
 
     def _show_vehicle_metadata_update_result_dialog(
         self,
