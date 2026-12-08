@@ -82,6 +82,20 @@ Since v0.5.0, Livery Viewer for FH6 and Navigator Bridge for FH6 are also availa
 - General text such as `JSON / CSV` is not treated as a path and is not rewritten.
 - Layouts should allow wrapping when translations are longer than the Japanese source.
 
+## Dates and times
+
+Dates and times shown on screen, in saved images and in reports use one form per language, and switch with the language.
+
+| Language | Date | Date and time |
+| --- | --- | --- |
+| Japanese | `YYYY/MM/DD` (e.g. 2026/11/01) | `YYYY/MM/DD HH:MM` (e.g. 2026/12/08 23:38 JST) |
+| English | `DD/MM/YYYY` (e.g. 01/11/2026) | `DD/MM/YYYY HH:MM` (e.g. 08/12/2026 23:38 JST) |
+
+- Where seconds or a time zone (JST) are shown, they are kept (e.g. Acquired 01/11/2026 09:00:00 JST).
+- The forms are made in one place: `src/organizer/i18n.py` for the Organizer (`format_display_date_text`, and `formatReportDateText` and friends in the report JavaScript), and `src/viewer/tools/livery-inspector/date-format.mjs` with `src/viewer/lo4fh6_desktop_suite/date_format.py` for the Viewer.
+- The date in "FH6 My Designs" order and the "FH6 display date" of Deleted in FH6 (temporary) keep the in-game `DD/MM/YYYY` form.
+- Logs, JSON, CSV, Excel, file names and values passed between the tools (such as `fh6_date_display` in `DD/MM/YYYY`) are not changed. Only the display is formatted.
+
 ## Data that must not be translated
 
 Each tool's localization layer translates the tool's own UI/system text, not user or game data. The following values remain verbatim:

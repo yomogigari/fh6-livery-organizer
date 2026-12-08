@@ -106,12 +106,14 @@ try:
         translate,
         build_report_i18n_script,
         locale_for_language,
+        format_display_date_text,
+        report_date_format_script,
     )
 except ImportError:
     from i18n import (
         DEFAULT_LANGUAGE, available_languages, get_language, language_display_name,
         normalize_language, pseudo_localize, set_language, tr, translate, build_report_i18n_script,
-        locale_for_language,
+        locale_for_language, format_display_date_text, report_date_format_script,
     )
 
 def _import_sibling_module(filename_stem: str):
@@ -6387,8 +6389,8 @@ def write_report(
 
     <dl>
       <dt class="fh6-normal-creator-row">作成者</dt><dd class="fh6-normal-creator-row">{creator_color_control_html}</dd>
-      <dt class="fh6-normal-upload-date-row">アップロード日</dt><dd class="fh6-normal-upload-date-row fh6-upload-date-value" title="FH6画面の日付">{html.escape(r.fh6_date_display or "—")}</dd>
-      <dt class="compact-optional-acquired compact-detail-label">取得日時</dt><dd class="compact-optional-acquired compact-detail-value" title="{html.escape(r.timestamp_local_guess)}">{html.escape(r.timestamp_local_guess)}</dd>
+      <dt class="fh6-normal-upload-date-row">アップロード日</dt><dd class="fh6-normal-upload-date-row fh6-upload-date-value" title="FH6画面の日付">{html.escape(format_display_date_text(r.fh6_date_display, report_language) or "—")}</dd>
+      <dt class="compact-optional-acquired compact-detail-label">取得日時</dt><dd class="compact-optional-acquired compact-detail-value" title="{html.escape(format_display_date_text(r.timestamp_local_guess, report_language))}">{html.escape(format_display_date_text(r.timestamp_local_guess, report_language))}</dd>
       <dt class="compact-optional-vinyl compact-detail-label">バイナル数</dt><dd class="compact-optional-vinyl compact-detail-value">{f"{r.vinyl_count:,}" if r.vinyl_count is not None else "—"}</dd>
     </dl>
 
@@ -12687,7 +12689,7 @@ body.dark-theme .creator-color-palette {{
               <dt>履歴コピー</dt><dd><b>{stats.get("duplicate_snapshot_copies_removed", 0)}</b>件を非表示</dd>
               <dt>再DL完全一致</dt><dd><b>{stats.get("fh6_exact_duplicate_groups", 0)}</b>組 / {stats.get("fh6_exact_duplicate_cards", 0)}件（余分 {stats.get("fh6_exact_duplicate_instances", 0)}件）</dd>
               <dt>車両DB</dt><dd>{len(vehicle_db or {})}件{" / " + html.escape(display_path_text(normpath(game_root))) if game_root else " / FH6インストール先未指定"}</dd>
-              <dt>最終スキャン</dt><dd>{html.escape(payload["generated_at"].replace("T", " "))}</dd>
+              <dt>最終スキャン</dt><dd>{html.escape(format_display_date_text(payload["generated_at"], report_language))}</dd>
               <dt>解析データ</dt><dd>{"data フォルダへ出力" if export_analysis_data else "未出力（通常モード）"}</dd>
               <dt>サムネイル</dt><dd>{"HTML内に埋め込み" if embed_images else "thumbnails フォルダ参照"}</dd>
               <dt>ビルド</dt><dd>v{VERSION}</dd>
@@ -13747,7 +13749,7 @@ body.dark-theme .creator-color-palette {{
 <script>
 const FH6_BUILD = "v{VERSION}";
 const REPORT_LOCALE = {json.dumps(report_locale, ensure_ascii=False)};
-const REPORT_FALLBACK_UNKNOWN_ERROR = {json.dumps(report_fallback_unknown_error, ensure_ascii=False)};
+{report_date_format_script(report_language)}const REPORT_FALLBACK_UNKNOWN_ERROR = {json.dumps(report_fallback_unknown_error, ensure_ascii=False)};
 const REPORT_FALLBACK_PROMISE_ERROR = {json.dumps(report_fallback_promise_error, ensure_ascii=False)};
 const REPORT_FALLBACK_UNKNOWN_DATE = {json.dumps(report_fallback_unknown_date, ensure_ascii=False)};
 const REPORT_FALLBACK_UNKNOWN_VEHICLE = {json.dumps(report_fallback_unknown_vehicle, ensure_ascii=False)};
@@ -14864,7 +14866,7 @@ function fh6TempDeletedSearchText(instance, width) {{
     instance.vehicle_label, instance.vehicle_make, instance.vehicle_model, instance.vehicle_year,
     instance.title, instance.creator, instance.car_id,
     `#${{slot}}`, instance.position,
-    instance.fh6_date_display, instance.timestamp_display
+    instance.fh6_date_display, instance.timestamp_display, formatReportDateText(instance.timestamp_display || "")
   ].map(value => String(value ?? "").toLocaleLowerCase()).join(" ");
 }}
 
@@ -14930,7 +14932,7 @@ function renderFh6TempDeletedModal() {{
     const dateMeta = document.createElement("div");
     dateMeta.className = "fh6-temp-delete-row-meta";
     const fh6Date = String(instance.fh6_date_display || "").trim();
-    const acquired = String(instance.timestamp_display || "").trim();
+    const acquired = formatReportDateText(String(instance.timestamp_display || "").trim());
     const dateParts = [];
     if (fh6Date) dateParts.push(`FH6表示日付 ${{fh6Date}}`);
     if (acquired) dateParts.push(`取得日時 ${{acquired}}`);
@@ -16298,7 +16300,7 @@ function applyFh6InstanceData(card, instance) {{
   const timestampDt = [...card.querySelectorAll("dl dt")]
     .find(dt => dt.textContent.trim() === "取得日時");
   if (timestampDt?.nextElementSibling) {{
-    timestampDt.nextElementSibling.textContent = String(instance.timestamp_display || "—");
+    timestampDt.nextElementSibling.textContent = formatReportDateText(String(instance.timestamp_display || "—"));
   }}
   const fh6Date = card.querySelector(".fh6-display-date");
   if (fh6Date) {{
@@ -16881,7 +16883,7 @@ function updateScanBaselineStatus(state) {{
   let saved = REPORT_FALLBACK_UNKNOWN_DATE;
   if (state.savedAt) {{
     const date = new Date(state.savedAt);
-    if (!Number.isNaN(date.getTime())) saved = date.toLocaleString(REPORT_LOCALE);
+    if (!Number.isNaN(date.getTime())) saved = formatReportDateTime(date, {{seconds:true}});
   }}
   status.textContent = `${{REPORT_BASELINE_PREFIX}} ${{count}}${{REPORT_ITEM_SUFFIX}} / ${{saved}}`;
 }}
@@ -19683,7 +19685,7 @@ function renderCompareMembers(members, options = {{}}) {{
       <p class="compare-description compare-user-data">${{escapeCompareHtml(description)}}</p>
       <dl class="compare-meta">
         <dt>作成者</dt><dd class="compare-user-data">${{escapeCompareHtml(compareCreatorLabel(member))}}</dd>
-        <dt>取得日時</dt><dd>${{escapeCompareHtml(member.dataset.timestampDisplay || member.dataset.timestamp || "—")}}</dd>
+        <dt>取得日時</dt><dd>${{escapeCompareHtml(formatReportDateText(member.dataset.timestampDisplay || member.dataset.timestamp || "—"))}}</dd>
         <dt>バイナル数</dt><dd>${{vinyl>=0?vinyl.toLocaleString(REPORT_LOCALE):"—"}}</dd>
         <dt>作成方法監査</dt><dd>${{escapeCompareHtml(authorshipAuditLabel(member))}}</dd>
         <dt>整理状態</dt><dd>${{escapeCompareHtml(compareDecisionLabel(member))}}</dd>
@@ -19863,7 +19865,7 @@ function renderExactDuplicateModal(groupId) {{
       <dl class="compare-meta">
         <dt>作成者</dt><dd class="compare-user-data">${{escapeCompareHtml(compareCreatorLabel(member))}}</dd>
         <dt>FH6表示日付</dt><dd>${{escapeCompareHtml(member.dataset.fh6DateDisplay || "—")}}</dd>
-        <dt>取得日時</dt><dd>${{escapeCompareHtml(member.dataset.timestampDisplay || member.dataset.timestamp || "—")}}</dd>
+        <dt>取得日時</dt><dd>${{escapeCompareHtml(formatReportDateText(member.dataset.timestampDisplay || member.dataset.timestamp || "—"))}}</dd>
         <dt>バイナル数</dt><dd>${{vinyl >= 0 ? vinyl.toLocaleString(REPORT_LOCALE) : "—"}}</dd>
         <dt>作成方法監査</dt><dd>${{escapeCompareHtml(authorshipAuditLabel(member))}}</dd>
         <dt>Livery ID</dt><dd><code>${{escapeCompareHtml(member.dataset.liveryId || "—")}}</code></dd>
@@ -20010,7 +20012,7 @@ function scanDiffCardHtml(card) {{
   const vehicle = escapeDiagnosticHtml(card.querySelector(".vehicle")?.textContent || card.dataset.vehicle || "");
   const title = escapeDiagnosticHtml(card.dataset.titleDisplay || card.dataset.title || "");
   const creator = escapeDiagnosticHtml(card.dataset.creatorDisplay || card.dataset.creator || "—");
-  const acquired = escapeDiagnosticHtml(card.dataset.timestampDisplay || "");
+  const acquired = escapeDiagnosticHtml(formatReportDateText(card.dataset.timestampDisplay || ""));
   return `<div class="detail-item"><b>${{vehicle || REPORT_FALLBACK_UNKNOWN_VEHICLE}}</b><br>${{title || REPORT_FALLBACK_NO_TITLE}}<br><span class="small">${{creator}}${{acquired ? ` / ${{acquired}}` : ""}}</span></div>`;
 }}
 
@@ -20018,7 +20020,7 @@ function scanDiffRemovedHtml(entry) {{
   const vehicle = escapeDiagnosticHtml(entry?.vehicle || "");
   const title = escapeDiagnosticHtml(entry?.title || "");
   const creator = escapeDiagnosticHtml(entry?.creator || "—");
-  const acquired = escapeDiagnosticHtml(entry?.timestampDisplay || "");
+  const acquired = escapeDiagnosticHtml(formatReportDateText(entry?.timestampDisplay || ""));
   return `<div class="detail-item"><b>${{vehicle || REPORT_FALLBACK_UNKNOWN_VEHICLE}}</b><br>${{title || REPORT_FALLBACK_NO_TITLE}}<br><span class="small">${{creator}}${{acquired ? ` / ${{acquired}}` : ""}}</span></div>`;
 }}
 
@@ -20819,7 +20821,7 @@ function formatBackupTimestamp(value) {{
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return REPORT_FALLBACK_UNKNOWN_DATE;
-  return date.toLocaleString(REPORT_LOCALE);
+  return formatReportDateTime(date, {{seconds:true}});
 }}
 
 function updateBackupBadge(statusEl, timeEl, entry, currentSignature) {{
@@ -22620,7 +22622,7 @@ class App:
                 for entry in link["names"]:
                     links_box.insert("end", tr(
                         "creator_links.link_row_name", name=entry["name"], count=entry["count"],
-                        latest=entry["latest"] or "—",
+                        latest=format_display_date_text(entry["latest"]) or "—",
                     ))
                     state["link_rows"].append(entry["name"])
             if not overview["links"]:
@@ -22633,7 +22635,7 @@ class App:
                 header, screen = candidate["names"]
                 candidates_box.insert("end", tr(
                     "creator_links.screen_candidate_row", header=header, screen=screen, count=candidate["count"],
-                    last_seen=(candidate["last_seen"] or "—").replace("T", " "),
+                    last_seen=format_display_date_text(candidate["last_seen"]) or "—",
                 ))
                 state["candidate_rows"].append(candidate["names"])
             # 中身が近いペイントから見つけた候補

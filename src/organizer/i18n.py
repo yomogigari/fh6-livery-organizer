@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 from string import Formatter
+from datetime import date as _date, datetime as _datetime
 from typing import Mapping
 import json
 import math
+import re
 
 
 try:
@@ -362,3 +364,129 @@ html[data-pseudo-locale="qps"] .fh6-navigator-settings-title { white-space:norma
 }})();
 </script>"""
 
+
+
+# ---------------------------------------------------------------------------
+# 日付・日時の表示の形（人に見せる表示だけ。ログ・JSON・ファイル名・データの値は変えない）
+#   日本語：日付 YYYY/MM/DD、日時 YYYY/MM/DD HH:MM（元に秒・JST などがあれば残す）
+#   英語（と qps）：日付 DD/MM/YYYY、日時 DD/MM/YYYY HH:MM（同じく秒・JST などを残す）
+# FH6 のマイデザイン順の日付（ゲームの画面と同じ DD/MM/YYYY）は、この関数を通さずにそのまま出す。
+# レポートの JavaScript も、下の report_date_format_script() で同じ決まりの関数を持つ。
+# ---------------------------------------------------------------------------
+
+_DATE_TEXT_PATTERNS = (
+    # 2026-11-01 / 2026/11/01（年が先）
+    (re.compile(r"(\d{4})[-/](\d{2})[-/](\d{2})"), ("year", "month", "day")),
+    # 01/11/2026（FH6 の画面と同じ日が先の形）
+    (re.compile(r"(\d{2})/(\d{2})/(\d{4})"), ("day", "month", "year")),
+)
+# 日時の後ろ：時:分（:秒、小数の秒）と、文字のタイムゾーン（JST・UTC など）
+_DATE_TIME_TAIL = re.compile(r"(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:\s*([A-Z]{2,5}))?)?")
+
+
+def date_order(value: object | None = None) -> str:
+    """日付の並び。日本語は "ymd"（YYYY/MM/DD）、英語・qps は "dmy"（DD/MM/YYYY）。"""
+    language = get_language() if value is None else normalize_language(value)
+    return "dmy" if language in {EN_LANGUAGE_CODE, PSEUDO_LANGUAGE} else "ymd"
+
+
+def _join_date(year: int, month: int, day: int, language: object | None) -> str:
+    if date_order(language) == "dmy":
+        return f"{day:02d}/{month:02d}/{year:04d}"
+    return f"{year:04d}/{month:02d}/{day:02d}"
+
+
+def format_display_date(value: _date, language: object | None = None) -> str:
+    """日付（date・datetime）を、言語の形の文字にします。"""
+    return _join_date(value.year, value.month, value.day, language)
+
+
+def format_display_datetime(
+    value: _datetime, language: object | None = None, *, seconds: bool = False, zone: str = ""
+) -> str:
+    """日時を、言語の形の文字にします。seconds で秒を、zone（例 "JST"）で後ろのタイムゾーンを付けます。"""
+    clock = f"{value.hour:02d}:{value.minute:02d}" + (f":{value.second:02d}" if seconds else "")
+    text = f"{format_display_date(value, language)} {clock}"
+    return f"{text} {zone}" if zone else text
+
+
+def format_display_date_text(text: object, language: object | None = None) -> str:
+    """日付・日時の文字（2026-11-01、01/11/2026、2026-11-01T12:34:56、2026-11-01 12:34:56 JST など）を、
+    言語の形に書き直します。元にある秒・タイムゾーンは残します。読めない文字は、そのまま返します。"""
+    raw = "" if text is None else str(text)
+    stripped = raw.strip()
+    for pattern, order in _DATE_TEXT_PATTERNS:
+        head = pattern.match(stripped)
+        if not head:
+            continue
+        tail = _DATE_TIME_TAIL.fullmatch(stripped, head.end())
+        if not tail:
+            continue
+        parts = dict(zip(order, (int(head.group(1)), int(head.group(2)), int(head.group(3)))))
+        try:
+            parsed = _date(parts["year"], parts["month"], parts["day"])
+        except ValueError:
+            return raw
+        result = format_display_date(parsed, language)
+        if tail.group(1) is not None:
+            hour, minute = int(tail.group(1)), int(tail.group(2))
+            if hour > 23 or minute > 59 or (tail.group(3) is not None and int(tail.group(3)) > 59):
+                return raw
+            result += f" {hour:02d}:{minute:02d}" + (f":{tail.group(3)}" if tail.group(3) is not None else "")
+            if tail.group(4):
+                result += f" {tail.group(4)}"
+        return result
+    return raw
+
+
+def report_date_format_script(language: object | None = None) -> str:
+    """レポートの JavaScript の日付の関数（format_display_date_text と同じ決まり）を返します。
+
+    formatReportDate(Date)・formatReportDateTime(Date, {seconds, zone})・formatReportDateText(文字) を定めます。
+    """
+    order = json.dumps(date_order(language))
+    return """const REPORT_DATE_ORDER = %s;
+function reportDateJoin(year, month, day) {
+  const pad = (value, width) => String(value).padStart(width, "0");
+  return REPORT_DATE_ORDER === "dmy"
+    ? `${pad(day, 2)}/${pad(month, 2)}/${pad(year, 4)}`
+    : `${pad(year, 4)}/${pad(month, 2)}/${pad(day, 2)}`;
+}
+// 日付（Date）を言語の形にします（この PC の時刻）。
+function formatReportDate(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
+  return reportDateJoin(date.getFullYear(), date.getMonth() + 1, date.getDate());
+}
+// 日時（Date）を言語の形にします。seconds で秒、zone（例 "JST"）で後ろのタイムゾーンを付けます（この PC の時刻）。
+function formatReportDateTime(date, options = {}) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
+  const pad = value => String(value).padStart(2, "0");
+  let text = `${formatReportDate(date)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  if (options.seconds) text += `:${pad(date.getSeconds())}`;
+  return options.zone ? `${text} ${options.zone}` : text;
+}
+// 日付・日時の文字（2026-11-01、01/11/2026、2026-11-01 12:34:56 JST など）を言語の形に書き直します。
+// 元にある秒・タイムゾーンは残します。読めない文字はそのまま返します。
+function formatReportDateText(value) {
+  const raw = String(value ?? "");
+  const text = raw.trim();
+  const tail = "(?:[T ](\\\\d{2}):(\\\\d{2})(?::(\\\\d{2}))?(?:\\\\.\\\\d+)?(?:\\\\s*([A-Z]{2,5}))?)?$";
+  let year, month, day, match;
+  if ((match = new RegExp("^(\\\\d{4})[-/](\\\\d{2})[-/](\\\\d{2})" + tail).exec(text))) {
+    [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  } else if ((match = new RegExp("^(\\\\d{2})/(\\\\d{2})/(\\\\d{4})" + tail).exec(text))) {
+    [day, month, year] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  } else {
+    return raw;
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return raw;
+  let result = reportDateJoin(year, month, day);
+  if (match[4] !== undefined) {
+    if (Number(match[4]) > 23 || Number(match[5]) > 59 || (match[6] !== undefined && Number(match[6]) > 59)) return raw;
+    result += ` ${match[4]}:${match[5]}` + (match[6] !== undefined ? `:${match[6]}` : "");
+    if (match[7]) result += ` ${match[7]}`;
+  }
+  return result;
+}
+""" % order

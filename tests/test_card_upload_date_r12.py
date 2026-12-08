@@ -17,8 +17,9 @@ class CardUploadDateR12Tests(unittest.TestCase):
         cls.en = EN.read_text(encoding="utf-8")
 
     def test_standard_card_shows_creator_upload_date(self) -> None:
+        # 通常のカードのアップロード日は、レポートの言語の日付の形で出す（値は FH6 の画面と同じ形のまま持つ）
         self.assertIn(
-            '<dt class="fh6-normal-upload-date-row">アップロード日</dt><dd class="fh6-normal-upload-date-row fh6-upload-date-value" title="FH6画面の日付">{html.escape(r.fh6_date_display or "—")}</dd>',
+            '<dt class="fh6-normal-upload-date-row">アップロード日</dt><dd class="fh6-normal-upload-date-row fh6-upload-date-value" title="FH6画面の日付">{html.escape(format_display_date_text(r.fh6_date_display, report_language) or "—")}</dd>',
             self.source,
         )
 
