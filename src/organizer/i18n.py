@@ -224,6 +224,8 @@ html[data-pseudo-locale="qps"] .fh6-navigator-settings-title { white-space:norma
   const ATTR = {attr_json};
   const RUNTIME = {runtime_json};
   const jp = /[\u3040-\u30ff\u3400-\u9fff]/;
+  // 日本語の句読点・全角の記号だけの文（ヘルプの太字の間の「、」など）も、訳の表にあれば訳す
+  const jpMark = /[\u3000-\u303f\uff01-\uff5e]/;
   const protectedSelectors = [
     ".card h3", ".card .vehicle-meta", ".card .asset", ".card h4",
     ".card .desc", ".card .fh6-creator-display", ".card .fh6-display-date",
@@ -240,7 +242,9 @@ html[data-pseudo-locale="qps"] .fh6-navigator-settings-title { white-space:norma
 
   function translateResult(value) {{
     let s = String(value ?? "");
-    if (!jp.test(s)) return {{value:s, matched:false}};
+    if (!jp.test(s)) {{
+      return Object.prototype.hasOwnProperty.call(TEXT, s) ? {{value:TEXT[s], matched:true}} : {{value:s, matched:false}};
+    }}
     if (Object.prototype.hasOwnProperty.call(TEXT, s)) return {{value:TEXT[s], matched:true}};
     if (Object.prototype.hasOwnProperty.call(ATTR, s)) return {{value:ATTR[s], matched:true}};
 
@@ -292,6 +296,34 @@ html[data-pseudo-locale="qps"] .fh6-navigator-settings-title { white-space:norma
       if (pattern.test(s)) return {{value:s.replace(pattern, replacement), matched:true}};
     }}
 
+    // 「A / B / C」の形（絞り込みのまとめなど）。どの部分も訳せる（または日本語が無い）ときだけ、部分ごとに訳してつなぐ。
+    if (s.includes(" / ")) {{
+      const parts = s.split(" / ").map(part => translateResult(part));
+      if (parts.every(part => part.matched || !jp.test(part.value))) {{
+        return {{value:parts.map(part => part.value).join(" / "), matched:true}};
+      }}
+    }}
+    // 絞り込みの札の「…を解除」
+    wrapper = s.match(/^(.+)を解除$/);
+    if (wrapper) {{
+      const base = translateResult(wrapper[1]);
+      if (base.matched) return {{value:`${{RUNTIME.clear_prefix}}${{base.value}}`, matched:true}};
+    }}
+    // 「見出し: 値」（絞り込みの札・ボタンの説明）。見出しが訳の表にあるときだけ。値は訳せれば訳し、
+    // 訳せない値（検索の文字などの利用者のデータ）はそのまま残す。
+    wrapper = s.match(/^([^:：/]+): (.+)$/);
+    if (wrapper && (Object.prototype.hasOwnProperty.call(TEXT, wrapper[1]) || Object.prototype.hasOwnProperty.call(ATTR, wrapper[1]))) {{
+      const head = TEXT[wrapper[1]] ?? ATTR[wrapper[1]];
+      const value = translateResult(wrapper[2]);
+      return {{value:`${{head}}: ${{value.matched ? value.value : wrapper[2]}}`, matched:true}};
+    }}
+    // 「A 他N件」（絞り込みのまとめ）
+    wrapper = s.match(/^(.+) 他(\d+)件$/);
+    if (wrapper) {{
+      const base = translateResult(wrapper[1]);
+      if (base.matched || !jp.test(base.value)) return {{value:`${{base.value}} +${{wrapper[2]}}`, matched:true}};
+    }}
+
     // 動的な短いUI文言では、利用者データ領域を除外したうえで共通語を置換します。
     const fragments = [
 {EN_REPORT_FRAGMENTS_JS}
@@ -308,7 +340,7 @@ html[data-pseudo-locale="qps"] .fh6-navigator-settings-title { white-space:norma
   function translateTextNode(node) {{
     if (!node || protectedNode(node)) return;
     const oldValue = node.nodeValue || "";
-    if (!jp.test(oldValue)) return;
+    if (!jp.test(oldValue) && !jpMark.test(oldValue)) return;
     const trimmed = oldValue.trim();
     if (!trimmed) return;
     const result = translateResult(trimmed);
