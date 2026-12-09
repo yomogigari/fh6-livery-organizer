@@ -303,10 +303,13 @@ Fully closing FH6 before scanning is recommended.
 
 ■ Generated files
 
-Normal mode primarily generates:
+Normal mode generates:
 
 livery-organizer-for-fh6.html
-livery-organizer-for-fh6.xlsx
+
+When "Also create Excel (.xlsx)" is ON in the main window (OFF by default),
+livery-organizer-for-fh6.xlsx is also created. When OFF, no Excel file is
+created and report generation finishes sooner. An earlier Excel file is kept.
 
 Optional analysis JSON/CSV data can also be written under a data folder.
 HTML-side exports use names such as:
@@ -317,7 +320,7 @@ livery-organizer-for-fh6-decisions.csv
 livery-organizer-for-fh6-decisions-filtered.csv
 
 The normal HTML report embeds thumbnails and can usually be viewed as a
-standalone file. Excel also embeds thumbnails.
+standalone file. When created, Excel also embeds thumbnails.
 
 
 ■ Organizer data stored in the browser

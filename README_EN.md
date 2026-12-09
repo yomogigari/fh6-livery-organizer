@@ -4,7 +4,7 @@
 
 **Livery Organizer for FH6** is a Windows tool for listing, searching, and organizing paint designs (liveries) downloaded in the PC version of **Forza Horizon 6**.
 
-It reads information from the local FH6 GameSave and game assets and generates an HTML report with thumbnails, plus an Excel report. The generated HTML provides search, filtering, sorting, organization states, tags, notes, backups, FH6 My Designs ordering, and optional integration with **Navigator Bridge for FH6**.
+It reads information from the local FH6 GameSave and game assets and generates an HTML report with thumbnails (an Excel report can also be created in the settings). The generated HTML provides search, filtering, sorting, organization states, tags, notes, backups, FH6 My Designs ordering, and optional integration with **Navigator Bridge for FH6**.
 
 This repository and the release package contain three tools:
 
@@ -55,7 +55,7 @@ See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the 
 - List downloaded paint designs by vehicle
 - Resolve vehicle name, manufacturer, year, and related information from FH6 assets where available
 - Local HTML report with embedded thumbnails
-- Excel output with thumbnails
+- Excel output with thumbnails (when "Also create Excel (.xlsx)" is ON in the main window)
 - Search, filtering, and sorting by vehicle, manufacturer, creator, year, title, and other fields
 - 3D view of a livery applied to the car body from each report card (Livery Viewer for FH6)
 - A list of your saved vinyl groups shown as flat pictures, with similar groups and liveries that probably use them (View vinyl groups in Livery Viewer for FH6)
@@ -344,14 +344,15 @@ Livery Viewer for FH6 uses `uv` and Python 3.12. Run `src\viewer\start-viewer-gu
 
 ## Generated files
 
-Normal mode primarily generates:
+Normal mode generates:
 
 ```text
 livery-organizer-for-fh6.html
-livery-organizer-for-fh6.xlsx
 ```
 
-The HTML normally embeds thumbnails and can be viewed as a standalone file. Excel also embeds thumbnails.
+The HTML normally embeds thumbnails and can be viewed as a standalone file.
+
+When "Also create Excel (.xlsx)" is ON in the main window (OFF by default), `livery-organizer-for-fh6.xlsx` is also created. Excel also embeds thumbnails. When OFF, no Excel file is created and report generation finishes sooner. An Excel file created earlier is not deleted from the output folder. On the command line, use `--export-excel` / `--no-export-excel` (defaults to the saved setting).
 
 Optional analysis JSON/CSV files can be written under a `data` directory.
 

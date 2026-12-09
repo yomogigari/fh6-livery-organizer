@@ -180,12 +180,12 @@ class OrganizerIntegrationTests(unittest.TestCase):
     def test_output_bundle_is_localized(self) -> None:
         self.organizer.set_language("en")
         self.assertEqual(
-            self.organizer.output_bundle_label(embed_images=True, export_analysis_data=False),
+            self.organizer.output_bundle_label(embed_images=True, export_analysis_data=False, export_excel=True),
             "HTML (images embedded) + Excel",
         )
         self.organizer.set_language("ja")
         self.assertEqual(
-            self.organizer.output_bundle_label(embed_images=True, export_analysis_data=False),
+            self.organizer.output_bundle_label(embed_images=True, export_analysis_data=False, export_excel=True),
             "HTML（画像込み） + Excel",
         )
 

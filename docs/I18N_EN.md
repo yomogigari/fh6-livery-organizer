@@ -119,7 +119,7 @@ The report locale is `ja-JP` for Japanese and `en-US` for English-like developme
 
 ## Excel localization
 
-The Excel report follows the Organizer language active when it is generated.
+The Excel report follows the Organizer language active when it is generated. It is created only when "Also create Excel (.xlsx)" is ON (OFF by default).
 
 - Japanese keeps the existing `ペイント一覧` sheet and Japanese system labels.
 - English uses `Paint List` and English Organizer-generated labels.

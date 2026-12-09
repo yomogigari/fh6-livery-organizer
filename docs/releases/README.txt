@@ -258,7 +258,10 @@ GUIが起動したら、必要に応じて以下を確認してから解析を�
 通常モードでは、レポート出力先に以下を生成します。
 
 livery-organizer-for-fh6.html
-livery-organizer-for-fh6.xlsx
+
+主の窓の「Excel（.xlsx）も作る」を入にすると（初期値は切）、
+livery-organizer-for-fh6.xlsx も作ります。切のときはExcelを作らず、
+その分レポートの作成が早く終わります。前に作ったExcelは消しません。
 
 必要に応じて data フォルダーへJSON / CSVの解析データも出力できます。
 HTML上からユーザーデータ、判定バックアップ、CSVなどを保存する場合は、
@@ -270,7 +273,7 @@ livery-organizer-for-fh6-decisions.csv
 livery-organizer-for-fh6-decisions-filtered.csv
 
 通常のHTMLではサムネイル画像を埋め込むため、HTML単体で閲覧できます。
-Excelにもサムネイル画像を埋め込みます。
+Excelを作ったときは、Excelにもサムネイル画像を埋め込みます。
 
 
 ■ 主な機能

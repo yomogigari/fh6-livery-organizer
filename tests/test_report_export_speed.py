@@ -164,7 +164,7 @@ class ReportExportSpeedTests(unittest.TestCase):
             records.append(self.record(20, str(images[0])))
             records.append(self.record(21, str(root / "missing.webp")))
             html_path = self.o.write_report(root, records, self.stats(len(records)), out, embed_images=True,
-                                            fh6_records=records)
+                                            fh6_records=records, export_excel=True)
             text = html_path.read_text(encoding="utf-8")
             for path in images:
                 uri = "data:image/webp;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
@@ -237,7 +237,7 @@ class ReportExportSpeedTests(unittest.TestCase):
 
             with mock.patch.object(Path, "read_bytes", read_bytes):
                 html_path = self.o.write_report(root, records, self.stats(2), out, embed_images=True,
-                                                fh6_records=records)
+                                                fh6_records=records, export_excel=True)
             text = html_path.read_text(encoding="utf-8")
             self.assertEqual(records[1].parse_warnings, [f"thumbnail embed failed: {PermissionError(13, 'denied', bad)}"])
             self.assertEqual(text.count('<div class="noimg">No thumbnail</div>'), 1)

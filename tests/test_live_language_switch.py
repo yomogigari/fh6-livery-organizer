@@ -116,6 +116,28 @@ class OrganizerLiveLanguageTests(unittest.TestCase):
         self.app._on_language_selected()
         self.root.update_idletasks()
 
+    def test_excel_export_option_defaults_off_and_is_saved(self) -> None:
+        # 「Excel（.xlsx）も作る」：既定は切。主の窓に並び、入にすると設定に保存する（窓は出さない）
+        self.assertIs(self.app.excel_var.get(), False)
+        self.assertIs(self.app.current_settings()[organizer.EXPORT_EXCEL_SETTINGS_KEY], False)
+        self.assertIn(organizer.tr("option.export_excel"), widget_texts(self.app.master))
+        self.app.excel_var.set(True)
+        self.assertIs(self.app.current_settings()[organizer.EXPORT_EXCEL_SETTINGS_KEY], True)
+        self.app._save_settings_now()
+        self.assertTrue(self.saved_settings)
+        self.assertIs(self.saved_settings[-1][organizer.EXPORT_EXCEL_SETTINGS_KEY], True)
+        # 保存した値で開き直すと、入のまま
+        with mock.patch.object(organizer, "load_settings", return_value={
+                "language": "ja", "save_root": str(self.save_root), "game_root": "",
+                organizer.EXPORT_EXCEL_SETTINGS_KEY: True}):
+            second = tk.Toplevel(self.root)
+            second.withdraw()
+            try:
+                app = organizer.App(second)
+                self.assertIs(app.excel_var.get(), True)
+            finally:
+                second.destroy()
+
     def test_report_changes_notice_shows_only_when_needed(self) -> None:
         notice = self.app._report_notice
         self.assertEqual(notice.winfo_manager(), "")

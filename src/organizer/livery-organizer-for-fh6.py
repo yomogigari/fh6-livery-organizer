@@ -2697,13 +2697,21 @@ def fh6_process_running() -> bool:
     return False
 
 
+# Excel（livery-organizer-for-fh6.xlsx）も作るか。既定は切（作らない。作成の時間も省く）
+EXPORT_EXCEL_SETTINGS_KEY = "export_excel"
+EXPORT_EXCEL_DEFAULT = False
+
+
 def output_bundle_label(
     *,
     embed_images: bool = True,
     export_analysis_data: bool = False,
+    export_excel: bool = EXPORT_EXCEL_DEFAULT,
 ) -> str:
     """1回の実行で作成されるファイル・フォルダ構成を表示用に説明します。"""
-    parts = [tr("output.embedded_html") if embed_images else "HTML", "Excel"]
+    parts = [tr("output.embedded_html") if embed_images else "HTML"]
+    if export_excel:
+        parts.append("Excel")
     if not embed_images:
         parts.insert(1, "thumbnails/")
     if export_analysis_data:
@@ -2716,6 +2724,7 @@ def output_bundle_entries(
     *,
     embed_images: bool = True,
     export_analysis_data: bool = False,
+    export_excel: bool = EXPORT_EXCEL_DEFAULT,
 ) -> list[tuple[str, Path]]:
     """想定される出力物を、利用者向けの一定した順序で返します。"""
     entries: list[tuple[str, Path]] = [
@@ -2723,7 +2732,8 @@ def output_bundle_entries(
     ]
     if not embed_images:
         entries.append((tr("output.thumbnails"), outdir / "thumbnails"))
-    entries.append(("Excel", outdir / "livery-organizer-for-fh6.xlsx"))
+    if export_excel:
+        entries.append(("Excel", outdir / "livery-organizer-for-fh6.xlsx"))
     if export_analysis_data:
         entries.append((tr("output.analysis_data"), outdir / "data"))
     return entries
@@ -2736,6 +2746,7 @@ def generator_preflight(
     *,
     embed_images: bool = True,
     export_analysis_data: bool = False,
+    export_excel: bool = EXPORT_EXCEL_DEFAULT,
 ) -> dict:
     """GameSaveや出力先へ書き込まずに、ジェネレーターの実行準備状態を評価します。"""
     items: list[dict[str, str]] = []
@@ -2764,6 +2775,7 @@ def generator_preflight(
     delivery = output_bundle_label(
         embed_images=embed_images,
         export_analysis_data=export_analysis_data,
+        export_excel=export_excel,
     )
     items.append({"key": "delivery", "state": "ok", "label": tr("path.output_bundle"), "detail": delivery})
 
@@ -2781,6 +2793,7 @@ def support_environment_info(
     *,
     embed_images: bool = True,
     export_analysis_data: bool = False,
+    export_excel: bool = EXPORT_EXCEL_DEFAULT,
 ) -> dict:
     """GameSaveや出力先へ触れず、コピー可能なトラブルシューティング情報を収集します。"""
     preflight = generator_preflight(
@@ -2789,6 +2802,7 @@ def support_environment_info(
         outdir,
         embed_images=embed_images,
         export_analysis_data=export_analysis_data,
+        export_excel=export_excel,
     )
     not_set = tr("support.not_set")
     return {
@@ -2805,6 +2819,7 @@ def support_environment_info(
         "output_bundle": output_bundle_label(
             embed_images=embed_images,
             export_analysis_data=export_analysis_data,
+            export_excel=export_excel,
         ),
         "preflight": preflight,
         "creator_links": _creator_links_support_counts(),
@@ -5634,8 +5649,11 @@ def write_report(
     export_analysis_data: bool = False,
     fh6_records: Optional[list[LiveryRecord]] = None,
     content_threshold_percent: Optional[int] = None,
+    export_excel: bool = EXPORT_EXCEL_DEFAULT,
 ) -> Path:
-    """content_threshold_percent は類似候補「中身が近い」の一致の割合（60・70・80・90。省くと 70）です。"""
+    """content_threshold_percent は類似候補「中身が近い」の一致の割合（60・70・80・90。省くと 70）です。
+    export_excel が切のときは livery-organizer-for-fh6.xlsx を作らず、レポートにも Excel のボタン・説明を出しません
+    （前に作った xlsx が出力先に残っていても、利用者のファイルなので消しません）。"""
     # v0.4.40: レポート書込層でも読み取り専用境界を強制し、
     # 直接関数呼び出しでGUI/CLIのチェックを迂回できないようにします。
     ensure_safe_output_directory(root, outdir)
@@ -12835,7 +12853,7 @@ body.dark-theme .creator-color-palette {{
         <div class="secondary-action-group-actions">
           <button id="exportCsv" type="button">全件CSV</button>
           <button id="exportFilteredCsv" type="button">表示中CSV</button>
-          <button id="downloadExcel" type="button">Excel</button>
+          {'<button id="downloadExcel" type="button">Excel</button>' if export_excel else ""}
         </div>
       </section>
 
@@ -13398,7 +13416,7 @@ body.dark-theme .creator-color-palette {{
           <tbody>
             <tr><td>全件 CSV</td><td>全ペイントを出力します。現在の判定・タグ・メモ・お気に入り・後で確認を反映します。</td></tr>
             <tr><td>表示中 CSV</td><td>現在表示しているカードだけを、画面上の並び順と同じ行順で出力します。</td></tr>
-            <tr><td>Excel</td><td>レポート生成時の <code>livery-organizer-for-fh6.xlsx</code> です。サムネイルを含みますが、HTML を開いた後の判定変更はリアルタイムには反映しません。</td></tr>
+            {'<tr><td>Excel</td><td>レポート生成時の <code>livery-organizer-for-fh6.xlsx</code> です。サムネイルを含みますが、HTML を開いた後の判定変更はリアルタイムには反映しません。</td></tr>' if export_excel else ""}
             <tr><td>ユーザーデータ JSON</td><td>判定、タグ、メモ、お気に入り、後で確認、作成者カラー、UI 状態、スキャン状態をブラウザから保存します。別 PC への整理内容の移行にも使えます。</td></tr>
             <tr><td>判定バックアップ JSON</td><td>残す / 削除候補を中心に保存する軽量バックアップです。</td></tr>
           </tbody>
@@ -13409,7 +13427,7 @@ body.dark-theme .creator-color-palette {{
           HTML だけを別 PC へ移しても元ブラウザの <code>localStorage</code> は移らないため、整理内容はユーザーデータ保存 / 復元で移行します。
         </p>
         <p>
-          通常出力は HTML と Excel です。
+          通常出力は HTML です。「Excel（.xlsx）も作る」を入にした場合は Excel も作ります。
           「解析用データを data フォルダへ出力」を有効にした場合だけ、JSON / CSV の解析用データを追加生成します。
           解析用データは HTML 表示には不要です。
         </p>
@@ -13450,7 +13468,7 @@ body.dark-theme .creator-color-palette {{
           0 バイト以外で「読み取り不可ZIP」が表示された場合は、<code>--inspect-vehicle-assets</code> で FH6 本体を変更せず、空 ZIP と該当 ZIP の相対パス・例外種別・先頭シグネチャを確認できます。
         </p>
         <div class="help-tip">
-          出力構成には HTML と Excel を常に含みます。
+          出力構成には HTML を常に含み、「Excel（.xlsx）も作る」が入のときは Excel も含みます。
           サムネイル埋め込みが ON の場合は HTML に画像を含め、OFF の場合は <code>thumbnails</code> フォルダも生成します。
           解析データが ON の場合だけ <code>data</code> を追加します。
         </div>
@@ -13490,7 +13508,7 @@ body.dark-theme .creator-color-palette {{
           <tbody>
             <tr><th>表示</th><td>ダーク / ライトテーマと、約 150 px 幅のコンパクト表示を切り替えます。コンパクト表示では、追加表示する項目を選択できます。</td></tr>
             <tr><th>連続整理</th><td>次の未決定、未完了車種の最初 / 前 / 次、K / D 後の自動移動を利用できます。</td></tr>
-            <tr><th>エクスポート</th><td>全件 CSV、表示中 CSV、Excel を出力します。</td></tr>
+            <tr><th>エクスポート</th><td>全件 CSV、表示中 CSV を出力します。Excel を作ったレポートでは Excel も開けます。</td></tr>
             <tr><th>バックアップ・復元</th><td>ユーザーデータ保存 / 復元、判定バックアップ / 復元を利用できます。</td></tr>
             <tr><th>メンテナンス</th><td>操作履歴、動作診断、判定状態の全消去を利用できます。動作診断では、カード / CSV の対応、重複キー、車種件数、進捗メタデータ、サムネイル参照、マイデザイン番号、FH6 実スロット、FH6 表示日付、再 DL 重複グループを確認します。</td></tr>
           </tbody>
@@ -13749,6 +13767,8 @@ body.dark-theme .creator-color-palette {{
 <script>
 const FH6_BUILD = "v{VERSION}";
 const REPORT_LOCALE = {json.dumps(report_locale, ensure_ascii=False)};
+// Excel（livery-organizer-for-fh6.xlsx）を作ったか（主の窓の「Excel（.xlsx）も作る」）
+const REPORT_EXCEL_EXPORTED = {json.dumps(bool(export_excel))};
 {report_date_format_script(report_language)}const REPORT_FALLBACK_UNKNOWN_ERROR = {json.dumps(report_fallback_unknown_error, ensure_ascii=False)};
 const REPORT_FALLBACK_PROMISE_ERROR = {json.dumps(report_fallback_promise_error, ensure_ascii=False)};
 const REPORT_FALLBACK_UNKNOWN_DATE = {json.dumps(report_fallback_unknown_date, ensure_ascii=False)};
@@ -19350,7 +19370,7 @@ async function runSelfDiagnostics() {{
       "vehicleWorkflowBar","vehicleProgressNoneCount","vehicleProgressPartialCount","vehicleProgressCompleteCount",
       "unfinishedVehiclesOnly","previousUnfinishedVehicleQuick","nextUnfinishedVehicleQuick","vehicleWorkflowHint",
       "organizationCompletionSummary","organizationCompletionStatus","organizationCompletionCounts","organizationCompletionBackup",
-      "bulkUndecided","bulkTag","tagManagerModal","tagManagerMode","tagManagerSource","tagManagerTarget","tagManagerApply","exportCsv","exportFilteredCsv","downloadExcel","helpAction","themeToggle",
+      "bulkUndecided","bulkTag","tagManagerModal","tagManagerMode","tagManagerSource","tagManagerTarget","tagManagerApply","exportCsv","exportFilteredCsv",...(REPORT_EXCEL_EXPORTED ? ["downloadExcel"] : []),"helpAction","themeToggle",
       "reportInfoAction","reportInfoPanel","reportInfoOverview","reportInfoBackup","reportOverviewTab","reportBackupTab",
       "filterPanelConditions","filterPanelBulk","filterConditionsTab","filterBulkTab",
       "helpBasicsTab","helpOrganizeTab","helpDataTab","helpEnvironmentTab",
@@ -19382,7 +19402,8 @@ async function runSelfDiagnostics() {{
         `要素なし ${{integrity.thumbnailMissingElements.length}} / 参照なし ${{integrity.thumbnailMissingSources.length}}件`],
       ["サムネイル読込", thumbnailCheck.ok, `${{thumbnailCheck.checked}}件確認 / ${{thumbnailCheck.failed.length}}件失敗`],
       ["表示中CSV順序", typeof cardsInCurrentDisplayOrder === "function", "現在のDOM表示順"],
-      ["Excel", Boolean(document.getElementById("downloadExcel")), "livery-organizer-for-fh6.xlsx"],
+      ["Excel", REPORT_EXCEL_EXPORTED ? Boolean(document.getElementById("downloadExcel")) : !document.getElementById("downloadExcel"),
+        REPORT_EXCEL_EXPORTED ? "livery-organizer-for-fh6.xlsx" : "作らない設定"],
       ["固定UI要素", requiredIds.every(id => document.getElementById(id)), `${{requiredIds.filter(id => !document.getElementById(id)).length}}件不足`],
       ["複数絞り込み", multiFilterSelects.every(select => select.multiple), `${{multiFilterSelects.filter(select => !select.multiple).length}}件未対応`],
       ["UI state schema", UI_STATE_VERSION === 4, `v${{UI_STATE_VERSION}}`],
@@ -21206,7 +21227,7 @@ function downloadExcelReport() {{
     alert("Excelファイルを開けませんでした。レポートフォルダ内の livery-organizer-for-fh6.xlsx を確認してください。");
   }}
 }}
-document.getElementById("downloadExcel").addEventListener("click", downloadExcelReport);
+document.getElementById("downloadExcel")?.addEventListener("click", downloadExcelReport);
 
 const UI_STATE_KEY = "livery-organizer-for-fh6-ui-v4";
 const LEGACY_UI_STATE_KEYS = ["livery-organizer-for-fh6-ui-v3", "fh6-livery-organizer-ui-v3", "fh6-livery-organizer-ui-v2"];
@@ -21585,12 +21606,13 @@ updateStartupReadiness();
     _write_text_parts(html_path, doc_parts)
     del doc_parts, groups_html
 
-    # HTMLを先に利用可能にしてからExcelを生成します。
-    # Excelの内容・ファイル名・生成有無は従来と同じです。
+    # HTMLを先に利用可能にしてからExcelを生成します（「Excel（.xlsx）も作る」が入のときだけ）。
     # 1行目にはExcel標準のオートフィルターを設定し、固定表示します。
-    xlsx_path, xlsx_image_count = write_excel_report(records, outdir, image_files=report_image_files)
-    stats["excel_file"] = str(xlsx_path)
-    stats["excel_images_embedded"] = xlsx_image_count
+    stats["excel_exported"] = bool(export_excel)
+    if export_excel:
+        xlsx_path, xlsx_image_count = write_excel_report(records, outdir, image_files=report_image_files)
+        stats["excel_file"] = str(xlsx_path)
+        stats["excel_images_embedded"] = xlsx_image_count
     return html_path
 
 
@@ -21604,8 +21626,9 @@ def scan_and_report(
     export_analysis_data: bool = False,
     creator_links: Optional[list[list[str]]] = None,
     content_threshold_percent: Optional[int] = None,
+    export_excel: Optional[bool] = None,
 ) -> Path:
-    """creator_links・content_threshold_percent を省くと、Organizer の設定（settings.json）の値を使います。"""
+    """creator_links・content_threshold_percent・export_excel を省くと、Organizer の設定（settings.json）の値を使います。"""
     # 任意のdata/出力を作成する前に安全性を確認します。
     ensure_safe_output_directory(root, outdir)
 
@@ -21619,6 +21642,8 @@ def scan_and_report(
     if content_threshold_percent is None:
         content_threshold_percent = load_settings().get(PAINT_CONTENT_THRESHOLD_SETTINGS_KEY)
     content_threshold_percent = normalize_content_threshold_percent(content_threshold_percent)
+    if export_excel is None:
+        export_excel = bool(load_settings().get(EXPORT_EXCEL_SETTINGS_KEY, EXPORT_EXCEL_DEFAULT))
     apply_creator_links([*records, *fh6_records], creator_links)
     applied_stats = mark_applied_liveries(records, progress=progress)
     stats = dict(stats)
@@ -21655,16 +21680,19 @@ def scan_and_report(
         export_analysis_data=export_analysis_data,
         fh6_records=fh6_records,
         content_threshold_percent=content_threshold_percent,
+        export_excel=export_excel,
     )
 
     if verbose:
         print()
         print(tr("log.complete", folders=stats["raw_livery_folders"], paints=stats["unique_liveries"], vehicles=stats["unique_car_ids"], vehicle_db=len(vehicle_db)))
-        print(tr("log.output_bundle", bundle=output_bundle_label(embed_images=embed_images, export_analysis_data=export_analysis_data)))
+        print(tr("log.output_bundle", bundle=output_bundle_label(
+            embed_images=embed_images, export_analysis_data=export_analysis_data, export_excel=export_excel)))
         for label, path in output_bundle_entries(
             report.parent,
             embed_images=embed_images,
             export_analysis_data=export_analysis_data,
+            export_excel=export_excel,
         ):
             print(f"{label}: {path}")
         print(tr("complete.source_unchanged"))
@@ -21706,6 +21734,7 @@ class App:
         default_out = saved_out or detected_out
         default_copy = bool(saved.get("embed_thumbnails", saved.get("copy_thumbnails", True)))
         default_analysis = bool(saved.get("export_analysis_data", False))
+        default_excel = bool(saved.get(EXPORT_EXCEL_SETTINGS_KEY, EXPORT_EXCEL_DEFAULT))
         default_content_threshold = normalize_content_threshold_percent(saved.get(PAINT_CONTENT_THRESHOLD_SETTINGS_KEY))
         # 作成者のまとめ（名前が変わった作成者を同じ人として扱う結び付け）
         self._creator_links_raw = saved.get(CREATOR_LINKS_SETTINGS_KEY)
@@ -21726,6 +21755,7 @@ class App:
         self.out_var = tk.StringVar(value=display_path_text(default_out))
         self.copy_var = tk.BooleanVar(value=default_copy)
         self.analysis_var = tk.BooleanVar(value=default_analysis)
+        self.excel_var = tk.BooleanVar(value=default_excel)
         self._content_threshold_labels = {
             percent: (tr("option.content_threshold_default", percent=percent)
                       if percent == PAINT_CONTENT_THRESHOLD_DEFAULT_PERCENT
@@ -21755,6 +21785,7 @@ class App:
             self.out_var,
             self.copy_var,
             self.analysis_var,
+            self.excel_var,
             self.content_threshold_var,
         ):
             var.trace_add("write", self._schedule_save_settings)
@@ -21862,6 +21893,11 @@ class App:
             frm,
             text=tr("option.export_analysis"),
             variable=self.analysis_var,
+        ).pack(anchor="w", pady=(0, 3))
+        ttk.Checkbutton(
+            frm,
+            text=tr("option.export_excel"),
+            variable=self.excel_var,
         ).pack(anchor="w", pady=(0, 6))
         # 類似候補「中身が近い」の一致の割合（既定 70% は今までと同じ結果）
         threshold_row = ttk.Frame(frm)
@@ -22127,6 +22163,7 @@ class App:
             "output_root": native_path_text(self.out_var.get().strip()),
             "embed_thumbnails": bool(self.copy_var.get()),
             "export_analysis_data": bool(self.analysis_var.get()),
+            EXPORT_EXCEL_SETTINGS_KEY: bool(self.excel_var.get()),
             PAINT_CONTENT_THRESHOLD_SETTINGS_KEY: self._content_threshold_percent(),
             CREATOR_LINKS_SETTINGS_KEY: self._creator_links_setting(),
         }
@@ -22244,6 +22281,7 @@ class App:
                 bundle=output_bundle_label(
                     embed_images=bool(self.copy_var.get()),
                     export_analysis_data=bool(self.analysis_var.get()),
+                    export_excel=bool(self.excel_var.get()),
                 ),
             ))
 
@@ -22273,6 +22311,7 @@ class App:
             outdir,
             embed_images=bool(self.copy_var.get()),
             export_analysis_data=bool(self.analysis_var.get()),
+            export_excel=bool(self.excel_var.get()),
         )
         return format_support_environment_text(info)
 
@@ -23200,6 +23239,7 @@ class App:
             outdir,
             embed_images=bool(self.copy_var.get()),
             export_analysis_data=bool(self.analysis_var.get()),
+            export_excel=bool(self.excel_var.get()),
         )
         marker = {
             "ready": tr("marker.ready"),
@@ -23321,6 +23361,7 @@ class App:
 
         embed_images = bool(self.copy_var.get())
         export_analysis_data = bool(self.analysis_var.get())
+        export_excel = bool(self.excel_var.get())
         content_threshold_percent = self._content_threshold_percent()
         self._scan_running = True
         self.scan_btn.configure(state="disabled")
@@ -23332,6 +23373,7 @@ class App:
             bundle=output_bundle_label(
                 embed_images=embed_images,
                 export_analysis_data=export_analysis_data,
+                export_excel=export_excel,
             ),
         ))
 
@@ -23385,6 +23427,7 @@ class App:
                     export_analysis_data=export_analysis_data,
                     fh6_records=fh6_records,
                     content_threshold_percent=content_threshold_percent,
+                    export_excel=export_excel,
                 )
                 stats = dict(stats)
                 stats["vehicle_db_count"] = len(vehicle_db)
@@ -23395,6 +23438,7 @@ class App:
                     stats,
                     embed_images,
                     export_analysis_data,
+                    export_excel,
                 )
             except Exception as e:
                 self.master.after(0, self.failed, e)
@@ -23461,6 +23505,7 @@ class App:
         stats: dict,
         embed_images: bool,
         export_analysis_data: bool,
+        export_excel: bool = EXPORT_EXCEL_DEFAULT,
     ):
         self.progress.stop()
         self._scan_running = False
@@ -23477,8 +23522,9 @@ class App:
             vehicle_db=stats.get("vehicle_db_count", 0),
         ))
         self.log(f"HTML: {display_path_text(report)}")
+        # 「Excel（.xlsx）も作る」が切のときは、前に作った xlsx が残っていても知らせに出さない
         excel_path = report.parent / "livery-organizer-for-fh6.xlsx"
-        if excel_path.exists():
+        if export_excel and excel_path.exists():
             self.log(f"Excel: {display_path_text(excel_path)}")
         if stats.get("analysis_data_exported"):
             self.log(tr("log.analysis_path", path=display_path_text(report.parent / "data")))
@@ -23489,9 +23535,12 @@ class App:
             bundle=output_bundle_label(
                 embed_images=embed_images,
                 export_analysis_data=export_analysis_data,
+                export_excel=export_excel,
             ),
         ))
         self.log(tr("log.portable_embedded") if embed_images else tr("log.portable_external"))
+        if export_excel:
+            self.log(tr("log.portable_excel"))
         try:
             cache_marker = datetime.now().strftime("%Y%m%d%H%M%S%f")
             webbrowser.open_new_tab(
@@ -23508,6 +23557,7 @@ class App:
                 report.parent,
                 embed_images=embed_images,
                 export_analysis_data=export_analysis_data,
+                export_excel=export_excel,
             )
         ]
         self.show_report_complete_dialog(
@@ -23573,6 +23623,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--export-analysis-data",
         action="store_true",
         help=tr("cli.export_analysis_help"),
+    )
+    p.add_argument(
+        "--export-excel",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=tr("cli.export_excel_help"),
     )
     p.add_argument(
         "--similar-content-threshold",
@@ -23893,12 +23949,15 @@ def main() -> int:
         outdir = args.out or (Path(saved_output) if saved_output else (Path.home() / "Documents" / DEFAULT_REPORT_DIR_NAME))
         embed_images = not args.no_embed_images if args.no_embed_images else bool(saved.get("embed_thumbnails", saved.get("copy_thumbnails", True)))
         export_analysis_data = bool(args.export_analysis_data or saved.get("export_analysis_data", False))
+        export_excel = (bool(saved.get(EXPORT_EXCEL_SETTINGS_KEY, EXPORT_EXCEL_DEFAULT))
+                        if args.export_excel is None else bool(args.export_excel))
         info = support_environment_info(
             scan_root,
             game_root,
             outdir,
             embed_images=embed_images,
             export_analysis_data=export_analysis_data,
+            export_excel=export_excel,
         )
         print(format_support_environment_text(info))
         return 2 if info["preflight"]["state"] == "error" else 0
@@ -23944,6 +24003,7 @@ def main() -> int:
         game_root=args.game_root,
         export_analysis_data=args.export_analysis_data,
         content_threshold_percent=args.similar_content_threshold,
+        export_excel=args.export_excel,
     )
     try:
         webbrowser.open(report.resolve().as_uri())

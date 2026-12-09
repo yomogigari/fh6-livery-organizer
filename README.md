@@ -4,7 +4,7 @@
 
 **Livery Organizer for FH6** は、PC版 **Forza Horizon 6** でダウンロードしたペイント（Livery）を、ローカル環境で一覧化・検索・整理するためのWindows向けツールです。
 
-GameSaveから取得した情報をもとに、サムネイル付きのHTMLレポートとExcelを生成します。生成されたHTMLでは、検索・絞り込み・並び替え・整理状態・タグ・メモ・バックアップなどを利用できます。
+GameSaveから取得した情報をもとに、サムネイル付きのHTMLレポートを生成します（設定でExcelも作れます）。生成されたHTMLでは、検索・絞り込み・並び替え・整理状態・タグ・メモ・バックアップなどを利用できます。
 
 このリポジトリと配布物には、次の3つのツールが入っています。
 
@@ -55,7 +55,7 @@ Organizer・Livery Viewer for FH6・Navigator Bridge for FH6 の3つは、そろ
 - ダウンロード済みペイントを車種ごとに一覧化
 - FH6本体のゲームアセットから車名・メーカー・年式等を可能な範囲で取得
 - サムネイルを埋め込んだローカルHTMLレポート
-- サムネイル付きExcel出力
+- サムネイル付きExcel出力（主の窓の「Excel（.xlsx）も作る」を入にしたとき）
 - 車種・メーカー・作成者・年式などによる検索、絞り込み、並び替え
 - レポートの各カードから、ペイントを車体に貼った3D表示（Livery Viewer for FH6）
 - 保存したバイナルグループの一覧と平らな絵の表示、似ている候補・使っていそうなペイント（Livery Viewer for FH6 の「バイナルグループを見る」）
@@ -375,14 +375,15 @@ Livery Viewer for FH6 は、uvとPython 3.12を使います。`src\viewer\start-
 
 ## 生成ファイル
 
-通常モードでは、主に次の2ファイルを生成します。
+通常モードでは、次のファイルを生成します。
 
 ```text
 livery-organizer-for-fh6.html
-livery-organizer-for-fh6.xlsx
 ```
 
-HTMLにはサムネイル画像が埋め込まれるため、通常はHTML単体で閲覧できます。Excelにもサムネイル画像が埋め込まれます。
+HTMLにはサムネイル画像が埋め込まれるため、通常はHTML単体で閲覧できます。
+
+主の窓の「Excel（.xlsx）も作る」を入にすると（初期値は切）、`livery-organizer-for-fh6.xlsx` も作ります。Excelにもサムネイル画像が埋め込まれます。切のときはExcelを作らず、その分レポートの作成が早く終わります。前に作ったExcelが出力先に残っていても消しません。命令行では `--export-excel` / `--no-export-excel` で選べます（省くと設定の値）。
 
 必要に応じて `data` フォルダーへ解析用JSON / CSVを追加出力できます。
 
