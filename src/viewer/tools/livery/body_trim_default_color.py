@@ -1109,11 +1109,11 @@ def _license_plate_fields(reader: _TextureReader, content_root: Path, family: st
         "base_color_texture": diffuse,
         "method": "license-plate-original-textures", "approximation": None,
     }
-    # 凹凸（NormalTexture）は字の板だけ。地の板の plate_jpn_base_nrml は平らな所の値が (195,195,212)（XY が 0.53 ずつ
-    # 傾いた向き）で、そのまま法線にすると地が暗い灰色になった（2026-11-29、Car 3359 の後ろ）。値の意味（符号付きの
-    # 形式か、別の用途か）が分かるまで使わない。字の板の plate_jpn_atlas_nrml は平らな所が (127,127,255)。
+    # 凹凸（NormalTexture）。字の板の plate_jpn_atlas_nrml は符号なしの BC5 で今までの読み方のまま。地の板の
+    # plate_jpn_base_nrml は符号付きの BC5 で、シェーダーと同じ読み方（xy＝2×値−1。license_plate の説明）にする
+    # （2026-12-06。以前は符号付きの値をそのまま法線にして、平らな所が 0.53 傾き、地が暗い灰色になったので使わなかった）。
     normal = (_part_png_entry(reader, refs.get(lp.NORMAL_PARAMETER), output_dir, "normal")
-              if family == lp.ATLAS_FAMILY else None)
+              if family == lp.ATLAS_FAMILY else _plate_base_normal_entry(reader, refs.get(lp.NORMAL_PARAMETER), output_dir))
     if normal is not None:
         fields["normal_texture"] = {**normal, "uv_channel": 0, "repeat": [1.0, 1.0], "intensity": 1.0}
     if family == lp.ATLAS_FAMILY:
@@ -1129,6 +1129,47 @@ def _license_plate_fields(reader: _TextureReader, content_root: Path, family: st
             "plate_characters": characters,
         })
     return fields
+
+
+# 地の板の法線の PNG の長い辺の上限（原本は 512×256。字の凹凸が細かいので部品の画像の 256 より大きくする）
+PLATE_NORMAL_MAX_SIZE = 512
+
+
+def _plate_base_normal_entry(reader: _TextureReader, game_ref: str | None, output_dir: Path | None) -> dict | None:
+    """ナンバーの地の板の法線を、シェーダーの読み方（license_plate.shader_normal_from_signed）の PNG にする。
+
+    符号付きの BC5 でなければ、部品の凹凸の法線と同じ書き出し（_part_png_entry）。読めなければ None。
+    """
+    from . import license_plate as lp
+    from .fh6_swatch import decode_swatch_image, swatch_encoding
+    if not game_ref or output_dir is None or pmf.is_flat_texture(game_ref):
+        return None
+    data = reader.read(game_ref)
+    if data is None:
+        return None
+    if swatch_encoding(data) != lp.SIGNED_NORMAL_ENCODING:
+        return _part_png_entry(reader, game_ref, output_dir, "normal")
+    key = f"lo4fh6-plate-normal-shader-x2m1\0{_ref_sha(reader, game_ref, data)}"
+    name = hashlib.sha256(key.encode("ascii")).hexdigest() + ".png"
+    target = output_dir / name
+    entry = {"file": name, "source_texture": game_ref, "decode": "shader-x2-minus-1"}
+    if target.is_file():
+        return entry
+    image, _meta = decode_swatch_image(data)
+    if image is None:
+        return None
+    from PIL import Image
+    image = lp.shader_normal_from_signed(image)
+    if max(image.size) > PLATE_NORMAL_MAX_SIZE:
+        scale = PLATE_NORMAL_MAX_SIZE / max(image.size)
+        image = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.LANCZOS)
+    with _target_lock(target):
+        if not target.is_file():
+            output_dir.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_suffix(".png.tmp")
+            image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
+            temporary.replace(target)
+    return entry
 
 
 def _parameter_rgb(effective: dict, name: str) -> list[float] | None:
@@ -2065,10 +2106,12 @@ def _resolve_chunk(items: list, content_root: Path, vehicle_archive: Path, outpu
             index = {name.replace("\\", "/").casefold(): name for name in archive.namelist()}
             for sha, value in items:
                 entry, material_id = value[0], value[1]
+                # 置き場所ごとの上書きの記録（鍵は上書きの SHA）は、元の MatI の SHA（value[3]）で原本を確かめる
+                mati_sha = value[3] if len(value) > 3 else sha
                 try:
                     # Carbin の上書きがある材質だけ、上書きのバイト列を渡す
                     extra = {"override_data": value[2]} if len(value) > 2 else {}
-                    found[sha] = _resolve(archive, index, entry, material_id, sha, content_root, vehicle_archive,
+                    found[sha] = _resolve(archive, index, entry, material_id, mati_sha, content_root, vehicle_archive,
                                           reader, shader_defaults, output, **extra)
                 except Exception as exc:  # noqa: BLE001  1 つの糸で順に行ったときと同じ例外を、元の順で出す
                     if raise_first:
@@ -2125,8 +2168,16 @@ def build_body_trim_colors(mesh_path: Path | str, *, content_root: Path | str,
     groups: dict[str, dict] = {}
     unresolved: dict[str, int] = {}
     output = Path(texture_output_dir) if texture_output_dir else None
-    overrides = carbin_overrides_for_glb(document, vehicle_archive)
+    overrides, placement_overrides = carbin_placement_overrides(document, vehicle_archive)
     items = sorted((sha, value + (overrides[sha],) if sha in overrides else value) for sha, value in wanted.items())
+    # 置き場所ごとの上書き（2026-12-06）：上書きのバイト列の SHA を鍵にした記録を足し、ページは置き場所の識別と材質名で
+    # 部品の鍵をその記録に差し替える（placement_material_overrides）。元の MatI は元の SHA の記録と同じ物を読む。
+    placement_items: dict[str, tuple] = {}
+    for _identity, _material, base_sha, payload in placement_overrides:
+        key = _sha(payload)
+        if base_sha in wanted and key not in wanted:
+            placement_items.setdefault(key, wanted[base_sha] + (payload, base_sha))
+    items += sorted(placement_items.items())
     # 材質ごとの記録（_resolve）は互いに独立で、半分ほどは GIL を外す（画像の復号・ZIP の展開・PNG の圧縮）。
     # 多いときは糸に分けて並べ、元の順で組み立てる（結果と例外は 1 つの糸で順に行ったときと同じ。2026-11-23）
     resolved = _resolve_materials(items, content_root, vehicle_archive, output,
@@ -2143,16 +2194,91 @@ def build_body_trim_colors(mesh_path: Path | str, *, content_root: Path | str,
             unresolved[reason] = unresolved.get(reason, 0) + 1
             continue
         groups[sha] = record
+    placements = [{"instance_identity": identity, "material_name": material, "material_sha256": base_sha,
+                   "group": _sha(payload)}
+                  for identity, material, base_sha, payload in placement_overrides
+                  if base_sha in groups and _sha(payload) in groups]
+    window_glass = _window_glass_records(document, content_root, vehicle_archive)
     # 車体の GLB の SHA は、ファイルの識別で覚えた値を使う（変換の係・段の検査・材質の証拠と 1 か所。2026-11-23）
     from .bytes_memo import file_sha256_hex
     return {
         "schema": SCHEMA,
         "source_glb_sha256": file_sha256_hex(mesh_path),
         "groups": groups,
+        **({"placement_material_overrides": placements} if placements else {}),
+        **({"window_glass": window_glass} if window_glass else {}),
         "counts": {"materials": len(wanted), "resolved": len(groups), "unresolved": unresolved,
-                   **({"carbin_material_overrides": len(overrides)} if overrides else {})},
+                   **({"carbin_material_overrides": len(overrides)} if overrides else {}),
+                   **({"carbin_placement_overrides": len(placements)} if placements else {}),
+                   **({"window_glass": len(window_glass)} if window_glass else {})},
         "game_shader_gpu_verified": False,
     }
+
+
+# 窓（GLB の役割 glass）のうち、ガラスの材質らしい名前の部品（2026-12-06）。黒い枠（blackGlass）は除く。
+WINDOW_GLASS_NAME = re.compile(r"(?i)(gls|glass|window|windshield)")
+WINDOW_GLASS_EXCLUDED_NAME = re.compile(r"(?i)black")
+WINDOW_FAMILY_PREFIX = "car_window"
+WINDOW_PLAYER_COLOR_PARAMETER = "PlayerColorSwitchBool"
+
+
+def _window_glass_records(document: dict, content_root: Path, vehicle_archive: Path) -> dict[str, dict]:
+    """窓の材質（シェーダー car_window・car_window_limotint）の原本の色の値を、MatI の SHA ごとに返す（2026-12-06）。
+
+    原本：MatI → 親 MaterialBin（_fmnext/glass/glass_window_side・glass_window_rear・glass_windshield 等）→ ShaderBin の
+    GlassColorColorParam（通る光の色、線形）と PlayerColorSwitchBool（真なら色は使う人の色 g_CarUserColor0＝ペイントの
+    WindowGlass の記録）。部品の色の記録（groups）とは別の欄にする（窓は塗装・部品の判定に使わない）。
+    ページは、ペイントに窓の記録が無い窓と、使う人の色を使わない窓（前の窓）に、この色を使う。読めない窓は入れない。
+    """
+    wanted: dict[str, tuple[str, int]] = {}
+    for node in document.get("nodes") or []:
+        extras = node.get("extras") or {}
+        if extras.get("lo4fh6_role") != "glass":
+            continue
+        name = str(extras.get("lo4fh6_material_name") or "")
+        if not WINDOW_GLASS_NAME.search(name) or WINDOW_GLASS_EXCLUDED_NAME.search(name):
+            continue
+        entry = extras.get("lo4fh6_source_entry")
+        material_id = extras.get("lo4fh6_original_matI_id")
+        sha = extras.get("lo4fh6_original_material_sha256")
+        if isinstance(entry, str) and type(material_id) is int and isinstance(sha, str) and len(sha) == 64:
+            wanted.setdefault(sha.lower(), (entry, material_id))
+    if not wanted:
+        return {}
+    found: dict[str, dict] = {}
+    shader_defaults: dict = {}
+    try:
+        with zipfile.ZipFile(vehicle_archive) as archive, shared_archive_reads():
+            reader = _TextureReader(content_root, archive, vehicle_archive.stem)
+            try:
+                index = {name.replace("\\", "/").casefold(): name for name in archive.namelist()}
+                for sha, (entry, material_id) in sorted(wanted.items()):
+                    context: dict = {}
+                    try:
+                        record, _reason = _resolve_base(archive, index, entry, material_id, sha, content_root,
+                                                        vehicle_archive, reader, shader_defaults, None, context)
+                    except Exception:  # noqa: BLE001  読めない窓は今までどおり（決まった色）
+                        continue
+                    family = str(context.get("family") or "")
+                    if (record is None or not family.startswith(WINDOW_FAMILY_PREFIX)
+                            or not record.get("glass_rgba_hex")):
+                        continue
+                    switch = ((context.get("effective") or {}).get(WINDOW_PLAYER_COLOR_PARAMETER) or {}).get("value")
+                    if not isinstance(switch, bool):
+                        defaults, _textures = _shader_defaults_all(content_root, family, shader_defaults)
+                        switch = defaults.get(WINDOW_PLAYER_COLOR_PARAMETER)
+                    found[sha] = {
+                        "shader_family": family,
+                        "material_path": record.get("material_path"),
+                        "glass_rgba_hex": record["glass_rgba_hex"],
+                        "glass_color_linear": record.get("glass_color_linear"),
+                        "player_color_switch": switch if isinstance(switch, bool) else None,
+                    }
+            finally:
+                reader.close()
+    except (OSError, zipfile.BadZipFile):
+        return {}
+    return found
 
 
 _CARBIN_OVERRIDE_PARENT = re.compile(rb"(?i)game:\\[^\x00\r\n]*?\.materialbin")
@@ -2169,8 +2295,21 @@ def carbin_overrides_for_glb(document: dict, vehicle_archive: Path) -> dict[str,
 
     原本：Carbin の CarRenderModel の MaterialOverrides（材質名 → MaterialBin の Bundle）。ゲームはその置き場所で、
     ModelBin の同じ名前の MatI を差し替える。部品の記録は MatI の SHA ごとに 1 つなので、同じ SHA のすべての部品
-    （置き場所）が同じ上書きを持つときだけ当てる（上書きの無い置き場所と混ざる・上書きが違うときは当てない）。
+    （置き場所）が同じ上書きを持つときだけ、ここで SHA ごとに当てる。上書きの無い置き場所と混ざる・上書きが違う物は
+    carbin_placement_overrides が置き場所ごとに分ける（2026-12-06）。
     全車で 34 台・420 件。中身が ModelBin の MatI と違うのは 7 台・18 件で、違いは UV_Orientation_floatVal（0 に戻す）。
+    """
+    return carbin_placement_overrides(document, vehicle_archive)[0]
+
+
+def carbin_placement_overrides(document: dict, vehicle_archive: Path
+                               ) -> tuple[dict[str, bytes], list[tuple[str, str, str, bytes]]]:
+    """(SHA ごとに当てる上書き, 置き場所ごとに当てる上書きの並び) を返す。
+
+    後者は、同じ MatI の SHA を持つ部品のうち、上書きの有無・中身が置き場所で違う物の
+    (置き場所の識別 lo4fh6_instance_identity, 材質名（小文字）, 元の MatI の SHA, 上書きのバイト列)。
+    上書きの無い置き場所は元の SHA の記録のまま描く（全車で、共有のカーボンの MatI d8ee7336… を使う koe_one_15 の
+    前バンパー・MCL_650SSpider_14 の前後バンパー・ULT_EvolutionCoupe_15 のミラー。2026-11-29 の調べ）。
     """
     from .independent_chassis.carbin_reader import carbin_material_overrides
     from .independent_chassis.source_static_preview_selection import original_static_instance_identity
@@ -2179,7 +2318,7 @@ def carbin_overrides_for_glb(document: dict, vehicle_archive: Path) -> dict[str,
         with zipfile.ZipFile(vehicle_archive) as archive:
             carbins = [name for name in archive.namelist() if name.casefold().endswith(".carbin")]
             if len(carbins) != 1:
-                return {}
+                return {}, []
             for model, entries in carbin_material_overrides(archive.read(carbins[0])):
                 try:
                     identity = original_static_instance_identity(model)
@@ -2189,10 +2328,12 @@ def carbin_overrides_for_glb(document: dict, vehicle_archive: Path) -> dict[str,
                 for name, payload in entries:
                     slot.setdefault(name.casefold(), payload)
     except Exception:  # noqa: BLE001  Carbin を読めなければ上書きを当てない（今までどおり）
-        return {}
+        return {}, []
     if not by_identity:
-        return {}
+        return {}, []
     chosen: dict[str, bytes | None] = {}
+    mixed: set[str] = set()
+    seen: list[tuple[str, str, str, bytes | None]] = []
     for node in document.get("nodes") or []:
         extras = node.get("extras") or {}
         if extras.get("lo4fh6_role") not in TRIM_ROLES:
@@ -2201,15 +2342,25 @@ def carbin_overrides_for_glb(document: dict, vehicle_archive: Path) -> dict[str,
         if not isinstance(sha, str) or len(sha) != 64:
             continue
         sha = sha.lower()
-        slot = by_identity.get(str(extras.get("lo4fh6_instance_identity") or ""))
-        payload = slot.get(str(extras.get("lo4fh6_material_name") or "").casefold()) if slot else None
+        identity = str(extras.get("lo4fh6_instance_identity") or "")
+        material = str(extras.get("lo4fh6_material_name") or "").casefold()
+        slot = by_identity.get(identity)
+        payload = slot.get(material) if slot else None
         if payload is not None and _sha(payload) == sha:
             payload = None  # 中身が同じ上書き（420 件の多く）は当てる物が無い
+        seen.append((identity, material, sha, payload))
         if sha in chosen and chosen[sha] != payload:
-            chosen[sha] = None  # 置き場所ごとに違う。SHA ごとの記録では分けられないので当てない
+            mixed.add(sha)  # 置き場所ごとに違う。下で置き場所ごとに分ける
         else:
             chosen.setdefault(sha, payload)
-    return {sha: payload for sha, payload in chosen.items() if payload is not None}
+    placements: list[tuple[str, str, str, bytes]] = []
+    for identity, material, sha, payload in seen:
+        if sha in mixed and payload is not None and identity:
+            item = (identity, material, sha, payload)
+            if item not in placements:
+                placements.append(item)
+    return ({sha: payload for sha, payload in chosen.items() if payload is not None and sha not in mixed},
+            placements)
 
 
 # 車種ごとのキャッシュの版。結果の形や意味を変えたら上げる（ソースの変更はキーに自動で入る）。
@@ -2228,7 +2379,13 @@ def carbin_overrides_for_glb(document: dict, vehicle_archive: Path) -> dict[str,
 # r11：プロジェクターのレンズの見た目と光り方、半透明の樹脂の粗さ、色の無いラベルの ShaderBin の既定の色、色を塗る板
 #     （car_tinthack）の色、塗る場所に結び付かない塗装の部品のカーボンの記録を足した（2026-11-29）。
 # r12：ナンバーの板に原本の画像（地の「日本301」・下の段の字の升の並び plate_characters）を足した（2026-11-29）。
-BODY_TRIM_CACHE_REVISION = "r12-20261129-license-plate"
+# r13：同じ MatI の SHA を共有する部品で、Carbin の材質の上書きが置き場所ごとに違うとき、上書きの SHA を鍵にした記録と
+#      置き場所の対応（placement_material_overrides）を足した（2026-12-06。結果の形が変わるので上げた）。
+# r14：窓の材質の原本の色（window_glass）と、ナンバーの地の板の法線（符号付きの BC5 を xy＝2×値−1 で読んだ PNG）を
+#      足した（#222。2026-12-06）。#222 は版を上げずコードの SHA の鍵だけで作り直していたので、まとめ
+#      feature/integrate-20261206 で r13（#221）と両方を含む版として上げた。
+# r15：塗装の材質の利用者のペイントの印（user_livery、UserLiverySwitchBool）を足した（2026-12-08。模様の無い外装の調べ）。
+BODY_TRIM_CACHE_REVISION = "r15-20261208-user-livery"
 BODY_TRIM_CACHE_KIND = "body-trim-colors"
 _TEXTURE_FILE = re.compile(r"[0-9a-f]{64}\.png")
 

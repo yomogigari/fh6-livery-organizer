@@ -15,9 +15,14 @@ from typing import Any
 from fh_livery_preview_core.raster_decals import FH6RasterDecalResolver
 
 MAGIC = b"LO4GRD01"
-VERSION = 1
+# 版 2（2026-12-10）：項目に、描く四角の幅・高さ（ペイントの層の座標）を足した（ENTRY の後ろの 2 つの f32）。
+VERSION = 2
 HEADER = struct.Struct("<8sII")
-ENTRY = struct.Struct("<IIII")
+# 番号・画像の幅・高さ（画素）・RGBA のバイト数・描く四角の幅・高さ（層の座標）
+ENTRY = struct.Struct("<IIIIff")
+# ビニールの図形の座標（fh6_vinyl_local_geometry.parse_fh6_burg_geometry の raw × 幅 ÷ 255）は、ModelBin の座標の
+# 32767 ÷ 127.5 倍（Vinyls.zip の図形で、層の幅 ÷ 形の幅がすべて 256.996 になる）。デカールも同じ層の座標で描く。
+VINYL_UNITS_PER_MODEL_UNIT = 32767.0 / 127.5
 
 DECAL_DATABASE_CONTRACT = "fh6-gamedb-livery-decals-source-path-v1"
 # ゲームに無いステッカーの代わりに入れる、完全に透明な 1x1 の画像（描画は「その層を飛ばす」のと同じ）。
@@ -129,7 +134,9 @@ def build_gpu_raster_decal_pack(
             reason = "decals-zip-missing"
         if reason:
             omitted.append({"raster_id": raster_id, "asset_id": asset_id, "reason": reason})
-            entries.append(ENTRY.pack(raster_id, *OMITTED_PLACEHOLDER_SIZE, len(OMITTED_PLACEHOLDER_RGBA))
+            # 透明なので四角の大きさは描く結果に効かない（画素の大きさのまま）
+            entries.append(ENTRY.pack(raster_id, *OMITTED_PLACEHOLDER_SIZE, len(OMITTED_PLACEHOLDER_RGBA),
+                                      *map(float, OMITTED_PLACEHOLDER_SIZE))
                            + OMITTED_PLACEHOLDER_RGBA)
             continue
         source = resolver(asset_id)
@@ -143,7 +150,17 @@ def build_gpu_raster_decal_pack(
         pixels = rgba.tobytes()
         if width <= 0 or height <= 0 or len(pixels) != width * height * 4:
             raise ValueError(f"Raster decal ID {raster_id} のRGBA寸法が不正です")
-        entries.append(ENTRY.pack(raster_id, width, height, len(pixels)) + pixels)
+        # 描く四角の大きさは、ゲームのロゴの形（decal<番号>.modelbin の頂点の範囲）を層の座標にした値（2026-12-10）。
+        # 以前は画像の画素の数（256）で描き、ゲームより 18% 大きかった（Car 2544 の FORZA HORIZON 6 の「6」が
+        # バンパーの横のマーカーにかかって欠けた。ゲームでは形の 0.8438 × 257.0 ＝ 216.85 の大きさ）。
+        quad = getattr(resolver, "quad_extent", None)
+        extent = quad(asset_id) if quad is not None else None
+        if (not isinstance(extent, tuple) or len(extent) != 2
+                or not all(isinstance(v, float) and 0.0 < v < 1.0e3 for v in extent)):
+            raise ValueError(f"Raster ID {raster_id} に対応する原本decal{asset_id}の形（ModelBin）を読めません")
+        entries.append(ENTRY.pack(raster_id, width, height, len(pixels),
+                                  extent[0] * VINYL_UNITS_PER_MODEL_UNIT, extent[1] * VINYL_UNITS_PER_MODEL_UNIT)
+                       + pixels)
 
     payload = HEADER.pack(MAGIC, VERSION, len(ids)) + b"".join(entries)
     return payload, {

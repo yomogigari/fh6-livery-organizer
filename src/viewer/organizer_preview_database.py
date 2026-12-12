@@ -95,6 +95,12 @@ def gamedb_enabled(suite_settings_file: Path | None = None) -> bool:
         return True
 
 
+def gamedb_turned_off(settings_file: Path | None = None, suite_settings_file: Path | None = None) -> bool:
+    """設定画面で「GameDB を使う」を切にしているか（resolve_database_path が、その設定のために GameDB を使わないとき）。
+    ホイールの大きさの欄の説明の文を分けるのに使う（2026-12-07）。"""
+    return _uses_suite(settings_file, suite_settings_file) and not gamedb_enabled(suite_settings_file)
+
+
 def save_gamedb_enabled(enabled: bool, suite_settings_file: Path | None = None) -> None:
     from lo4fh6_desktop_suite.settings import update_settings
     update_settings({"apps": {"viewer": {"use_gamedb": bool(enabled)}}}, path=suite_settings_file)

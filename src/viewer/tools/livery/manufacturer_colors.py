@@ -53,6 +53,9 @@ class ManufacturerColor:
     material_path: str
     material_slots: tuple[str, ...]
     material_index_mask: int | None
+    # 項目ごとの (材質のスロット名, 色, 材質の場所)。先頭の項目以外（2 色目・3 色目・ホイール・飾りなど）も持つ
+    # （2026-12-06。slot_entry で塗る場所の名前から引く）
+    slot_entries: tuple[tuple[tuple[str, ...], tuple[float, float, float] | None, str], ...] = ()
 
     def public_metadata(self) -> dict[str, Any]:
         return {
@@ -88,7 +91,59 @@ def _color_from_group(group: dict) -> ManufacturerColor:
         material_path=str(first["source_material_path"]) if first else "",
         material_slots=tuple(first.get("material_slot_names") or ()) if first else (),
         material_index_mask=first.get("material_index_mask") if first else None,
+        slot_entries=tuple(
+            (tuple(entry.get("material_slot_names") or ()), _rgb_tuple(entry.get("source_preview_rgb_f32")),
+             str(entry.get("source_material_path") or ""))
+            for entry in entries),
     )
+
+
+# 色でない項目の材質のうち、ページが描き方を変えられる物（2026-12-07）。材質の場所の最後の名前（小文字・拡張子なし）→ 種類。
+# - livery_sticker（carpaint_default）：シェーダー car_livery で、材質に画像の割当が無い（Roughness_Shift だけ）。
+#   塗る場所の部品にはペイントのステッカーだけが載り、下地の色は描かない（全車で 506 項目。Stripes に 422）。
+# - nodraw（specialcase）：シェーダー car_nodraw。部品を描かない（181 項目）。
+# 車種ごとの模様の材質（dod_superbee_livery_001_gen9 等、画像の割当あり）・livery_transmissive は、まだ扱わない
+# （今までどおり先頭の項目の色）。
+NON_COLOR_SLOT_MATERIALS = {"livery_sticker": "livery", "nodraw": "nodraw"}
+
+
+def _material_stem(path: str) -> str:
+    stem = path.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    return stem[:-len(".materialbin")] if stem.endswith(".materialbin") else stem
+
+
+def slot_entry(color: ManufacturerColor, slot: str = "", *, binding_hex: str = "",
+               non_color: bool = False) -> dict[str, Any] | None:
+    """工場出荷色 1 つの項目のうち、材質のスロット名が slot（塗る場所の名前。大小を区別しない）の物。
+
+    原本の ManufacturerColors.bin は、色ごとに項目（材質のスロット名の並び・見本の色・材質）を持つ。先頭の項目は
+    Body・Hood・Mirror・Wing、ほかの項目は Body_SecondaryColor・Stripes・Trim1・Wheel1・Override1 などで、
+    ゲームはメーカー指定色を選んだ塗る場所に、その名前のスロットの項目の材質を使う。
+    binding_hex を渡すと、名前の代わりに GLB の結び付けの値（塗る場所の名前の FNV-1a 64、大文字 16 桁）で引く。
+    見つからない・2 つ以上の項目にあるときは None。
+    non_color を真にすると、色でない項目のうち NON_COLOR_SLOT_MATERIALS の材質（livery_sticker・nodraw）は
+    None でなく slot_material_kind（"livery"・"nodraw"）を付けて返す（2026-12-07。塗装の部品の描き方を変える）。
+    """
+    from .named_paint_groups import paint_group_binding_hex
+    wanted = slot.casefold()
+    binding = binding_hex.upper()
+
+    def matches(name: str) -> bool:
+        return paint_group_binding_hex(name) == binding if binding else name.casefold() == wanted
+
+    found = [(rgb, path) for names, rgb, path in color.slot_entries if any(matches(name) for name in names)]
+    if len(found) != 1 or found[0][0] is None or not found[0][1]:
+        return None
+    rgb, path = found[0]
+    # 材質が色でない項目（純正の模様のステッカー livery_sticker・*_livery_custom、描かない NoDraw）は、見本の色で
+    # 塗ると違う物になるので使わない（Stripes 等。2026-12-06 の撮影で 3960 の Stripes が #140014 になった）
+    stem = _material_stem(path)
+    if "livery" in stem or "nodraw" in stem:
+        kind = NON_COLOR_SLOT_MATERIALS.get(stem) if non_color else None
+        if kind is None:
+            return None
+        return {"unit_rgb_hex": _unit_rgb_hex(rgb), "material_path": path, "slot_material_kind": kind}
+    return {"unit_rgb_hex": _unit_rgb_hex(rgb), "material_path": path}
 
 
 def decode_manufacturer_colors(data: bytes) -> list[ManufacturerColor]:
@@ -153,6 +208,15 @@ def read_vehicle_manufacturer_colors(asset: VehicleAsset) -> tuple[str, list[Man
     raise ManufacturerColorError(
         f"{asset.archive_name} has no decodable manufacturercolors.bin: " + "; ".join(failures[:4])
     )
+
+
+def resolve_vehicle_manufacturer_slot_color(asset: VehicleAsset, selector: int, *, slot: str = "",
+                                            binding_hex: str = "", non_color: bool = False) -> dict[str, Any] | None:
+    """選択番号の工場出荷色のうち、塗る場所（スロット名か結び付けの値）の項目の色と材質（slot_entry）。無ければ None。"""
+    _member, palette = read_vehicle_manufacturer_colors(asset)
+    if not 0 <= selector < len(palette) or not palette[selector].enabled:
+        return None
+    return slot_entry(palette[selector], slot, binding_hex=binding_hex, non_color=non_color)
 
 
 def resolve_vehicle_manufacturer_color(asset: VehicleAsset, selector: int) -> dict[str, Any]:

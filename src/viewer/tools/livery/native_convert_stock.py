@@ -27,7 +27,7 @@ from . import native_convert_glb, native_kernels
 
 _DECLARED: dict = {}
 _FUNCTIONS = ("lo4_stock_new", "lo4_stock_free", "lo4_stock_model", "lo4_stock_instance", "lo4_stock_report",
-              "lo4_stock_pack", "lo4_stock_take")
+              "lo4_stock_pack", "lo4_stock_take", "lo4_stock_bone_alias")
 
 
 def _library():
@@ -58,6 +58,8 @@ def _library():
     lib.lo4_stock_pack.restype = ctypes.c_int64
     lib.lo4_stock_take.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, size_p]
     lib.lo4_stock_take.restype = ctypes.c_int64
+    lib.lo4_stock_bone_alias.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_size_t, ctypes.c_int32]
+    lib.lo4_stock_bone_alias.restype = ctypes.c_int64
     _DECLARED[id(lib)] = lib
     return lib
 
@@ -104,6 +106,13 @@ class StockSession:
             count, pointer = 0, None
         index = self._lib.lo4_stock_model(self._handle, raw, len(raw), pointer, count)
         return index if index >= 0 else None
+
+    def bone_alias(self, model: int, blob: int, bone: int) -> bool:
+        """覚えた ModelBin の塊 blob の、記録の骨の名前（lo4fh6_original_rigid_bone_name）に使う骨の番号を bone にする
+        （根に載りスキンで動くメッシュの付け先の骨。2026-12-08）。扱えなければ False。"""
+        if self._handle is None:
+            return False
+        return self._lib.lo4_stock_bone_alias(self._handle, model, blob, bone) == 0
 
     def instance(self, model: int, raw, picks: array, instance_matrix, **head) -> tuple[int, int] | None:
         """置き場所 1 つ分。picks は描く Mesh の塊の番号（array("I")、描く順）。head は NativeSelectPlanner.head_parts の引数。

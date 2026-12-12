@@ -129,8 +129,10 @@
         const image = Object.assign(make('img'), {alt: ''});
         image.dataset.id = item.id;
         seen.observe(image);
+        // 日付は言語の形（date-format.mjs を設定画面に一緒に埋め込む。2026-12-09）
+        const date = item.date ? formatDisplayDateText(item.date, languageInput.value === 'en' ? 'en' : 'ja') : '';
         card.append(image, make('b', '', item.title || t('untitled')), make('span', 'small', item.car),
-          make('span', 'small', [item.creator, item.date].filter(Boolean).join(' ・ ')));
+          make('span', 'small', [item.creator, date].filter(Boolean).join(' ・ ')));
         card.addEventListener('click', () => choose(result.root + '\\' + item.id));
         return card;
       }));

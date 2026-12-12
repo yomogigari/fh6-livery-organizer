@@ -25,7 +25,7 @@ from .modelbin_geometry_decoder import parse_bundle,mesh_decode,mesh_lod,extract
 from .source_skeleton_pose import read_bones,world_bone_matrices,transform_source_geometry,original_modelbin_attachment_matrix,presentation_brake_matrices,presentation_control_arm_matrices
 from .source_surface_stage import read_source_masks,source_uv_affine,original_shadow_only,native_uv3_side_allowance
 from .source_material_stage import original_materials,resolve_mesh_material
-from .source_deformation_stage import decode_original_skin,decode_original_morph
+from .source_deformation_stage import decode_original_skin,decode_original_morph,skin_attach_bone,mesh_bone_name
 from .source_deformation_glb import append_source_deformation_accessors
 from .original_shader_role_audit import OriginalShaderReferenceIndex,research_role_from_verified_family,research_shader_livery_permission
 from .source_stock_scene import _source_entry,_highest_detail_lod
@@ -100,7 +100,15 @@ MAX_RESEARCH_GLB_BYTES=256*1024*1024
 #    ＋陰のチャンネル channel（'r' か 'b'）],
 #    'models': {ModelBin のファイル名（小文字、拡張子なし）: maps の番号}, 'skipped': {理由: 数}}
 # 同じ ModelBin のファイル名で陰の画像が違う置き場所（全車で 7 件）は、取り違えないよう陰を付けない。
-# 車の ZIP に無い画像（ブレーキの共有の画像など、ほかのフォルダーの参照）は、今は渡さない（skipped に数える）。
+# 車の ZIP に無い画像のうち、車用の共有の画像の ZIP（cars/_library/Textures.zip。車の材質と同じ階層。media/_library の
+# 同じ名前の ZIP は使わない）の陰のフォルダーの物も渡す。2026-12-06 はブレーキ（ao_rotors・ao_calipers・libraryao/brakes）
+# だけ、2026-12-07 から下回り・ナンバー・ロールケージ・ホイール等の陰のフォルダーすべて（PART_AO_LIBRARY_FOLDER_NAMES）。
+# 全 705 車の Carbin の数え（2026-12-07）：ao_rotors 2,108 件・533 台、ao_calipers 1,952 件・516 台、
+# libraryao/undercarriage 1,760 件・448 台（下回りの controlarms_a_ao）、ao_wheels 1,057 件・262 台、libraryao/brakes
+# 796 件・110 台、genericassetao 692 件・298 台（ナンバー plate_a_ao・ロールケージ rollcage_a_ao・バンパーの枠等）、
+# libraryao/wheels 352 件・88 台、libraryao 173 件・66 台（ナンバー plate_ao・default_ao）、ほかに車種ごとの
+# libraryao/<車種>・z_<車種>/ao・ao（ライトバー等）。陰でない画像を指す参照（lightglows のライトの覆い 2 件、
+# _fmnext/globaltexture の一様な灰色等 3 件）は渡さない（skipped の not_ao_folder）。
 PART_AO_KEY='lo4fh6_part_ao'
 # BC7（形式 9）の陰の画像は 4 チャンネルで、陰は B に入っている（2026-11-29 の調べ。全車の Textures/AO/Swatches の
 # 陰の画像は BC7 が 9,199 枚・550 台、BC4 が 7,841 枚・459 台、符号つきの BC4 が 15 枚）。BC7 の R・G は 0.5 を
@@ -128,7 +136,35 @@ def _part_ao_member(game_path:str,media:str)->str|None:
     return part
 
 
-# 陰の画像の開けた面を白にそろえる倍率：陰の島の画素（値が 8 より大きい画素）の中央の値を 1 とみなす（上限 3・下限 1）。
+# 車用の共有の画像の ZIP（車の ZIP と同じフォルダーの _library/Textures.zip）のうち、部品の陰に使ってよいフォルダー：
+# 道のどこかのフォルダーの名前が次のどれかか、ao_ で始まる物（ao_rotors・ao_calipers・ao_wheels）
+PART_AO_LIBRARY_PREFIX='game:/media/cars/_library/textures/'
+PART_AO_LIBRARY_FOLDER_NAMES=frozenset({'ao','libraryao','genericassetao'})
+
+
+def _part_ao_library_folder_ok(part:str)->bool:
+    """cars/_library/textures の下の道（小文字）が、陰の画像のフォルダーの中か。"""
+    folders=part.split('/')[:-1]
+    return any(name in PART_AO_LIBRARY_FOLDER_NAMES or name.startswith('ao_') for name in folders)
+
+
+def _part_ao_library_reference(game_path:str)->tuple[str|None,str]:
+    """共有の陰の画像の、cars/_library/Textures.zip の中の名前（小文字）と、渡さないときの理由。"""
+    source=game_path.replace('\\','/').casefold()
+    if not source.startswith(PART_AO_LIBRARY_PREFIX):return None,'not_in_vehicle_archive'
+    part=source[len(PART_AO_LIBRARY_PREFIX):]
+    if '/../' in '/'+part or not part.endswith('.swatchbin'):return None,'not_in_vehicle_archive'
+    if not _part_ao_library_folder_ok(part):return None,'not_ao_folder'
+    return part,''
+
+
+def _part_ao_library_member(game_path:str)->str|None:
+    """共有の陰の画像の、cars/_library/Textures.zip の中の名前（小文字）。陰のフォルダーの外の参照なら None。"""
+    return _part_ao_library_reference(game_path)[0]
+
+
+# 陰の画像の開けた面を白にそろえる倍率：陰の島の画素（値が 8 より大きい画素）の中央の値を 1 とみなす（上限 3・下限 1。
+# 値の幅が狭い画像は、上限を広げる。下の PART_AO_SCALE_WIDE_LIMIT）。
 # 陰の画像は本来、開けた面では白に近い。HON_CivicTypeR_15 などは外板の平らな所まで灰色（ドアの中央値 96〜110/255）で
 # 焼かれていて、そのまま掛けると外板がペイントの色ごと一様に暗くなった。2026-11-29 に 2 つの案を撮って比べた：
 # 上位 5% の値を 1 とする案は外板の下半分の暗さが残り（2163 で明るさが 3 以上下がった画素 13〜15%）、中央の値で割る案は
@@ -136,11 +172,17 @@ def _part_ao_member(game_path:str,media:str)->str|None:
 # 陰なしと差 0.1 以内。中央の値の案にした。上限は、ほとんど真っ黒な画像を持ち上げすぎないため。
 PART_AO_SCALE_RANGE=(1.0,3.0)
 PART_AO_REFERENCE_PERCENTILE=50  # 中央の値
+# 値の幅が狭い画像（陰の島の 99% の値が 255/3 より低い）は、上限 3 では一番明るい所も灰色のままで、部品全体が黒く
+# つぶれる。共有の画像の下回り（libraryao/undercarriage の controlarms_a_ao は最大 57・中央値 26、undercarriage_a_ao は
+# 最大 25）や、車の ZIP の下回り・排気管の画像の約 3%（2026-12-07 に 2,052 枚を数えた）がそう。その画像だけ、
+# 99% の値が白になる所まで上限を広げる（最大 8 倍。陰の形・濃淡の比は変えない）。99% の値が 255/3 以上の画像は今までどおり。
+PART_AO_BRIGHT_PERCENTILE=99
+PART_AO_SCALE_WIDE_LIMIT=8.0
 PART_AO_SCALE_WORKERS=4  # 倍率を並べて求める糸の数
 
 
 def _part_ao_scale(data:bytes,channel:str)->float:
-    """陰の画像の開けた面（陰の島の中央の値）を 1 にそろえる倍率（1〜3。読めなければ 1）。"""
+    """陰の画像の開けた面（陰の島の中央の値）を 1 にそろえる倍率（1〜3。値の幅が狭い画像は 8 まで。読めなければ 1）。"""
     try:
         from ..fh6_swatch import decode_swatch_image
         image,_meta=decode_swatch_image(data,mode='RGBA')
@@ -149,11 +191,69 @@ def _part_ao_scale(data:bytes,channel:str)->float:
         values=np.asarray(image)[:,:,2 if channel=='b' else 0].astype(np.float32)
         values=values[values>8]
         if values.size<64:return 1.0
-        top=float(np.percentile(values,PART_AO_REFERENCE_PERCENTILE))
+        top,bright=(float(value) for value in np.percentile(values,[PART_AO_REFERENCE_PERCENTILE,PART_AO_BRIGHT_PERCENTILE]))
     except Exception:  # noqa: BLE001  倍率が求められない画像はそのまま使う
         return 1.0
+    return part_ao_scale_from_values(top,bright)
+
+
+def part_ao_scale_from_values(median:float,bright:float)->float:
+    """陰の島の中央の値と 99% の値（0〜255）から倍率を決める（PART_AO_SCALE_RANGE・PART_AO_SCALE_WIDE_LIMIT の説明）。"""
     low,high=PART_AO_SCALE_RANGE
-    return round(min(high,max(low,255.0/max(top,1.0))),3)
+    high=max(high,min(PART_AO_SCALE_WIDE_LIMIT,255.0/max(bright,1.0)))
+    return round(min(high,max(low,255.0/max(median,1.0))),3)
+
+
+def _casefold_infos(archive)->dict:
+    return {info.filename.replace('\\','/').casefold():info for info in archive.infolist()}
+
+
+class _PartAoLibrary:
+    """共有の陰の画像を読む cars/_library/Textures.zip（要るときだけ開く。無い・読めないなら何も渡さない）。"""
+
+    def __init__(self,archive_path):
+        self.path=Path(archive_path).parent/'_library'/'Textures.zip'
+        self._zip=None;self._names=None
+
+    def find(self,member:str):
+        if self._names is None:
+            self._names={}
+            try:
+                try:
+                    # 目次（約 7 万項目）は同じファイルのあいだ使い回す（材質の読み取りと同じ覚え）
+                    from ..material_runtime import _archive_derived,_zip_file
+                except ImportError:  # 研究の写しだけを読み込んだとき
+                    self._zip=zipfile.ZipFile(self.path)
+                    self._names=_casefold_infos(self._zip)
+                else:
+                    self._zip=_zip_file(self.path)
+                    self._names=_archive_derived(self._zip,'part_ao_casefold_infos',_casefold_infos)
+            except (OSError,zipfile.BadZipFile):
+                self._zip=None;self._names={}
+        info=self._names.get(member)
+        return (self._zip,info) if info is not None and self._zip is not None else None
+
+    def close(self):
+        if self._zip is not None:self._zip.close()
+
+
+def _part_ao_add(passthrough,by_member:dict,maps:list,scale_jobs:list,member:str,source_zip,source_path,info,ref:str)->int:
+    """陰の画像 1 枚を maps に足し（同じ画像は 1 回）、番号を返す。渡せない画像は -1。"""
+    index=by_member.get(member)
+    if index is not None:return index
+    data=source_zip.read(info)
+    entry=passthrough.source_entry(data,ref,passthrough.zip_location(source_path,info),sha256(data).hexdigest())
+    if entry is None:
+        index=-1
+    else:
+        desc=passthrough.descriptor('mask-r',[entry],PART_AO_MAX_SIZE)
+        # 陰の値のチャンネル：BC7（形式 9）は B、BC4・R8 などの 1 チャンネルの物は R（PART_AO_BC7_CHANNEL の説明）
+        desc['channel']=PART_AO_BC7_CHANNEL if entry['encoding']==9 else 'r'
+        # 開けた面を白にそろえる倍率（_part_ao_scale）は、あとで糸に並べて求める
+        scale_jobs.append((desc,data))
+        index=len(maps);maps.append(desc)
+    by_member[member]=index
+    return index
 
 
 def part_ao_record(archive_path,archive,names:dict,media:str,instances)->dict|None:
@@ -172,28 +272,26 @@ def part_ao_record(archive_path,archive,names:dict,media:str,instances)->dict|No
         elif (wanted[base] or '').casefold()!=ref.casefold():wanted[base]=None  # 同じファイル名で違う画像：付けない
     maps:list[dict]=[];by_member:dict[str,int]={};models:dict[str,int]={};skipped:Counter=Counter()
     scale_jobs:list[tuple[dict,bytes]]=[]
-    for base,ref in sorted(wanted.items()):
-        if ref is None:skipped['ambiguous_modelbin_name']+=1;continue
-        if not ref:skipped['no_ao_map']+=1;continue
-        member=_part_ao_member(ref,media)
-        info=names.get(member) if member else None
-        if info is None:skipped['not_in_vehicle_archive']+=1;continue
-        index=by_member.get(member)
-        if index is None:
-            data=archive.read(info)
-            entry=passthrough.source_entry(data,ref,passthrough.zip_location(archive_path,info),sha256(data).hexdigest())
-            if entry is None:
-                index=-1
-            else:
-                desc=passthrough.descriptor('mask-r',[entry],PART_AO_MAX_SIZE)
-                # 陰の値のチャンネル：BC7（形式 9）は B、BC4・R8 などの 1 チャンネルの物は R（PART_AO_BC7_CHANNEL の説明）
-                desc['channel']=PART_AO_BC7_CHANNEL if entry['encoding']==9 else 'r'
-                # 開けた面を白にそろえる倍率（_part_ao_scale）は、あとで糸に並べて求める
-                scale_jobs.append((desc,data))
-                index=len(maps);maps.append(desc)
-            by_member[member]=index
-        if index<0:skipped['unsupported_texture']+=1;continue
-        models[base]=index
+    library=_PartAoLibrary(archive_path);from_library=0
+    try:
+        for base,ref in sorted(wanted.items()):
+            if ref is None:skipped['ambiguous_modelbin_name']+=1;continue
+            if not ref:skipped['no_ao_map']+=1;continue
+            member=_part_ao_member(ref,media)
+            info=names.get(member) if member else None
+            source_zip,source_path=archive,archive_path
+            if info is None:
+                shared,reason=_part_ao_library_reference(ref)
+                found=library.find(shared) if shared else None
+                if found is None:
+                    skipped['library_not_found' if shared else reason]+=1;continue
+                source_zip,info=found;source_path=library.path;member='library:'+shared
+            index=_part_ao_add(passthrough,by_member,maps,scale_jobs,member,source_zip,source_path,info,ref)
+            if index<0:skipped['unsupported_texture']+=1;continue
+            models[base]=index
+            if member.startswith('library:'):from_library+=1
+    finally:
+        library.close()
     if not maps:return None
     # 倍率（ページは min(1, 値×倍率) で陰にする）。復号（Rust）と縮小（Pillow）は GIL を放すので、糸に並べる
     # （1 台 20〜50 枚で約 0.15 秒かかっていた。2026-11-29）。値は 1 枚ずつ求めるのと同じ。
@@ -204,7 +302,10 @@ def part_ao_record(archive_path,archive,names:dict,media:str,instances)->dict|No
     else:
         scales=[_part_ao_scale(data,desc['channel']) for desc,data in scale_jobs]
     for (desc,_data),scale in zip(scale_jobs,scales):desc['scale']=scale
-    return {'version':1,'uv_channel':PART_AO_UV_CHANNEL,'maps':maps,'models':models,'skipped':dict(skipped)}
+    record={'version':1,'uv_channel':PART_AO_UV_CHANNEL,'maps':maps,'models':models,'skipped':dict(skipped)}
+    # 共有の画像（cars/_library/Textures.zip）を付けた ModelBin の数（2026-12-06。12-07 から陰のフォルダーすべて）
+    if from_library:record['library_models']=from_library
+    return record
 
 
 class StockGlbResearchError(ValueError):pass
@@ -700,6 +801,12 @@ def _build_stock_geometry_glb(original, *, preserve_original_deformation, source
                     if stock_model is None:raise _NativeStockUnsupported()
                     stock_picks=array('I',[i for i,b in enumerate(blobs)
                         if b.tag=='Mesh' and b.offset in original_static_offsets and _decoded_mesh(p,raw,b).index_count])
+                    # 根に載りスキンで動くメッシュ（詳しい段階のウイング・ミラーなど）は、記録の骨の名前を付け先の骨にする
+                    # （ページが開く部品と結ぶ。2026-12-08）
+                    for pick in stock_picks:
+                        attach=skin_attach_bone(raw,_decoded_mesh(p,raw,blobs[pick]),blobs,source_bones)
+                        if attach is not None and not stock.bone_alias(stock_model,pick,attach):
+                            raise _NativeStockUnsupported()
                 cache[p]=(raw,blobs,bones,mats,source_bones,original_static_offsets,stock_model,stock_picks)
             raw,blobs,bones,mats,source_bones,original_static_offsets,stock_model,stock_picks=cache[p]
             attachment = (
@@ -782,11 +889,15 @@ def _build_stock_geometry_glb(original, *, preserve_original_deformation, source
                         source_entry=p,filename=names[p].filename,identity=key,instance=instance,
                         attachment_bound=attachment is not None,
                         attachment_nonidentity=attachment is not None and not _near_identity4(attachment),
-                        wheel_binding=staged_wheel_binding is not None,materials=mats,meshes=staged)
+                        wheel_binding=staged_wheel_binding is not None,materials=mats,meshes=staged,
+                        bone_names=[bone.name for bone in source_bones])
             if selected is not None:
                 selected_counts,selected_skipped,selected_extras=selected
                 for (m,b,native),extras in zip(staged,selected_extras):
                     if extras is None:continue
+                    if m.skin_count:
+                        # 根に載りスキンで動くメッシュは、記録の骨の名前を付け先の骨にする（2026-12-08）
+                        extras['lo4fh6_original_rigid_bone_name']=mesh_bone_name(raw,m,blobs,source_bones)
                     writer.append_native(native,extras)
                     represented+=1
                 c.update(selected_counts)
@@ -1032,6 +1143,9 @@ def _build_stock_geometry_glb(original, *, preserve_original_deformation, source
                     'lo4fh6_original_bucket_bits':m.bucket,
                     'lo4fh6_original_bucket_order':m.bucket_order,
                     'lo4fh6_original_rigid_bone_id':m.bone,
+                    # 骨の名前（部品の ModelBin の骨格の、m.bone の番号の骨。ページが開く部品の記録と結ぶ。2026-12-07）
+                    # 根に載りスキンで動くメッシュは付け先の骨（skin_attach_bone。2026-12-08）
+                    'lo4fh6_original_rigid_bone_name':mesh_bone_name(raw,m,blobs,source_bones),
                     'lo4fh6_original_mesh_lod':m.lod,
                     **({'lo4fh6_original_skin_declared':bool(m.skin_count),
                         'lo4fh6_original_morph_declared':bool(m.morph_count),

@@ -30,6 +30,17 @@ ORANGE_PEEL_TEXTURE = "OrangePeelNormal_Texture"
 ORANGE_PEEL_STRENGTH = "OrangePeelStrength_floatVal"
 TILING_PARAMETERS = (("U_Tiling_floatVal", "V_Tiling_floatVal"),
                      ("IridescenceU_Tiling_floatVal", "IridescenceV_Tiling_floatVal"))
+# カーボン（car_carbonfiber・car_carbonfiber_user）の織り目（2026-12-07）：車体の塗装の道で描く部品ごとの仕上げ
+# （メーカー指定色の項目の材質・Body_Secondary 等の記録の仕上げ）に、織り目の法線（WeaveNormal_Texture）と糸の向きの
+# マスク（WeaveMask_Texture）・光り方の向きの強さ（AnisoStrength_floatVal）を付ける。UV と繰り返しは部品の道の
+# carbon_weave と同じ（2 本目の UV、材質の U/V_Tiling）。車体の地の塗装の法線の道（1 本目・ClearCoatNormalU2/V2_Tiling）は
+# 部品ごとに 1 本目の密度が違い、1392 のウイング・1069 の前のフェンダーで升が大きなぎざぎざ・市松になった（2026-12-07 の撮影）。
+CARBON_FAMILIES = ("car_carbonfiber", "car_carbonfiber_user")
+CARBON_NORMAL_PARAMETER = "WeaveNormal_Texture"
+CARBON_MASK_PARAMETER = "WeaveMask_Texture"
+CARBON_NORMAL_INTENSITY_PARAMETER = "WeaveNormal_Intensity_floatVal"
+CARBON_ANISOTROPY_PARAMETER = "AnisoStrength_floatVal"
+CARBON_MASK_MAX_SIZE = 512
 PATTERN_MAX_SIZE = 1024
 # 模様の画像が 16px 以下（例：Damascus の plainmetals_001_chrome）は色の平均だけの画像として扱い、模様にしない。
 PATTERN_MIN_SIZE = 32
@@ -58,7 +69,8 @@ def _values(runtime: dict, content_root: Path, family: str, default_textures: di
             value = value if value is not None else defaults.get(name)
             if value is not None:
                 values[name] = value
-        if default_textures is not None and ORANGE_PEEL_TEXTURE in shader.texture_ids:
+        if default_textures is not None and (ORANGE_PEEL_TEXTURE in shader.texture_ids
+                                             or CARBON_MASK_PARAMETER in shader.texture_ids):
             for row in shader_texture_defaults(shader_data, shader.root):
                 if row.get("path"):
                     default_textures[str(row.get("parameter_name"))] = str(row.get("path"))
@@ -132,6 +144,9 @@ def finish_material_row(material: dict, content_root: Path, reader) -> dict:
     rmao = _swatch(reader, textures.get(RMAO_PARAMETER), "rgba", PATTERN_MAX_SIZE, PATTERN_MIN_SIZE)
     if rmao:
         row["rmao"] = {**rmao, "uv_channel": channel, "repeat": repeat}
+    if family in CARBON_FAMILIES:
+        row.update(_carbon_weave(reader, values, textures, default_textures))
+        return row
     normal_ref = next((textures.get(name) for name in NORMAL_PARAMETERS if textures.get(name)), None)
     normal = _swatch(reader, normal_ref, "normal", PATTERN_MAX_SIZE)
     if normal:
@@ -140,6 +155,32 @@ def finish_material_row(material: dict, content_root: Path, reader) -> dict:
         row["normal"] = {**normal, "uv_channel": channel, "repeat": repeat,
                          "intensity": max(0.0, min(4.0, intensity if intensity is not None else 1.0))}
     return row
+
+
+def _carbon_weave(reader, values: dict, textures: dict, default_textures: dict) -> dict:
+    """カーボンの織り目の法線（normal）と糸の向きのマスク（weave）。繰り返しが無い・画像が読めなければ付けない。
+
+    UV・繰り返しは部品の道の carbon_weave と同じ（2 本目の UV・材質の U/V_Tiling）。weave は {file, swatch, uv_channel,
+    repeat, anisotropy}。ページはそのマスクで、白い升と黒い升の光り方の向きを 90 度回す（installCarbonWeave と同じ決まり）。
+    遠くで弱めるのはページの側。
+    """
+    repeat = pmf._tiling(values, pmf.CARBON_TILING_PARAMETERS)
+    if not repeat:
+        return {}
+    found: dict = {}
+    normal_ref = textures.get(CARBON_NORMAL_PARAMETER) or default_textures.get(CARBON_NORMAL_PARAMETER)
+    normal = _swatch(reader, normal_ref, "normal", PATTERN_MAX_SIZE)
+    if normal:
+        intensity = pmf._number(values, CARBON_NORMAL_INTENSITY_PARAMETER)
+        found["normal"] = {**normal, "uv_channel": pmf.CARBON_UV_CHANNEL, "repeat": repeat,
+                           "intensity": max(0.0, min(4.0, intensity if intensity is not None else 1.0))}
+    strength = pmf._number(values, CARBON_ANISOTROPY_PARAMETER)
+    mask_ref = textures.get(CARBON_MASK_PARAMETER) or default_textures.get(CARBON_MASK_PARAMETER)
+    mask = _swatch(reader, mask_ref, "mask-r", CARBON_MASK_MAX_SIZE) if strength and strength > 0.0 else None
+    if mask:
+        found["weave"] = {**mask, "uv_channel": pmf.CARBON_UV_CHANNEL, "repeat": repeat,
+                          "anisotropy": round(max(0.0, min(1.0, strength)), 6)}
+    return found
 
 
 def _orange_peel(reader, values: dict, textures: dict, default_textures: dict, channel: int,
@@ -156,8 +197,12 @@ def _orange_peel(reader, values: dict, textures: dict, default_textures: dict, c
 
 
 def finish_materials_contract(codes, *, content_root: Path, catalog: dict[int, dict],
-                              enrich: Callable[[dict], dict]) -> dict:
-    """仕上げの番号ごとの行（finish_material_row）。目録に無い・材質の無い番号は入れない。"""
+                              enrich: Callable[[dict], dict], manufacturer: dict[str, str] | None = None) -> dict:
+    """仕上げの番号ごとの行（finish_material_row）。目録に無い・材質の無い番号は入れない。
+
+    manufacturer（鍵 → 材質の場所。contract_manufacturer_materials）を渡すと、メーカー指定色の項目の材質の行も
+    同じ表に入れる（鍵は "maker:材質名"。2026-12-07）。
+    """
     from .body_trim_default_color import _TextureReader
 
     reader = _TextureReader(Path(content_root))
@@ -171,6 +216,15 @@ def finish_materials_contract(codes, *, content_root: Path, catalog: dict[int, d
                 finishes[str(code)] = finish_material_row(enrich(dict(entry)), Path(content_root), reader)
             except Exception as exc:  # noqa: BLE001  1 つの仕上げが読めなくても他は描く（理由は残す）
                 finishes[str(code)] = {"error": f"{type(exc).__name__}: {exc}"}
+        for key, path in sorted((manufacturer or {}).items()):
+            name = path.replace("\\", "/").rsplit("/", 1)[-1]
+            name = name[:-len(".materialbin")] if name.casefold().endswith(".materialbin") else name
+            try:
+                row = finish_material_row(enrich({"material_name": name, "material_path": path}),
+                                          Path(content_root), reader)
+                finishes[key] = {**row, "material_path": path}
+            except Exception as exc:  # noqa: BLE001  読めない材質は今までどおり色だけで描く
+                finishes[key] = {"error": f"{type(exc).__name__}: {exc}"}
     finally:
         close = getattr(reader, "close", None)
         if callable(close):
@@ -194,3 +248,16 @@ def contract_finish_codes(contract: dict) -> set[int]:
         if isinstance(finish, dict) and type(finish.get("finish_code_raw")) is int:
             codes.add(finish["finish_code_raw"])
     return codes
+
+
+def contract_manufacturer_materials(contract: dict) -> dict[str, str]:
+    """メーカー指定色の塗装の部品が使う、項目の材質（鍵 manufacturer_material_key → 材質の場所。2026-12-07）。"""
+    found: dict[str, str] = {}
+    proof = contract.get("source_paint_binding_diagnostics") or {}
+    for row in (proof.get("carpaint_groups") or {}).values():
+        if not isinstance(row, dict) or "manufacturer_selector_raw" not in row:
+            continue
+        key, path = row.get("manufacturer_material_key"), row.get("finish_material_path")
+        if isinstance(key, str) and key.startswith("maker:") and isinstance(path, str) and path:
+            found.setdefault(key, path)
+    return found

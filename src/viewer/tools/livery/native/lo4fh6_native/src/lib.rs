@@ -20,8 +20,11 @@
 //! - 車体の GLB の検査（glbcheck.rs、2026-11-22）：portable_mesh_converter の _validate_local_chassis_glb と同じ判定。
 //! - 三角関数などは、Python の math と同じ関数（ucrtbase.dll の cos・sin・atan2・fma・sqrt・fmod）を呼ぶ。
 //!   hypot は CPython 3.12 の vector_norm と同じ手順、atan2 の特別な値は CPython の m_atan2 と同じ扱い。
+//! - 車体の形の GLB の区画を glTF の標準の拡張 EXT_meshopt_compression の形に詰める・戻す（view_pack.rs、2026-12-05）。
+//! - 車の動きの記録（clipd）の、圧縮した骨の動きの塊の展開（clip_decode.rs、2026-12-07）：clip_pose_decode.py と同じ形。
 extern crate alloc;
 
+mod clip_decode;
 mod compact;
 mod convert_decode;
 mod convert_flow;
@@ -45,6 +48,7 @@ mod stage;
 mod swatch;
 mod swatch_stats;
 mod tire_uv;
+mod view_pack;
 mod wheel_stage;
 
 use alloc::vec::Vec;
@@ -96,11 +100,13 @@ static HEAP: ProcessHeap = ProcessHeap;
 /// 12 は頂点を詰める段で読み手の無い UV の組を外す版（2026-11-29。9〜11 は native_kernels.py の注記）、
 /// 13 は材質の上書きの別名の付いた記録も読む版（2026-11-30）、
 /// 14 はホイールの位置合わせの後にホイールの部品の頂点を詰める段（lo4_glb_quantize_wheel）を足した版（2026-11-30）、
-/// 15 はページへ渡す GLB の文書を小さくする処理（lo4_glb_slim_json）を足した版（2026-12-04））。
+/// 15 はページへ渡す GLB の文書を小さくする処理（lo4_glb_slim_json）を足した版（2026-12-04）、
+/// 17 は車の動きの記録の塊の展開（lo4_clip_decode）を足した版（2026-12-07。16 は native_kernels.py の注記）、
+/// 18 は変換の場の記録の骨の名前を塊ごとに差し替える（lo4_stock_bone_alias）版（2026-12-08））。
 /// Python 側の期待と違えば使わない。
 #[no_mangle]
 pub extern "C" fn lo4_native_version() -> i32 {
-    15
+    18
 }
 
 // ---- BC4 ----

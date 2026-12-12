@@ -28,7 +28,6 @@ from .chunked_write import write_bytes_chunked
 from . import wheel_morph_internal as wm
 from .fh6_swatch import decode_swatch_image
 from .png_settings import PNG_COMPRESS_LEVEL
-from .swatch_png_store import INDEX_DIR as SWATCH_PNG_INDEX_DIR, remembered_swatch_png, swatch_png_store
 from . import swatch_passthrough
 from .material_runtime import _game_refs_from_material, _open_zip, zip_crc_failure, zip_infos_ending_with, zip_infos_named
 from .source_tire_texture_bridge import _texture_member
@@ -577,8 +576,9 @@ def _original_swatch_images(textures_zip: Path, refs: set[str], *, passthrough: 
                 entry = _normal_swatch_entry(raw, ref)
                 return entry["png"], {"source_sha256": entry["source_sha256"], "size": entry["size"],
                                       "encoding": entry["encoding"]}
-            # 標準タイヤの GLB を作る範囲では、前に作った PNG を共有の置き場から使い回す（swatch_png_store。2026-11-21）
-            png, meta = remembered_swatch_png("tire-normal-rgb", item, compute)
+            # 同じプロセスでは _normal_swatch_entry が覚える。ディスクには置かない（2026-12-06。以前は swatch_png_store で
+            # Shared-Blobs・Swatch-PNG-Index に置いていた）
+            png, meta = compute()
             image_map[ref] = {"png": png, "source_sha256": meta["source_sha256"], "size": list(meta["size"]),
                               "encoding": meta["encoding"]}
     return image_map
@@ -1356,15 +1356,11 @@ def _build_cached_original_tire_normal_glb(source_glb: Path, tire_zip: Path, gam
     from .bytes_memo import read_file
     original = read_file(source_glb)
     source_hash = _sha(original)
-    # swatch を PNG にした結果は、GLB の差分の共有の置き場（wheel-tire/Shared-Blobs）と索引から使い回す（2026-11-21）
-    from .glb_delta import SHARED_DIR
-    swatch_store = (output_dir / SHARED_DIR, output_dir / SWATCH_PNG_INDEX_DIR)
-    with swatch_png_store(*swatch_store):
-        # 既存Windows受入の複合テクスチャを、新LOD0・Normal・原本色の後段へ統合（複合の署名が合うとき）。
-        # AO/粗さへの割当は原本FH6 Shader全式と同値と主張しない。法線の段と複合の段は、部品が使えれば 1 回の
-        # 組み立てにまとめる（build_original_tire_standard_glb。出来上がりは同じ。2026-11-23）
-        data, proof, compound, normal_sha = build_original_tire_standard_glb(
-            original, tire_zip, library, compound_signed=compound_signed)
+    # 既存Windows受入の複合テクスチャを、新LOD0・Normal・原本色の後段へ統合（複合の署名が合うとき）。
+    # AO/粗さへの割当は原本FH6 Shader全式と同値と主張しない。法線の段と複合の段は、部品が使えれば 1 回の
+    # 組み立てにまとめる（build_original_tire_standard_glb。出来上がりは同じ。2026-11-23）
+    data, proof, compound, normal_sha = build_original_tire_standard_glb(
+        original, tire_zip, library, compound_signed=compound_signed)
     proof["source_integrated_compound_standard"] = compound_signed
     proof["source_signed_auto_compound"] = compound_signed
     if compound_signed:
@@ -1421,7 +1417,7 @@ def _build_cached_original_tire_normal_glb(source_glb: Path, tire_zip: Path, gam
     report = folder / "source-signed-tire.json"
     # 差分の土台（元の車体の形の GLB）。分かれば、車体と同じ中身を持たずに差分だけを保存する（1 台 約 60 MB →
     # 約 2 MB。組み立てた GLB は元と 1 バイトも違わない。2026-11-20）。分からなければ従来どおり丸ごと保存する。
-    from .glb_delta import delta_base_for, place_materialized, shared_store_beside, write_delta_file
+    from .glb_delta import delta_base_for, place_materialized, write_delta_file
     delta_base = delta_base_for(source_glb.name)
     if folder.exists():
         if not report.is_file() or not (result.is_file() or delta.is_file()):
@@ -1442,15 +1438,13 @@ def _build_cached_original_tire_normal_glb(source_glb: Path, tire_zip: Path, gam
             materialized = _materialized_standard_tire(folder, delta_base)
             if materialized is not None:
                 return materialized, folder
-            write_delta_file(delta, data, read_file(delta_base),
-                             shared_store_beside(_standard_tire_store(folder)))
+            write_delta_file(delta, data, read_file(delta_base))
             return place_materialized(_standard_tire_store(folder), data, proof["output_glb_sha256"], delta_base), folder
         write_bytes_chunked(result, data)
         return result, folder
     folder.mkdir(parents=True, exist_ok=False)
     if delta_base is not None:
-        manifest = write_delta_file(delta, data, read_file(delta_base),
-                                    shared_store_beside(_standard_tire_store(folder)))
+        manifest = write_delta_file(delta, data, read_file(delta_base))
         proof["stored_as_glb_delta"] = True
         proof["glb_delta_base_sha256"] = manifest["base_sha256"]
         report.write_text(json.dumps(proof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

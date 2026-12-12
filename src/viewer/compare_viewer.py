@@ -40,8 +40,33 @@ def compare_page_url(urls: list[str]) -> str:
     return urlunsplit(parts._replace(path=parts.path.rpartition("/")[0] + "/compare.html", query=urlencode({"left": left, "right": right})))
 
 
-def prepare(bridge: Any, manifest: Path, records: list[str], servers: list[Any], status: Any = None) -> str:
-    """2 件を準備してサーバーを立て（servers に足す）、並べるページの URL を返す。"""
+class CompareJsApi:
+    """並べる窓のページ（compare.js）から呼ぶ口（2026-12-06）。左右のページは iframe なので、ページの口を持たない。
+
+    左右のページが選んだホイールの大きさを compare.js が受け取り、ここでその側だけを準備し直す（ふだんの窓の
+    set_wheel_sizes と同じ _prepare_wheel_sizes）。返事の reload が True なら、その側のページが読み直す。
+    """
+
+    def __init__(self, bridge: Any) -> None:
+        self._bridge = bridge
+        self._lock = threading.Lock()
+        self._sides: list[dict[str, Any]] = []
+
+    def set_wheel_sizes(self, side: Any, value: Any) -> dict[str, Any]:
+        if type(side) is not int or not 0 <= side < len(self._sides):
+            return {"ok": False, "error": "unknown-side"}
+        entry = self._sides[side]
+        with self._lock:
+            return self._bridge._prepare_wheel_sizes(entry["request"], entry["output_dir"], entry["vinyl_cache_root"],
+                                                     entry["state"], value)
+
+
+def prepare(bridge: Any, manifest: Path, records: list[str], servers: list[Any], status: Any = None,
+            sides: list[dict[str, Any]] | None = None) -> str:
+    """2 件を準備してサーバーを立て（servers に足す）、並べるページの URL を返す。
+
+    sides を渡せば、左右の依頼・出力・サーバーを足す（ホイールの大きさを選び直すときに使う。2026-12-06）。
+    """
     urls = []
     for number, record in enumerate(records, 1):
         job = bridge._forwarded_standalone_job(["--manifest-json", str(manifest), "--record-id", record])
@@ -53,6 +78,9 @@ def prepare(bridge: Any, manifest: Path, records: list[str], servers: list[Any],
         root = bridge._prepare_for_viewer(request, output_dir, job["vinyl_cache_root"], rebuild=False, hide_subprocess_window=True)
         server, url = bridge._configure_server(output_dir, request, root)
         servers.append(server)
+        if sides is not None:
+            sides.append({"request": request, "output_dir": output_dir, "vinyl_cache_root": job["vinyl_cache_root"],
+                          "state": {"server": server, "vinyl_resource_root": root}})
         urls.append(url)
     return compare_page_url(urls)
 
@@ -82,14 +110,16 @@ def launch(bridge: Any, manifest: Path, records: list[str]) -> int:
     closed = threading.Event()
     failed = threading.Event()
     geometry = window_geometry(bridge, bridge.load_shared_settings(bridge._settings_path()) or {})
+    api = CompareJsApi(bridge)
     window = webview.create_window(f"{title} - Livery Viewer for FH6", html=bridge._loading_html({"title": title}),
-                                   min_size=MIN_SIZE, **geometry)
+                                   min_size=MIN_SIZE, js_api=api, **geometry)
     window.events.closed += closed.set
     window.events.closing += lambda: bridge._remember_viewer_window(window, WINDOW_KEY, MIN_SIZE)
 
     def worker() -> None:
         try:
-            url = prepare(bridge, manifest, records, servers, lambda text: bridge._set_window_status(window, text))
+            url = prepare(bridge, manifest, records, servers, lambda text: bridge._set_window_status(window, text),
+                          sides=api._sides)
             if not closed.is_set():
                 window.load_url(url)
         except Exception as exc:  # noqa: BLE001  窓に理由を出す

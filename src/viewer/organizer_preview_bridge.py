@@ -42,6 +42,7 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit, parse_qsl, urlenc
 
 from organizer_preview_database import (
     forget_database,
+    gamedb_turned_off,
     load_shared_settings,
     remember_database,
     resolve_database_path,
@@ -234,6 +235,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--wheel-sizes", default=None,
+        help="ホイールの大きさの選択（例 front_rim:18,rear_width:245）。GameDB の選択肢にある値だけを使う（2026-12-06）",
+    )
+    parser.add_argument(
         "--private-context-mask-visual-check", action="store_true",
         help="開発者専用: 0x40/0x50 Group Mask研究候補を実3D GPUで確認（未承認・通常入口不変）",
     )
@@ -335,6 +340,7 @@ def normalize_request_payload(data: dict[str, Any]) -> dict[str, Any]:
         "body_kit_part_id": data.get("body_kit_part_id") if data.get("body_kit_part_id") is not None else _nested_value(data, "viewer", "body_kit_part_id"),
         "gamedb_car_body_id": data.get("gamedb_car_body_id") if data.get("gamedb_car_body_id") is not None else _nested_value(data, "viewer", "gamedb_car_body_id"),
         "wheel_placement": _string(data.get("wheel_placement")) or _nested_string(data, "viewer", "wheel_placement"),
+        "wheel_sizes": _string(data.get("wheel_sizes")) or _nested_string(data, "viewer", "wheel_sizes"),
         "wheel_source": _string(data.get("wheel_source")) or _nested_string(data, "viewer", "wheel_source"),
         "shader_validation": _string(data.get("shader_validation")) or _nested_string(data, "viewer", "shader_validation"),
         "atlas_capacity_probe": data.get("atlas_capacity_probe", _nested_value(data, "viewer", "atlas_capacity_probe")),
@@ -509,9 +515,11 @@ def _viewer_show_research_menu(settings: dict[str, Any] | None) -> bool:
 
 # 画面の設定のうち、ページの操作で選び、次に開いたときも使う物（2026-11-28）。名前（ページと同じ）→（設定の名前・
 # 既定・選べる値の確かめ）。言語・自動回転の入・切・デモ用保護（タイトル・作成者を隠す／Livery_* を隠す／車体の
-# モザイクと強さ）・照明の欄の「HDR の見え方に寄せる」（2026-11-29、既定は切）。どれも Viewer の窓で開くときだけ
+# モザイクと強さ）・照明の欄の「HDR の見え方に寄せる」（2026-11-29、既定は切）・「ガレージの壁を表示」（2026-12-07、既定は切）。どれも Viewer の窓で開くときだけ
 # ページへ渡す（撮影の道具は既定で撮る）。
 VIEWER_LANGUAGE_CHOICES = ("ja", "en")
+# 照明の欄の「照明の色」（2026-12-09、既定は標準）。標準・朝・昼・夕方・夕暮れ・薄明・夜
+VIEWER_LIGHT_COLOR_CHOICES = ("standard", "morning", "day", "afternoon", "dusk", "twilight", "night")
 DEMO_MOSAIC_STRENGTH_CHOICES = (12, 24, 40)
 VIEWER_DISPLAY_SETTINGS: dict[str, tuple[str, Any, Callable[[Any], bool]]] = {
     "language": ("viewer_language", "ja", lambda v: isinstance(v, str) and v in VIEWER_LANGUAGE_CHOICES),
@@ -522,6 +530,10 @@ VIEWER_DISPLAY_SETTINGS: dict[str, tuple[str, Any, Callable[[Any], bool]]] = {
     "demo_mosaic_strength": ("viewer_demo_mosaic_strength", 24,
                              lambda v: type(v) is int and v in DEMO_MOSAIC_STRENGTH_CHOICES),
     "hdr_look": ("viewer_hdr_look", False, lambda v: isinstance(v, bool)),
+    # 照明の欄の「ガレージの壁を表示」（2026-12-07、既定は切）。壁を出すのは照明が Xbox風 のときだけ
+    "garage_walls": ("viewer_garage_walls", False, lambda v: isinstance(v, bool)),
+    # 照明の欄の「照明の色」（2026-12-09、既定は標準）。どの照明の組（ゲーム風・Xbox風・スタジオ風）にも重ねる
+    "light_color": ("viewer_light_color", "standard", lambda v: isinstance(v, str) and v in VIEWER_LIGHT_COLOR_CHOICES),
 }
 
 
@@ -1072,6 +1084,7 @@ def request_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "shader_validation": getattr(args, "shader_validation", None),
         "atlas_capacity_probe": getattr(args, "atlas_capacity_probe", None),
         "body_kit_part_id": getattr(args, "body_kit_part_id", None),
+        "wheel_sizes": getattr(args, "wheel_sizes", None),
     }.items():
         if value not in (None, ""):
             request[key] = str(value) if isinstance(value, Path) else value
@@ -1147,6 +1160,8 @@ def request_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "quality": quality,
         "wheel_source": wheel_source,
         "gamedb_missing": gamedb_missing,
+        # 設定画面で「GameDB を使う」を切にしているので GameDB が無い（ホイールの大きさの欄の文を分ける。2026-12-07）
+        "gamedb_turned_off": bool(database_resolution is None and gamedb_turned_off(_settings_path())),
         "gamedb_car_missing": gamedb_car_missing,
         "gamedb_estimated": gamedb_estimated,
         "logo_database": logo_database,
@@ -1176,6 +1191,7 @@ def request_from_args(args: argparse.Namespace) -> dict[str, Any]:
             else None
         ),
         "wheel_placement": wheel_placement,
+        "wheel_sizes": _canonical_wheel_sizes(request.get("wheel_sizes")),
         "record_id": _string(request.get("record_id")),
         "slot_label": _string(request.get("slot_label")),
         "list_name": _string(request.get("list_name")),
@@ -1250,6 +1266,8 @@ def request_to_serializable(request: dict[str, Any]) -> dict[str, Any]:
     wheel_placement = _string(request.get("wheel_placement")).casefold()
     if wheel_placement and wheel_placement != "gamedb":
         data["wheel_placement"] = wheel_placement
+    if _string(request.get("wheel_sizes")):
+        data["wheel_sizes"] = _string(request.get("wheel_sizes"))
     for key in ORGANIZER_OPTIONAL_KEYS:
         value = _string(request.get(key))
         if value:
@@ -1975,6 +1993,9 @@ _PREPARE_REQUEST_KEYS = ("source", "game_folder", "car_id", "quality", "private_
 def _prepared_request_key(request: dict[str, Any]) -> str:
     values = {key: ("" if request.get(key) in (None, "") else str(request.get(key))) for key in _PREPARE_REQUEST_KEYS}
     values["wheel_placement"] = values["wheel_placement"].casefold() or "gamedb"
+    # ホイールの大きさ（2026-12-06）は選んだときだけ鍵に入れる（選んでいない準備の鍵は今までと同じ）
+    if _string(request.get("wheel_sizes")):
+        values["wheel_sizes"] = _string(request.get("wheel_sizes"))
     return json.dumps(values, ensure_ascii=False, sort_keys=True)
 
 
@@ -2287,6 +2308,12 @@ def cached_preview_ready(
         if (not isinstance(contract_data, dict)
                 or shared_contract_results.resolve(contract_data, summary.get("vehicle_cache_root")) is None):
             return False
+        # 開く部品の記録は準備の時に契約へ書くので、記録の作り方の版が変わったら準備をやり直す（2026-12-09。使い回すと
+        # 前の版の記録のまま開け閉めする：918 Spyder のウイングの板が消える・RC F の排他が無いなど）
+        from tools.livery.open_parts import OPEN_PARTS_REVISION
+        open_parts_record = contract_data.get("open_parts")
+        if not isinstance(open_parts_record, dict) or open_parts_record.get("revision") != OPEN_PARTS_REVISION:
+            return False
     except (OSError, ValueError, TypeError, AttributeError):
         return False
     overlay_plan = summary.get("body_kit_overlay_plan") if isinstance(summary.get("body_kit_overlay_plan"), dict) else {}
@@ -2422,6 +2449,8 @@ def prepare_preview(
         "--prepare-only",
         "--no-open",
         "--viewer-fast-path",
+        # 開く部品の記録が置き場に無ければ、受け口が後から作ってページへ渡す（2026-12-12）
+        "--defer-open-parts",
         "--vehicle-cache-root",
         str((output_dir.parent / "_fh6-vehicle-cache").resolve()),
     ]
@@ -2439,6 +2468,8 @@ def prepare_preview(
     command_args.extend(["--gpu-shadow-policy", gpu_shadow_policy])
     if request.get("body_kit_part_id") not in (None, ""):
         command_args.extend(["--body-kit-part-id", str(int(request["body_kit_part_id"]))])
+    if _string(request.get("wheel_sizes")):
+        command_args.extend(["--wheel-sizes", _string(request.get("wheel_sizes"))])
 
     # Organizer連携のサポート環境はWindows。
     # 登録済みGUIの準備処理はpythonw内で完結させ、追加のPython Consoleを作らない。
@@ -2784,8 +2815,11 @@ def _source_tire_stage_single(request: dict[str, Any], summary: dict[str, Any], 
         return None
     contract_updates["lo4fh6_source_tire_standard_required"] = required
     logs.append(required_log)
-    # ページへ渡す写しは、車体の形の GLB（mesh_path）との差分で置く（2026-11-28）
-    path, data = single.store(tire_cache_root, key, glb, contract_updates, logs, info, base=mesh_path)
+    # ページへ渡す写しは、車体の形の GLB（mesh_path）との差分で置く（2026-11-28）。ホイールの大きさを選んだときは、
+    # その印を記録に書き、車体の形の GLB が消えた後に掃除で消す（2026-12-07）
+    selected_sizes = str((render_contract.get("wheel_size") or {}).get("applied_text") or "")
+    path, data = single.store(tire_cache_root, key, glb, contract_updates, logs, info, base=mesh_path,
+                              wheel_sizes=selected_sizes)
     render_contract.update(contract_updates)
     for line in logs:
         _append_bridge_log(line)
@@ -2826,13 +2860,18 @@ def _recheck_source_finish(mesh_path: Path, summary: dict[str, Any],
         # 実GLBに新規色/仕上げを捏造しない。Workerが同一元GameDB出典で既に採用した署名CarPaint groupだけを再検証する。
         catalog: dict[int, dict] = {}
         # メーカー指定色で補った集まり・描画用の色は、元の車体の監査で求めた値をそのまま使う。
-        palette_rows: dict[int, dict] = {}
+        palette_rows: dict[tuple[int, str], dict] = {}
         display_rows: dict[int, str] = {}
-        for row in source_finish.get("carpaint_groups", {}).values():
+        for group_key, row in source_finish.get("carpaint_groups", {}).items():
             if "manufacturer_selector_raw" in row:
-                palette_rows[int(row["manufacturer_selector_raw"])] = {
+                # 塗る場所ごとに工場出荷色の項目が違う（2026-12-06）ので、選択番号と塗る場所の組で引く
+                # 項目の材質の場所・色でない材質の印（2026-12-07）も渡す（無いと照合し直した行が元と違い、照合が不成立になる）
+                palette_rows[(int(row["manufacturer_selector_raw"]), str(group_key))] = {
                     "rgba_hex": row.get("primary_color_rgba_hex"),
-                    "material_name": row.get("finish_material_name")}
+                    "material_name": row.get("finish_material_name"),
+                    **({"material_path": row["finish_material_path"]} if row.get("finish_material_path") else {}),
+                    **({"slot_material_kind": row["manufacturer_slot_material_kind"]}
+                       if row.get("manufacturer_slot_material_kind") else {})}
                 continue
             if isinstance(row.get("display_rgba_hex"), str):
                 display_rows[row.get("finish_code_raw")] = row["display_rgba_hex"]
@@ -2846,7 +2885,8 @@ def _recheck_source_finish(mesh_path: Path, summary: dict[str, Any],
                 raise OriginalPaintMeshBindingError("元CarPaint仕上げ署名の整合性がありません")
             catalog[code] = {"id": code, "material_name": name, "num_input_colors": inputs}
         refreshed = audit_source_mesh_finish_bindings_for_file(mesh_path, yrvl_source, catalog)
-        refreshed = resolve_manufacturer_carpaint_groups(refreshed, palette_rows.get)
+        refreshed = resolve_manufacturer_carpaint_groups(
+            refreshed, lambda selector, key="": palette_rows.get((selector, str(key))))
         refreshed = apply_finish_display_colors(refreshed, display_rows.get)
         if refreshed["carpaint_groups"] != source_finish.get("carpaint_groups"):
             raise OriginalPaintMeshBindingError("結合後GLBのCarPaint材質ルートが元車体と異なります")
@@ -3000,6 +3040,17 @@ def _set_body_kit_on_server(server: LiveryInspectorServer, summary: dict[str, An
                     item["manufacturer"] = makers[item["body_kit_part_id"]]
         except Exception as exc:  # noqa: BLE001  名前は表示の補助。キットは名前なしで選べる。
             _append_bridge_log("ボディキットの製造元の名前は使えません: " + f"{type(exc).__name__}: {exc}")
+        # 部品を 1 種類だけ替えるキット（フロントバンパー等の交換部品）は、部品の種類と製造元をゲームの言葉で引く
+        # （2026-12-08。題名からキットを選ぶ所は manufacturer だけを見るので、別の項目に入れる）
+        try:
+            from tools.livery.part_option_overlay import body_kit_part_names
+            from tools.livery.vehicle_assets import normalize_fh6_game_folder
+            names = body_kit_part_names(database, int(summary.get("car_id")),
+                                        normalize_fh6_game_folder(game_folder), variants)
+            for item in variants:
+                item.update(names.get(item.get("body_kit_part_id"), {}))
+        except Exception as exc:  # noqa: BLE001  名前は表示の補助。キットは今までの名前で選べる。
+            _append_bridge_log("ボディキットの部品の名前は使えません: " + f"{type(exc).__name__}: {exc}")
     server.set_local_body_kit_variants(variants, convert=_deferred_body_kit_converter(summary))
 
 
@@ -3296,6 +3347,9 @@ def _viewer_page_url(base_url: str, request: dict[str, Any], raw_part_selection:
     elif request.get("gamedb_missing"):
         # GameDB が無い：画面に「車輪は簡易表示・ゲームのロゴのステッカーは省く」旨を出す
         url += "&gamedb=missing"
+    if request.get("gamedb_turned_off") and (request.get("gamedb_missing") or request.get("gamedb_estimated")):
+        # GameDB が無いのは、設定画面で「GameDB を使う」を切にしているから（ホイールの大きさの欄の文を分ける。2026-12-07）
+        url += "&gamedb-setting=off"
     # Windows受入時のみ、保存済JPEGのSHAと原本Wheel描画フレームを同じ記録へ接続。
     # 通常のGUI/Organizerと旧正常描画は一切変更しない。
     if os.environ.get('LO4FH6_RELEASE_CAPTURE_AUDIT', '').strip() == '1':
@@ -3358,6 +3412,84 @@ def _body_parts_selection_from_page(payload: Any) -> dict[str, Any] | None:
     if not isinstance(parts, str) or not _PART_OPTIONS_VALUE.match(parts):
         parts = ""
     return {"car_id": car_id, "body_kit": body_kit, "parts": parts}
+
+
+def _canonical_wheel_sizes(value: Any) -> str:
+    """依頼のホイールの大きさ（例 front_rim:18,rear_width:245）を決まった形にする。空・読めない値は空（2026-12-06）。"""
+    from tools.livery import wheel_size_choices
+    try:
+        return wheel_size_choices.canonical(wheel_size_choices.parse(value))
+    except wheel_size_choices.WheelSizeChoiceError:
+        _append_bridge_log(f"wheel sizes: ignored unreadable value {str(value)[:60]!r}")
+        return ""
+
+
+def _carry_wheel_size_selection(api: Any, request: dict[str, Any]) -> None:
+    """同じ車種（同じ Car ID）の次のペイントなら、窓で選んでいたホイールの大きさを依頼に入れる（2026-12-06）。
+
+    「車体・部品」の引き継ぎ（_carry_body_parts_selection）と同じ決まり：別の車種なら引き継がず、覚えた選択も捨てる。
+    ボディキット・部品はページの中で選ぶが、ホイールの大きさは形を作り直すので、準備の入力（依頼の wheel_sizes）にする。
+    依頼が大きさを明示していれば、その指定を使う。
+    """
+    selection = getattr(api, "_wheel_size_selection", None)
+    if not isinstance(selection, dict):
+        return
+    try:
+        car_id = int(request.get("car_id") or 0)
+    except (TypeError, ValueError):
+        car_id = 0
+    if car_id <= 0 or selection.get("car_id") != car_id:
+        api._wheel_size_selection = None
+        return
+    if _string(request.get("wheel_sizes")) or not selection.get("sizes"):
+        return
+    request["wheel_sizes"] = selection["sizes"]
+    _append_bridge_log(f"wheel sizes carried over: car={car_id} sizes={selection['sizes']}")
+
+
+def _prepare_wheel_sizes(request: dict[str, Any], output_dir: Path, vinyl_cache_root: Path, state: dict[str, Any],
+                         value: Any) -> dict[str, Any]:
+    """開いているペイントを、選んだホイールの大きさで準備し直し、同じサーバーへ入れ直す（2026-12-06）。
+
+    画質の切り替え（set_quality_preset）と同じ形：同じ出力のフォルダーで準備し、_configure_server で中身とペイントの
+    GPU の入力を作り直す。ページは返事の reload を見て読み直す。value が空なら標準の大きさへ戻す。
+    準備に失敗したら、前の依頼で準備し直して（キャッシュに当たる）ディスクの中身を前の状態に戻し、理由を返す。
+    request は成功したときだけ書き換える。
+    """
+    sizes = _canonical_wheel_sizes(value)
+    if _string(value) and not sizes:
+        return {"ok": False, "error": "unreadable-wheel-sizes"}
+    current = _string(request.get("wheel_sizes"))
+    if sizes == current:
+        return {"ok": True, "reload": False, "wheel_sizes": sizes}
+    updated = dict(request)
+    if sizes:
+        updated["wheel_sizes"] = sizes
+    else:
+        updated.pop("wheel_sizes", None)
+    started = time.perf_counter()
+    _append_bridge_log(f"wheel sizes change: {current or 'stock'} -> {sizes or 'stock'}")
+    server = state.get("server")
+    if server is None:
+        return {"ok": False, "error": "Viewer server is not running."}
+    try:
+        vinyl_root = _prepare_for_viewer(updated, output_dir, vinyl_cache_root, rebuild=False,
+                                         hide_subprocess_window=True)
+        state["vinyl_resource_root"] = vinyl_root
+        _configure_server(output_dir, updated, vinyl_root, server=server)
+    except Exception as exc:  # noqa: BLE001  理由はページに出す
+        _append_bridge_log(f"wheel sizes ERROR: {exc}\n{traceback.format_exc()}")
+        with contextlib.suppress(Exception):
+            _prepare_for_viewer(request, output_dir, vinyl_cache_root, rebuild=False, hide_subprocess_window=True)
+        return {"ok": False, "error": str(exc)[:300], "wheel_sizes": current}
+    request.pop("wheel_sizes", None)
+    request.update(updated)
+    session = state.get("session")
+    if isinstance(session, dict):
+        # 開いている件の車体の GLB が変わった（同じ車の次のペイントの差し替えの判断に使う）
+        session["mesh_identity"] = _served_mesh_identity(server)
+    _append_bridge_log(f"wheel sizes ready: {sizes or 'stock'} in {time.perf_counter() - started:.2f}s")
+    return {"ok": True, "reload": True, "wheel_sizes": sizes}
 
 
 def _carry_body_parts_selection(api: Any, request: dict[str, Any]) -> None:
@@ -4388,6 +4520,8 @@ class PreviewJsApi:
         self._progressive_page_failed = threading.Event()
         # ページで選んでいる「車体・部品」（report_body_parts_selection。同じ車種の次のペイントへ引き継ぐ。2026-11-30）
         self._body_parts_selection: dict[str, Any] | None = None
+        # 窓で選んだホイールの大きさ（set_wheel_sizes。同じ車種の次のペイントへ引き継ぐ。2026-12-06）
+        self._wheel_size_selection: dict[str, Any] | None = None
 
     def save_auto_rotate_speed(self, value: Any) -> dict[str, Any]:
         """ページの「自動回転の速さ」で選んだ倍率を、Viewer の設定に保存する（次に開いたときも使う）。"""
@@ -4471,6 +4605,19 @@ class PreviewJsApi:
         self._body_parts_selection = selection
         return {"ok": True}
 
+    def set_wheel_sizes(self, value: Any) -> dict[str, Any]:
+        """ページの「車体・部品」で選んだホイールの大きさで準備し直す（2026-12-06）。成功したら同じ車種の次のペイントへ
+        引き継ぐ（_carry_wheel_size_selection）。返事の reload が True ならページが読み直す。"""
+        with self._lock:
+            result = _prepare_wheel_sizes(self.request, self.output_dir, self.vinyl_cache_root, self.state, value)
+        if result.get("ok"):
+            try:
+                car_id = int(self.request.get("car_id") or 0)
+            except (TypeError, ValueError):
+                car_id = 0
+            self._wheel_size_selection = {"car_id": car_id, "sizes": result.get("wheel_sizes") or ""}
+        return result
+
     def drop_livery(self, name: str, files: Any = None) -> dict[str, Any]:
         """窓へドラッグされたペイント（フォルダーか ZIP）を、この窓で開く（livery-drop.js）。"""
         import livery_picker
@@ -4488,6 +4635,66 @@ class PreviewJsApi:
         except Exception as exc:  # noqa: BLE001  開けない理由はページに出す
             _append_bridge_log(f"drop: failed: {type(exc).__name__}: {exc}")
             return {"ok": False}
+        return {"ok": True}
+
+    def open_plain_paint(self, color: str, finish: str, language: str = "ja", parts: Any = None) -> dict[str, Any]:
+        """この窓の車を、ペイント無し（地の色・仕上げ）で開き直す（2026-12-08）。
+
+        ペイント無しで開いている車は色・仕上げを替える。ペイント付きで開いている車は、その車のペイント無しに切り替え、
+        元のペイントの場所と題名を控えに残す。color が "original" なら、控えの元のペイントへ戻す。
+        同じ車なので、ページは同じ車の次のペイントへの差し替えで描き直す（ボディキット・部品の選択も引き継ぐ）。
+        language はページの言語（ペイント無しの題名の言葉）。parts は 2 色目・リム・ブレーキの選択
+        （{"secondary": ..., "wheel": ..., "caliper": ...}。無い鍵は "auto"。2026-12-09）。
+        """
+        import plain_paint
+        if self._open_handler is None:
+            return {"ok": False, "reason": "unavailable"}
+        source = _string(self.request.get("source"))
+        game = _string(self.request.get("game_folder"))
+        current = plain_paint.read_sidecar(source)
+        try:
+            if color == plain_paint.ORIGINAL:
+                original = plain_paint.original_of(current)
+                if not original:
+                    return {"ok": False, "reason": "no-original"}
+                argv = _reopen_arguments({**self.request, "source": original, "car_id": current["car_id"]},
+                                         self.output_dir)
+                title = str(current.get("original_title") or "")
+                # 元の依頼の表示の項目（作成者・アップロード日など。保存する画像の帯）を、小さな依頼の JSON で渡す
+                display = plain_paint.display_fields(current.get("original_display"))
+                if any(display.values()):
+                    request_path = Path(source if not source.casefold().endswith("c_livery") else Path(source).parent)
+                    request_path = request_path / "lo4fh6-original-request.json"
+                    request_path.write_text(json.dumps({"format": REQUEST_FORMAT_V1, **display}, ensure_ascii=False),
+                                            encoding="utf-8")
+                    argv += ["--request-json", str(request_path)]
+                self._open_handler(argv + (["--title", title] if title else []))
+                return {"ok": True}
+            color, finish = plain_paint.validate_choice(color, finish)
+            parts = plain_paint.validate_parts(parts)
+            if current is not None:
+                car_id = int(current["car_id"])
+                title = str(current.get("title") or "")
+                original, original_title = plain_paint.original_of(current), str(current.get("original_title") or "")
+                original_display = current.get("original_display")
+            else:
+                car_id = int(_string(self.request.get("car_id")))
+                language = language if language in ("ja", "en") else "ja"
+                name = plain_paint.CarCatalog(game, language).name(car_id) or str(car_id)
+                title = plain_paint.title_for(name, language)
+                original, original_title = source, _string(self.request.get("title"))
+                original_display = {key: _string(self.request.get(key)) for key in plain_paint.DISPLAY_KEYS}
+            factory = plain_paint.factory_colors(game, car_id)
+            folder = plain_paint.store(car_id, color, finish, title, factory,
+                                       original_source=original, original_title=original_title,
+                                       original_display=original_display, parts=parts)
+            self._open_handler(_reopen_arguments({**self.request, "source": folder, "car_id": car_id}, self.output_dir)
+                               + ["--title", title])
+        except plain_paint.PlainPaintError as exc:
+            return {"ok": False, "reason": exc.reason}
+        except Exception as exc:  # noqa: BLE001  開けない理由はページに出す
+            _append_bridge_log(f"plain paint: failed: {type(exc).__name__}: {exc}")
+            return {"ok": False, "reason": "failed"}
         return {"ok": True}
 
     def quit_viewer(self) -> dict[str, Any]:
@@ -4883,6 +5090,7 @@ _STANDBY_WARM_MODULES = (
     "tools.livery.part_option_overlay", "tools.livery.source_accessory_oem_preview",
     "tools.livery.native_image_export", "tools.livery.viewer_glb_slim", "tools.livery.vehicle_cache_limit",
     "tools.livery.local_three_dependency", "tools.livery.three_runtime_manifest", "tools.livery.glb_delta",
+    "tools.livery.glb_view_pack",
 )
 
 
@@ -4941,10 +5149,55 @@ def _wait_for_standby_job(jobs: "queue.Queue[dict[str, Any]]", keep_alive: Any) 
         return {**job, "first": True, "from_standby": True}
 
 
-def _capture_caption(request: dict[str, Any] | None) -> dict[str, str]:
-    """保存する画像（現在視点・6方向）の下の帯に書く、ペイントの情報（Organizer から届いた表示の項目。2026-11-21）。"""
+def _capture_caption(request: dict[str, Any] | None) -> dict[str, Any]:
+    """保存する画像（現在視点・6方向）の下の帯に書く、ペイントの情報（Organizer から届いた表示の項目。2026-11-21）。
+
+    ペイント無しの色・仕上げと選べる物も plain_paint に入れる（2026-12-08。サーバーが /api/manifest の plain_paint で
+    ページへ渡す）。ペイント付きで開いた車も「元のペイント」を選んだ形で入れ、3D の画面からペイント無しへ切り替えられる。
+    """
     request = request if isinstance(request, dict) else {}
-    return {key: _string(request.get(key)) for key in ("title", "creator_name", "upload_date", "vehicle_name")}
+    caption: dict[str, Any] = {key: _string(request.get(key))
+                               for key in ("title", "creator_name", "upload_date", "vehicle_name")}
+    # 届かなかった題名・作成者・アップロード日は、ペイントの header から読む（2026-12-08。設定画面・確かめ用の起動など、
+    # Organizer を介さない起動でも帯に出す。Organizer から届いた物を優先する）
+    for key, value in _header_caption(_string(request.get("source"))).items():
+        if not caption.get(key) and value:
+            caption[key] = value
+    if _string(request.get("source")):
+        try:
+            import plain_paint
+            info = plain_paint.plain_paint_info(_string(request.get("source")), _string(request.get("game_folder")),
+                                                _string(request.get("car_id")))
+        except Exception as exc:  # noqa: BLE001  欄を出せなくても表示は止めない
+            _append_bridge_log(f"plain paint: info failed: {type(exc).__name__}: {exc}")
+            info = {}
+        if info:
+            caption["plain_paint"] = info
+    return caption
+
+
+def _header_caption(source: str) -> dict[str, str]:
+    """ペイントの header の題名・作成者・アップロード日（FH6 の「マイデザイン」の画面と同じ dd/mm/yyyy）。読めなければ空。
+
+    日付は header の年・月と、その後の 16 バイトの 2 つ目の u16（画面の日。Organizer の parse_header の display_day と
+    同じ読み方。vinyl_groups.header_file.parse_header_bytes）。
+    """
+    if not source:
+        return {}
+    try:
+        folder = Path(source)
+        if folder.name.casefold() == "c_livery":
+            folder = folder.parent
+        from vinyl_groups.header_file import parse_header_file
+        header = parse_header_file(folder)
+    except Exception:  # noqa: BLE001  読めなければ帯は今までどおり
+        return {}
+    if not header.get("parsed"):
+        return {}
+    date = str(header.get("date") or "")
+    upload = f"{date[8:10]}/{date[5:7]}/{date[0:4]}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) else ""
+    return {"title": str(header.get("title") or "").strip()[:200],
+            "creator_name": str(header.get("creator") or "").strip()[:200], "upload_date": upload}
 
 
 def _standalone_title(request: dict[str, Any]) -> str:
@@ -5792,6 +6045,8 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
     request = job["request"]
     # 同じ車種の次のペイントなら、窓で選んでいた「車体・部品」を URL に付ける（ページの URL を作る前に。2026-11-30）
     _carry_body_parts_selection(api, request)
+    # ホイールの大きさは準備の入力なので、準備の前に依頼へ入れる（2026-12-06）
+    _carry_wheel_size_selection(api, request)
     output_dir = job["output_dir"]
     vinyl_cache_root = job["vinyl_cache_root"]
     rebuild = bool(job["rebuild"])

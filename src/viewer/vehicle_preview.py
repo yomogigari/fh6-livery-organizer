@@ -82,7 +82,8 @@ from tools.livery.wheel_material_binding import inspect_wheelstyle_bindings
 from tools.livery.wheel_paint_routing import build_report as build_wheel_paint_routing_report
 from tools.livery.wheel_paint_records import wheel_paint_contract
 from tools.livery.wheel_routing_cache import cached_wheel_paint_routing
-from tools.livery.manufacturer_colors import ManufacturerColorError, resolve_vehicle_manufacturer_color
+from tools.livery.manufacturer_colors import (
+    ManufacturerColorError, resolve_vehicle_manufacturer_color, resolve_vehicle_manufacturer_slot_color)
 from tools.livery.vehicle_assets import (
     VehicleAsset,
     inspect_vehicle_archive,
@@ -112,13 +113,10 @@ CANONICAL_DESIGN_MEMORY_KIND = "canonical-design-memory"
 CANONICAL_DESIGN_MEMORY_LIMIT = 8
 CLIVERY_PRIVACY_MEMORY_KIND = "clivery-privacy-memory"
 CLIVERY_PRIVACY_MEMORY_LIMIT = 32
-# 最近開いたペイントの解読結果だけを、ディスクに少し残す（2026-11-20、②の補い）。Viewer を起動し直した後に同じ
-# ペイントを開くとき、解読し直さない（4212 で 1 件 約 0.2 秒 → 約 0.03 秒）。最近の 30 件まで（1 件 約 1 MB）。
-# 形：marshal（同じ Python の版だけで読む）を zlib（強さ 1）で縮めたもの。名前に C_livery の SHA・車の ID・解読の版・
-# Python の版を入れ、中身でも SHA と車の ID を確かめる。書き込みは裏で行い、表示を待たせない。
+# 以前（2026-11-20〜12-06）は、最近開いたペイントの解読結果を _fh6-livery-cache/canonical-designs-recent に少し残して
+# いた。解読（1 件 約 0.02 秒）と、残した物を読む時間（約 0.02 秒）が同じだったので、ディスクに置くのをやめた（2026-12-06、
+# キャッシュを外す ①）。残っている物は _retire_disk_canonical_designs と準備のキャッシュの掃除（vehicle_cache_limit）が消す。
 RECENT_DESIGN_DIRECTORY = "canonical-designs-recent"
-RECENT_DESIGN_LIMIT = 30
-RECENT_DESIGN_MAGIC = b"LO4DSGN1"
 
 USER_PAINT_AUDIT_PATH = ROOT / "reference-results" / "r53-user-paint-shader-audit.json"
 _WORKER_LOG_HANDLE = None
@@ -391,6 +389,8 @@ def _wheel_paint_contract_with_materials(
     # ブラウザー側の署名済みWheelStyleだけが仕上げを自動採用できる証拠を渡す。
     # 照合不能なら原本画像を保持し、推測した仕上げを追加しない。
     research_finish_enabled = game_folder is not None and asset is not None
+    if asset is not None:
+        _apply_wheel_manufacturer_slot_colors(contract, asset)
     for row in (contract.get("groups") or {}).values():
         if not isinstance(row, dict):
             continue
@@ -450,6 +450,37 @@ def _wheel_paint_contract_with_materials(
         "the Viewer does not reinterpret raw finish codes directly. PBR values are bounded approximations, not exact FH6 DXIL BRDF."
     )
     return contract
+
+
+def _apply_wheel_manufacturer_slot_colors(contract: dict, asset: VehicleAsset) -> None:
+    """ホイールの塗る場所（Wheel1 など）の記録でメーカー指定色が選ばれていれば、車種の工場出荷色のうち、その名前の
+    スロットを持つ項目の色を、記録の 1 色目にする（2026-12-06）。
+
+    原本：車の ZIP の ManufacturerColors.bin は、色ごとに材質のスロット名の並び（Body・Wheel1 など）と見本の色・材質を
+    持つ（POR_911GT3_21 の Wheel1 は puresilver_met_min など）。記録は色が無効のまま選択番号だけを持つので、今までは
+    ホイールが原本の材質の色のままだった。メーカー指定色は残っている独自の色より優先する（車体の部品と同じ）。
+    その名前の項目が無い選択番号は、今までどおり変えない。
+    """
+    for name, row in (contract.get("groups") or {}).items():
+        if not isinstance(row, dict):
+            continue
+        selector = row.get("manufacturer_color_selector_raw")
+        if type(selector) is not int or not 0 <= selector < 0xFFFFFFFF:
+            continue
+        try:
+            slot = resolve_vehicle_manufacturer_slot_color(asset, selector, slot=str(name))
+        except (ManufacturerColorError, OSError, ValueError):
+            slot = None
+        rgba = _unit_rgb_hex_to_rgba((slot or {}).get("unit_rgb_hex"))
+        if rgba is None:
+            continue
+        row.update({
+            "primary_color_enabled": True,
+            "primary_color_rgba_hex": rgba,
+            "secondary_color_enabled": False,
+            "manufacturer_palette_material": Path(str(slot["material_path"]).replace("\\", "/")).stem,
+            "color_source": "vehicle-manufacturer-palette-slot",
+        })
 
 
 def _carbon_user_display_hex(row: dict, finish_material: dict) -> str | None:
@@ -744,19 +775,33 @@ def _finish_material_defined_rgba(
     return _linear_unit_to_srgb_hex([max(0.0, float(v)) for v in tint[:3]]), "materialbin-base-color-tint"
 
 
-def _source_paint_binding_palette_color(asset: VehicleAsset, selector: int) -> dict | None:
-    """塗装部品の記録で選ばれたメーカー指定色（車種の ManufacturerColors.bin）の色と材質名。"""
+def _source_paint_binding_palette_color(asset: VehicleAsset, selector: int, binding_hex: str = "") -> dict | None:
+    """塗装部品の記録で選ばれたメーカー指定色（車種の ManufacturerColors.bin）の色と材質名。
+
+    binding_hex（部品の結び付けの値＝塗る場所の名前のハッシュ）を渡すと、その塗る場所のスロットを持つ項目の色と材質を
+    使う（2026-12-06。Body_SecondaryColor 等は 2 つ目以降の項目にある）。その項目が無ければ、今までどおり先頭の項目
+    （車体）の色。
+    項目の材質が色でない livery_sticker・nodraw なら、slot_material_kind（"livery"・"nodraw"）を付ける（2026-12-07。
+    ページはその部品にステッカーだけを描く・部品を描かない）。material_path は項目の材質の場所（仕上げの表を作るのに使う）。
+    """
     try:
         resolved = resolve_vehicle_manufacturer_color(asset, int(selector))
+        slot = (resolve_vehicle_manufacturer_slot_color(asset, int(selector), binding_hex=binding_hex, non_color=True)
+                if binding_hex and resolved.get("resolved") else None)
     except (ManufacturerColorError, TypeError, ValueError):
         return None
     color = dict(resolved.get("color") or {})
+    if slot is not None:
+        color = {"primary_unit_rgb_hex": slot["unit_rgb_hex"], "material_path": slot["material_path"]}
     rgba = _unit_rgb_hex_to_rgba(color.get("primary_unit_rgb_hex"))
     path = str(color.get("material_path") or "")
     name = Path(path.replace("\\", "/")).stem if path else ""
     if not resolved.get("resolved") or rgba is None or not name:
         return None
-    return {"rgba_hex": rgba, "material_name": name}
+    result = {"rgba_hex": rgba, "material_name": name, "material_path": path}
+    if slot is not None and slot.get("slot_material_kind"):
+        result["slot_material_kind"] = slot["slot_material_kind"]
+    return result
 
 
 def _source_paint_binding_display_color(
@@ -809,6 +854,44 @@ def _factory_livery_sticker_contract(diagnostics: dict) -> dict:
     }
 
 
+def _carbon_record_display(selection: dict, material: dict) -> tuple[str | None, str]:
+    """カーボン仕上げの記録の描画用の色（織り目の 2 色 WeaveColorTintA/B の平均。ユーザーの色を使うカーボン
+    （UserColorSwitchBool）は、1 色目を記録の色の 0.1 倍にする）と、その決め方の名前。決まらなければ (None, "unavailable")。"""
+    from tools.livery.finish_display_color import carbon_display_hex
+    effective = dict((material.get("runtime_material") or {}).get("effective_focus") or {})
+    tint_a = (effective.get("WeaveColorTintAColorParam") or {}).get("value")
+    tint_b = (effective.get("WeaveColorTintBColorParam") or {}).get("value")
+    user_switch = (material.get("game_material_parameters") or {}).get("user_color_enabled") is True
+    user_hex = (selection.get("primary_color_rgba_hex")
+                if selection.get("color_available")
+                and _valid_explicit_paint_color(selection.get("primary_color_rgba_hex")) else None)
+    display = carbon_display_hex(user_hex, user_switch and bool(user_hex), tint_a, tint_b)
+    if not display:
+        return None, "unavailable"
+    return display, ("carbon-user-weave-mean" if (user_switch and user_hex) else "carbon-weave-tint-mean")
+
+
+def _apply_carbon_base_paint_display(selection: dict, material: dict) -> None:
+    """車体の地の塗装がカーボン仕上げ（記録に独自の色）のとき、描画の色を部品・ミラーのカーボンと同じ決め方にする
+    （2026-12-08）。
+
+    以前は記録の色（ユーザーの色）をそのまま地の色にしていたので、白のカーボンが車体だけ白く、同じ記録に結び付いた
+    部品（ドア等。部品ごとの仕上げの道）は黒いカーボンになり、1 台の中で揃わなかった（4354・3960 の撮影）。
+    ゲームのサムネイルではカーボンはほぼ黒（finish_display_color の説明）。記録の色は descriptor_primary_color_rgba_hex に残す。
+    """
+    family = str(material.get("shader_family") or "").casefold()
+    if selection.get("descriptor_mode") != "explicit_primary_color" or not family.startswith("car_carbonfiber"):
+        return
+    display, method = _carbon_record_display(selection, material)
+    if not display:
+        return
+    original = selection.get("primary_color_rgba_hex")
+    for target in (selection, material):
+        target["descriptor_primary_color_rgba_hex"] = original
+        target["primary_color_rgba_hex"] = display
+        target["color_source"] = method
+
+
 def _named_paint_groups_contract(
     diagnostics: dict,
     *,
@@ -832,18 +915,7 @@ def _named_paint_groups_contract(
         family = str(material.get("shader_family") or "").casefold()
         display, method = None, "unavailable"
         if family.startswith("car_carbonfiber"):
-            from tools.livery.finish_display_color import carbon_display_hex
-            effective = dict((material.get("runtime_material") or {}).get("effective_focus") or {})
-            tint_a = (effective.get("WeaveColorTintAColorParam") or {}).get("value")
-            tint_b = (effective.get("WeaveColorTintBColorParam") or {}).get("value")
-            # ユーザーの色を使うカーボン（UserColorSwitchBool）は、1 色目を記録の色の 0.1 倍にする。
-            user_switch = (material.get("game_material_parameters") or {}).get("user_color_enabled") is True
-            user_hex = (selection.get("primary_color_rgba_hex")
-                        if selection.get("color_available")
-                        and _valid_explicit_paint_color(selection.get("primary_color_rgba_hex")) else None)
-            display = carbon_display_hex(user_hex, user_switch and bool(user_hex), tint_a, tint_b)
-            if display:
-                method = "carbon-user-weave-mean" if (user_switch and user_hex) else "carbon-weave-tint-mean"
+            display, method = _carbon_record_display(selection, material)
         elif selection.get("color_available") and _valid_explicit_paint_color(selection.get("primary_color_rgba_hex")):
             display = str(selection["primary_color_rgba_hex"]).lower()
             method = "record-color"
@@ -1079,91 +1151,14 @@ def _canonical_design_cache_entry_root(cache_root: Path, source_sha256: str) -> 
     return (cache_root / CANONICAL_DESIGN_CACHE_DIRECTORY / f"r{CANONICAL_DESIGN_CACHE_REVISION}" / source_sha256).resolve()
 
 
-def _recent_design_path(cache_root: Path, source_sha256: str, embedded_car_id: int) -> Path:
-    tag = f"r{CANONICAL_DESIGN_CACHE_REVISION}-py{sys.version_info[0]}{sys.version_info[1]}"
-    return Path(cache_root) / RECENT_DESIGN_DIRECTORY / f"{source_sha256}-{int(embedded_car_id)}-{tag}.bin"
-
-
-def _read_recent_design(cache_root: Path, source_sha256: str, embedded_car_id: int) -> tuple[dict, dict | None] | None:
-    """最近の解読結果をディスクから読む（無い・壊れている・合わなければ None）。読んだら最近使った印を付ける。"""
-    import marshal
-    target = _recent_design_path(cache_root, source_sha256, embedded_car_id)
-    try:
-        raw = target.read_bytes()
-    except OSError:
-        return None
-    if not raw.startswith(RECENT_DESIGN_MAGIC):
-        return None
-    try:
-        payload = marshal.loads(zlib.decompress(raw[len(RECENT_DESIGN_MAGIC):]))
-    except (ValueError, EOFError, TypeError, zlib.error):
-        return None
-    if (not isinstance(payload, dict) or payload.get("source_sha256") != str(source_sha256)
-            or payload.get("embedded_car_id") != int(embedded_car_id)):
-        return None
-    design = payload.get("design")
-    privacy = payload.get("privacy")
-    if not isinstance(design, dict) or str(design.get("format") or "") != SURFACE_DESIGN_FORMAT:
-        return None
-    try:
-        os.utime(target)
-    except OSError:
-        pass
-    return design, privacy if isinstance(privacy, dict) else None
-
-
-def _write_recent_design_later(cache_root: Path, source_sha256: str, embedded_car_id: int, design: dict,
-                               privacy: dict | None) -> None:
-    """最近の解読結果を裏でディスクに書き、最近の RECENT_DESIGN_LIMIT 件を超えた古いものを消す。"""
-    import marshal
-    try:
-        data = marshal.dumps({"source_sha256": str(source_sha256), "embedded_car_id": int(embedded_car_id),
-                              "design": design, "privacy": dict(privacy) if privacy is not None else None})
-    except ValueError:
-        return
-    target = _recent_design_path(cache_root, source_sha256, embedded_car_id)
-
-    def work() -> None:
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            temporary = target.with_name(f"{target.name}.{os.getpid()}-{threading.get_ident()}.tmp")
-            temporary.write_bytes(RECENT_DESIGN_MAGIC + zlib.compress(data, 1))
-            os.replace(temporary, target)
-            entries = []
-            for item in target.parent.iterdir():
-                try:
-                    if item.is_symlink() or not item.is_file():
-                        continue
-                    stat = item.stat()
-                except OSError:
-                    continue
-                if item.suffix == ".tmp" and time.time() - stat.st_mtime > 3600:
-                    entries.append((-1.0, item))  # 途中で止まった書き込みの残り
-                elif item.suffix == ".bin":
-                    entries.append((stat.st_mtime, item))
-            entries.sort(key=lambda row: row[0], reverse=True)
-            kept = 0
-            for used, item in entries:
-                if used >= 0 and kept < RECENT_DESIGN_LIMIT:
-                    kept += 1
-                    continue
-                try:
-                    item.unlink()
-                except OSError:
-                    pass
-        except OSError:
-            pass
-
-    threading.Thread(target=work, name="lo4fh6-recent-design", daemon=True).start()
-
-
 def _read_cached_canonical_design(cache_root: Path, source_sha256: str, embedded_car_id: int) -> tuple[dict | None, Path]:
     """同じプロセスで解読した結果を返す（無ければ None）。ディスクには書かず、読まない（2026-11-20）。
 
     以前は C_livery の中身の SHA ごとに _fh6-livery-cache へ gzip で保存していた（1 件 約 0.6 MB、書き込みに
     約 0.2 秒）。FH6 と同じく、ペイントは読み込むたびに解読し、同じプロセスの中だけで使い回す
     （準備の前半と後半の GPU の入力・同じペイントの開き直し）。覚えた結果は marshal で持ち、毎回作り直して渡す。
-    返す 2 つ目の値は記録用の識別の場所で、作らない。
+    返す 2 つ目の値は記録用の識別の場所で、作らない。2026-12-06 からは、最近の解読結果の写し
+    （canonical-designs-recent）も読まない。
     """
     from tools.livery.process_file_memo import remembered
     entry = _canonical_design_cache_entry_root(cache_root, source_sha256)
@@ -1171,17 +1166,7 @@ def _read_cached_canonical_design(cache_root: Path, source_sha256: str, embedded
         CANONICAL_DESIGN_MEMORY_KIND, [], (str(source_sha256), int(embedded_car_id)), lambda: None,
         copy="marshal", limit=CANONICAL_DESIGN_MEMORY_LIMIT, keep=lambda value: value is not None)
     if not isinstance(design, dict) or str(design.get("format") or "") != SURFACE_DESIGN_FORMAT:
-        # 同じプロセスに無ければ、最近の解読結果をディスクから読む（②の補い）
-        recent = _read_recent_design(cache_root, source_sha256, embedded_car_id)
-        if recent is None:
-            return None, entry
-        from tools.livery.process_file_memo import put
-        design, privacy = recent
-        put(CANONICAL_DESIGN_MEMORY_KIND, [], (str(source_sha256), int(embedded_car_id)), design,
-            copy="marshal", limit=CANONICAL_DESIGN_MEMORY_LIMIT)
-        if privacy is not None:
-            put(CLIVERY_PRIVACY_MEMORY_KIND, [], str(source_sha256), dict(privacy), copy="deep",
-                limit=CLIVERY_PRIVACY_MEMORY_LIMIT)
+        return None, entry
     return design, entry
 
 
@@ -1195,7 +1180,6 @@ def _write_cached_canonical_design(
     if privacy is not None:
         put(CLIVERY_PRIVACY_MEMORY_KIND, [], str(source_sha256), dict(privacy), copy="deep",
             limit=CLIVERY_PRIVACY_MEMORY_LIMIT)
-    _write_recent_design_later(cache_root, source_sha256, embedded_car_id, design, privacy)
     return _canonical_design_cache_entry_root(cache_root, source_sha256)
 
 
@@ -1203,7 +1187,8 @@ _RETIRED_DESIGN_CACHE_ROOTS: set[str] = set()
 
 
 def _retire_disk_canonical_designs(cache_root: Path) -> None:
-    """以前ディスクに保存していた解読結果（_fh6-livery-cache/canonical-designs）を、裏で消す（プロセスごとに 1 回）。
+    """以前ディスクに保存していた解読結果（_fh6-livery-cache の canonical-designs と、2026-12-06 までの
+    canonical-designs-recent）を、裏で消す（プロセスごとに 1 回）。
 
     先に「削除中」の名前へ変えてから消す。途中で止まった残りは、次に動いたときに消す。リンク（シンボリック
     リンク・ジャンクション）は辿らず、消さない。消せなかったもの（使用中など）はそのままにする（2026-11-20）。
@@ -1225,14 +1210,19 @@ def _retire_disk_canonical_designs(cache_root: Path) -> None:
         try:
             if not base.is_dir() or is_link(base):
                 return
+            names = (CANONICAL_DESIGN_CACHE_DIRECTORY, RECENT_DESIGN_DIRECTORY)
             targets = [path for path in base.iterdir()
-                       if path.name.startswith(f"{CANONICAL_DESIGN_CACHE_DIRECTORY}.lo4fh6-deleting-")]
-            current = base / CANONICAL_DESIGN_CACHE_DIRECTORY
-            if current.is_dir() and not is_link(current):
-                renamed = current.with_name(
-                    f"{current.name}.lo4fh6-deleting-{os.getpid()}-{time.time_ns()}")
-                current.rename(renamed)
-                targets.append(renamed)
+                       if any(path.name.startswith(f"{name}.lo4fh6-deleting-") for name in names)]
+            for name in names:
+                current = base / name
+                if current.is_dir() and not is_link(current):
+                    renamed = current.with_name(
+                        f"{current.name}.lo4fh6-deleting-{os.getpid()}-{time.time_ns()}")
+                    try:
+                        current.rename(renamed)
+                    except OSError:
+                        continue  # 使用中など。次に動いたときにまた試す
+                    targets.append(renamed)
             for target in targets:
                 if target.is_dir() and not is_link(target):
                     shutil.rmtree(target, ignore_errors=True)
@@ -3187,6 +3177,14 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--defer-open-parts",
+        action="store_true",
+        help=(
+            "interactive Viewer only: when the open-parts record is not cached, write a pending marker into the "
+            "render contract; the viewer server builds the record afterwards and the page receives it separately"
+        ),
+    )
+    parser.add_argument(
         "--gpu-shadow-policy",
         choices=("gpu-only",),
         default="gpu-only",
@@ -3266,6 +3264,14 @@ def parse_args() -> argparse.Namespace:
         help=(
             "research-only explicit CarBody PartId. Matching exterior upgrade families with the same PartId "
             "are selected for local chassis conversion; this is not inferred from the player's save state"
+        ),
+    )
+    parser.add_argument(
+        "--wheel-sizes",
+        default=None,
+        help=(
+            "ホイールの大きさの選択（例 front_rim:18,rear_width:245）。GameDB の選択肢にある値だけを使い、"
+            "タイヤの外径は標準のまま。GameDB が無いときは使わない"
         ),
     )
     parser.add_argument(
@@ -3828,6 +3834,42 @@ def _morph_internal_before_placement(wheel_morph_internal: dict | None) -> dict 
     if wheel_morph_internal is None:
         return None
     return {key: value for key, value in list(wheel_morph_internal.items()) if key != "morph_report"}
+
+
+def _wheel_size_choices(args, gamedb_path: Path | None, car_id: int, variants: dict[str, dict]) -> dict:
+    """ホイールの大きさの選択肢を GameDB から読み、選んだ値（--wheel-sizes）を全部の車体の組み立てに入れる（2026-12-06）。
+
+    戻り値は目録の wheel_size（wheel_size_choices.contract_block）。選択肢に無い値は外して理由を残す。GameDB が無い・
+    この車が入っていないときは選べない（値を推し量らない）。組み立てられない組（リムが外径に近すぎる）は止める。
+    """
+    from tools.livery import wheel_size_choices as choices
+    try:
+        requested = choices.parse(getattr(args, "wheel_sizes", None))
+    except choices.WheelSizeChoiceError as exc:
+        raise FullLiveryPackageError(str(exc)) from exc
+    if gamedb_path is None or not variants:
+        if requested:
+            print(f"wheel sizes: ignored without GameDB ({choices.canonical(requested)})")
+        return choices.contract_block(None, {}, reason="no-gamedb" if gamedb_path is None else "car-not-in-gamedb")
+    options = choices.read_options(gamedb_path, car_id, [int(key) for key in variants])
+    if options is None:
+        if requested:
+            print(f"wheel sizes: ignored, GameDB has no wheel size rows ({choices.canonical(requested)})")
+        # GameDB が無い・この車が入っていないときに推し量った車輪の小さな表（estimated_wheels）は、GameDB が無いのと同じ
+        from tools.livery import estimated_wheels
+        estimated = gamedb_path.parent.name.casefold() == estimated_wheels.folder().name.casefold()
+        return choices.contract_block(None, {}, reason="no-gamedb" if estimated else "no-gamedb-rows")
+    kept, dropped = choices.validated(requested, options)
+    if dropped:
+        print(f"wheel sizes: dropped values not offered for this car: {', '.join(dropped)}")
+    if kept:
+        try:
+            for key in list(variants):
+                variants[key] = choices.apply(variants[key], kept)
+        except choices.WheelSizeChoiceError as exc:
+            raise FullLiveryPackageError(f"ホイールの大きさを組み立てられません: {exc}") from exc
+        print(f"wheel sizes: applied {choices.canonical(kept)} (outer diameter kept)")
+    return choices.contract_block(options, kept, dropped=dropped)
 
 
 def convert_chassis_files(spec: dict, on_base=None) -> dict:
@@ -4621,6 +4663,9 @@ def _main() -> int:
         gamedb_stat = gamedb_path.stat()
         ids = ", ".join(sorted(exact_assembly_variants, key=int))
         print(f"GameDB assembly: exact local wheel/tire dimensions available for CarBodyID {ids}")
+    # ホイールの大きさ（前後のリムの径・タイヤの幅。2026-12-06）。選択肢は GameDB の表から読み、選んだ値は全部の車体の
+    # 組み立てに入れる（ホイールの形の Morph とタイヤの段が、その値で形を作る。外径は標準のまま）。
+    wheel_size_block = _wheel_size_choices(args, gamedb_path, car_id, exact_assembly_variants)
 
     requested_gamedb_car_body_id = (
         int(args.gamedb_car_body_id) if args.gamedb_car_body_id is not None else None
@@ -4928,6 +4973,7 @@ def _main() -> int:
             asset=asset,
             game_folder=game_folder,
         )
+        _apply_carbon_base_paint_display(base_paint_selection, base_paint_material)
         contract["base_paint_selection"] = base_paint_selection
         contract["base_paint_color_rgba_hex"] = (
             base_paint_selection.get("primary_color_rgba_hex")
@@ -5069,6 +5115,17 @@ def _main() -> int:
                         "filename-explicit carbon weave mask; exact shader binding was not resolved"
                     ),
                 }
+                if mask_is_weave and game_folder is not None:
+                    # 糸の向きの光り方（2026-12-07）：マスクを部品の道の carbon_weave と同じ UV の 2 本目・材質の
+                    # U/V_Tiling で引く（ページの carbonWeaveAnisotropyForPaint）。値が読めなければ付けない。
+                    from tools.livery import finish_materials as fm
+                    from tools.livery import part_material_fields as pmf
+                    weave_values, _textures = fm._values(
+                        runtime, _runtime_content_root(game_folder), str(base_material.get("shader_family") or ""))
+                    weave_repeat = pmf._tiling(weave_values, pmf.CARBON_TILING_PARAMETERS)
+                    if weave_repeat:
+                        base_material["detail_mask_probe"].update({
+                            "weave_uv_channel": pmf.CARBON_UV_CHANNEL, "weave_repeat": weave_repeat})
         contract["section_composite_supersample"] = int(
             fast_renderer_info.get("section_composite_supersample", 1)
         )
@@ -5303,6 +5360,8 @@ def _main() -> int:
 
     _contract_assembly(contract, wheel_morph_internal if first_stage_base is None
                        else _morph_internal_before_placement(wheel_morph_internal))
+    # ページの「車体・部品」のホイールの大きさの欄（選べる値と、今の準備で使った値。2026-12-06）
+    contract["wheel_size"] = wheel_size_block
     paint_items, base_paint_selection = (early_paint_items if early_paint_items is not None
                                          else _paint_stage_items())
     contract.update(paint_items)
@@ -5333,7 +5392,8 @@ def _main() -> int:
                 # 無い仕上げの部品には描画用の色を付ける（_source_paint_binding_palette_color・_display_color）。
                 if asset is not None:
                     finish_source_proof = resolve_manufacturer_carpaint_groups(
-                        finish_source_proof, lambda selector: _source_paint_binding_palette_color(asset, selector))
+                        finish_source_proof,
+                        lambda selector, binding="": _source_paint_binding_palette_color(asset, selector, binding))
                     if game_folder is not None:
                         display_cache: dict = {}
                         finish_source_proof = apply_finish_display_colors(
@@ -5362,13 +5422,16 @@ def _main() -> int:
         contract.pop("finish_materials", None)
         if game_folder is None or asset is None:
             return
-        from tools.livery.finish_materials import contract_finish_codes, finish_materials_contract
+        from tools.livery.finish_materials import (contract_finish_codes, contract_manufacturer_materials,
+                                                   finish_materials_contract)
         try:
             contract["finish_materials"] = finish_materials_contract(
                 contract_finish_codes(contract), content_root=_runtime_content_root(game_folder),
                 catalog=_load_embedded_livery_material_catalog(),
                 enrich=lambda material: _enrich_material_contract_from_runtime(
-                    material, game_folder=game_folder, asset=asset))
+                    material, game_folder=game_folder, asset=asset),
+                # メーカー指定色の項目の材質（カーボン・艶消し等。2026-12-07）
+                manufacturer=contract_manufacturer_materials(contract))
         except Exception as exc:  # noqa: BLE001  仕上げの表が作れなくても今までどおり描く（理由は残す）
             contract["finish_materials"] = {"schema": "lo4fh6.finish-materials.v1", "finishes": {},
                                             "error": f"{type(exc).__name__}: {exc}"}
@@ -5473,9 +5536,19 @@ def _main() -> int:
     contract["wheel_paint_colors"] = add_original_wheel_default_paint(
         copy.deepcopy(contract.get("wheel_paint_colors") or {}), wheel_paint_routing,
         content_root=normalize_fh6_game_folder(game_folder), vehicle_archive=asset.archive_path,
-        cache_root=vehicle_cache_root / "vehicle-analysis",
     )
     timings["wheel_paint_routing_seconds"] = time.perf_counter() - wheel_routing_started
+    # 開く部品（ドア・ボンネット・トランクなど）の記録（2026-12-07、データの段）。ペイントに依らないので車種ごとに
+    # 置き場（open-parts）から使う。作れない車は available が False の記録になり、準備は止めない
+    # 窓の Viewer（--defer-open-parts）は、置き場に無ければ準備中の印を書き、記録は受け口が後から作ってページへ渡す
+    # （初めて開く車で、全部そろった段を記録で待たせない。2026-12-12、open_parts.pending_open_parts）
+    open_parts_started = time.perf_counter()
+    from tools.livery.open_parts import STORE_DIR as OPEN_PARTS_DIR, cached_open_parts, is_pending, pending_open_parts
+    contract["open_parts"], open_parts_cache_hit = (pending_open_parts if args.defer_open_parts else cached_open_parts)(
+        cache_root=vehicle_cache_root / OPEN_PARTS_DIR, archive_path=asset.archive_path)
+    timings["open_parts_seconds"] = time.perf_counter() - open_parts_started
+    timings["open_parts_cache_hit"] = open_parts_cache_hit
+    timings["open_parts_deferred"] = is_pending(contract["open_parts"])
     # 車体の非塗装部品（樹脂・ゴム・内装・金属部品等）は、中立の灰色ではなく原本MatIの色で描く。
     # 求められない材質は記録せず（Viewerは従来の中立色）、失敗も契約に残して黙って省略しない。
     # 結果はペイントに依存しないため、車種ごとのキャッシュ（無ければ作る）から使う。Textureは原本SHA256の

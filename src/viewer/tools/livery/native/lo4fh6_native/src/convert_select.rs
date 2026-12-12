@@ -143,6 +143,8 @@ pub(crate) struct Material<'a> {
 pub(crate) struct MeshIn<'a> {
     pub(crate) offset: u32,
     pub(crate) bone: i32,
+    /// 骨の名前（その ModelBin の骨格の、bone の番号の骨。番号が外なら空。2026-12-07）
+    pub(crate) bone_name: &'a str,
     pub(crate) lod: u32,
     pub(crate) bucket: u32,
     pub(crate) order: u32,
@@ -169,13 +171,15 @@ pub(crate) struct Instance<'a> {
     mask_sha256: &'a str,
     /// 結び付けの表（正規化した名前 → 値。最初の名前を採る。_original_binding_table と同じ）
     bindings: Vec<(String, u64)>,
+    /// 上書きの名前全体と値（並びのまま。名前全体の一致を先に引く。2026-12-10）
+    exact: Vec<(&'a str, u64)>,
     materials: Vec<Material<'a>>,
     pub(crate) meshes: Vec<MeshIn<'a>>,
 }
 
 pub(crate) fn parse(data: &[u8]) -> Option<Instance<'_>> {
     let mut r = Reader { data, pos: 0 };
-    if r.take(4)? != b"LSEL" || r.u32()? != 1 {
+    if r.take(4)? != b"LSEL" || r.u32()? != 2 {
         return None;
     }
     let flags = r.u32()?;
@@ -201,12 +205,14 @@ pub(crate) fn parse(data: &[u8]) -> Option<Instance<'_>> {
         return None;
     }
     let mut bindings: Vec<(String, u64)> = Vec::new();
+    let mut exact: Vec<(&str, u64)> = Vec::new();
     for _ in 0..binding_count {
         let name = r.text()?;
         let value = r.u64()?;
         if !name.is_ascii() {
             return None;
         }
+        exact.push((name, value));
         let token = binding_token(name);
         if !token.is_empty() && !bindings.iter().any(|(key, _)| *key == token) {
             bindings.push((token, value));
@@ -250,7 +256,8 @@ pub(crate) fn parse(data: &[u8]) -> Option<Instance<'_>> {
             groups.push([r.i16()?, r.i16()?, r.i16()?, r.i16()?]);
         }
         let name = r.text()?;
-        if !name.is_ascii() {
+        let bone_name = r.text()?;
+        if !name.is_ascii() || !bone_name.is_ascii() {
             return None;
         }
         let missing_normal = r.u8()? != 0;
@@ -260,14 +267,14 @@ pub(crate) fn parse(data: &[u8]) -> Option<Instance<'_>> {
         let source_triangles = r.u32()?;
         let index_count = r.u32()?;
         let max_y = r.f64()?;
-        meshes.push(MeshIn { offset, bone, lod, bucket, order, skin, morph, groups, name, missing_normal, uv_mask,
+        meshes.push(MeshIn { offset, bone, bone_name, lod, bucket, order, skin, morph, groups, name, missing_normal, uv_mask,
                              vertex_count, source_triangles, index_count, max_y });
     }
     if r.pos != data.len() {
         return None;
     }
     Some(Instance { flags, draw_groups, part_type_raw, option_ids, source_entry, filename, identity, mask_sha256,
-                    bindings, materials, meshes })
+                    bindings, exact, materials, meshes })
 }
 
 // ---- 判定（Python の関数と同じ名前の順） ----
@@ -288,8 +295,14 @@ fn binding_token(raw: &str) -> String {
     normalized.trim_matches(is_py_space).to_ascii_lowercase()
 }
 
-/// original_material_binding_hash と同じ（表は作ってある）
-fn binding_hash(material_name: &str, bindings: &[(String, u64)]) -> u64 {
+/// original_material_binding_hash と同じ（表は作ってある）。名前全体の一致（英字の大文字・小文字は区別しない）を先に引く
+/// （2026-12-10。carpaint|doorlf_a→Body と CarPaint|mirrorbasel_a→Mirror を語でまとめない）。
+fn binding_hash(material_name: &str, exact: &[(&str, u64)], bindings: &[(String, u64)]) -> u64 {
+    if !material_name.is_empty() {
+        if let Some((_, value)) = exact.iter().find(|(name, _)| name.eq_ignore_ascii_case(material_name)) {
+            return *value;
+        }
+    }
     let candidate = binding_token(material_name);
     if candidate.is_empty() {
         return 0;
@@ -604,7 +617,7 @@ pub(crate) fn process_parts(inst: &Instance<'_>) -> Option<Parts> {
         counts.add("original_paint_matI_uv3_meshes", (role == "paint") as i64);
         // 静止プレビューの役割と貼れる面
         let native_material_name = material.map(|m| m.name).unwrap_or("Unknown");
-        let binding = material.map(|m| binding_hash(m.name, &inst.bindings)).unwrap_or(0);
+        let binding = material.map(|m| binding_hash(m.name, &inst.exact, &inst.bindings)).unwrap_or(0);
         let static_role = static_mesh_role(inst.source_entry, mesh.name, native_material_name, binding, has_uv3, window_hint,
                                            material.map(|m| m.parent_materialbin).unwrap_or(""), part_name);
         role = if shadow_only || hidden_reason.is_some() { "hidden" } else { static_role };
@@ -687,6 +700,7 @@ pub(crate) fn process_parts(inst: &Instance<'_>) -> Option<Parts> {
         put_int(o, "lo4fh6_original_bucket_bits", mesh.bucket as i64, false);
         put_int(o, "lo4fh6_original_bucket_order", mesh.order as i64, false);
         put_int(o, "lo4fh6_original_rigid_bone_id", mesh.bone as i64, false);
+        put_str(o, "lo4fh6_original_rigid_bone_name", mesh.bone_name, false);
         put_int(o, "lo4fh6_original_mesh_lod", mesh.lod as i64, false);
         put_bool(o, "lo4fh6_original_skin_declared", mesh.skin != 0, false);
         put_bool(o, "lo4fh6_original_morph_declared", mesh.morph != 0, false);

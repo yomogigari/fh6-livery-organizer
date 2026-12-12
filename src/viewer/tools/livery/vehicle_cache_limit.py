@@ -8,6 +8,21 @@
   （organizer_preview_bridge._start_vehicle_cache_limit。準備のたびに見回すと表示と取り合っていた。2026-11-21）。
 - 消す順番：古い版の残骸（名前の版が今のコードと違う）→ 元のペイントが無い準備のフォルダー →
   「大きさ × 使っていない期間 ÷ 作り直しの秒数」が大きいもの。
+- 使わなくなった物（2026-12-05）：車体の解析結果（vehicle-analysis/body-trim-colors）のうち、準備のフォルダーが
+  参照せず、記録の車体の形が今の版でない・置き場に無いものは、最後に使ってから STALE_DAYS 日を過ぎたら古い版の
+  残骸と同じに消す（解析の鍵には計算のソースの SHA が入るので、版を上げるたびに前の結果は二度と読まれない）。
+  最後に使った時刻は、最終アクセスと更新の時刻の新しい方（使う所が最終アクセスの時刻を明示して書く）。
+- 外した置き場（2026-12-06）：次の置き場は、作る時間と読む時間が同じくらい・置かなくても準備の時間が変わらない
+  ので、製品が書かなくなった。残っている中身は、すべて古い版の残骸として消す（日数を待たない）。
+  タイヤの画像の索引（wheel-tire/Swatch-PNG-Index）と共有の画像（wheel-tire/Shared-Blobs）、ホイールの標準の塗装
+  （vehicle-analysis/wheel-default-paint）、ペイントの設計の写し（準備のキャッシュの直下の _fh6-livery-cache）。
+- ホイールの大きさを選んで作ったタイヤの段の写し（wheel-tire/Tire-Stage-GLB の、記録に wheel_sizes がある物。
+  2026-12-07）は、土台の車体の形の GLB が置き場に無ければ（chassis_store が消した）古い版の残骸と同じに消す。
+  土台があるうちは、車体の形と同じく上限の対象にする。既定の大きさの写しは今までどおり消さない。
+- 開く部品の記録（open-parts、2026-12-07）：名前の版（open-parts-r<版>-）が今のコードと違えば古い版の残骸。
+  記録を書く途中の一時ファイル（.open-parts-*.tmp。受け口の糸が作っている途中でプロセスが終わると残る、
+  2026-12-12）は、最後に書いてから OPEN_PARTS_TEMP_STALE_SECONDS 秒を過ぎたら古い版の残骸と同じに消す
+  （書いている最中の物は消さない。書くのは 1 秒もかからない）。
 - 消さないもの：表示中の車（今の準備のフォルダーと、それが参照するキャッシュ）・2 車種以上が参照する
   もの・最近（7 日以内）使ったもの・タイヤの側面の文字・解析結果・部品の色の Texture・索引・
   種類の分からないファイル。古い版の残骸と元のペイントが無いものは、表示中のもの以外は保護しない。
@@ -41,6 +56,19 @@ _CHASSIS_RE = re.compile(r"\.local-chassis-v(\d+)")
 _OVERLAY_RE = re.compile(r"\.overlay-firstparty-v(\d+)\.glb")
 _PART_OPTION_RE = re.compile(r"-v(\d+)-r(\d+)-[A-Za-z]+-\d+\.glb$")
 _STANDARD_TIRE_RE = re.compile(r"^r(\d+)-")
+# 使わなくなった物を消すまでの日数
+STALE_DAYS = 14
+# 開く部品の記録を書く途中の一時ファイル（open_parts.cached_open_parts の .open-parts-*.tmp）と、残骸とみなすまでの秒数
+_OPEN_PARTS_TEMP_RE = re.compile(r"^\.open-parts-.*\.tmp$")
+OPEN_PARTS_TEMP_STALE_SECONDS = 3600
+ANALYSIS_TRIM_DIR = "body-trim-colors"
+# 外した置き場（2026-12-06）。中身はすべて古い版の残骸
+SHARED_BLOB_DIR = "Shared-Blobs"  # wheel-tire の下
+SWATCH_INDEX_DIR = "Swatch-PNG-Index"  # wheel-tire の下
+WHEEL_DEFAULT_PAINT_DIR = "wheel-default-paint"  # vehicle-analysis の下
+TIRE_STAGE_DIR = "Tire-Stage-GLB"  # wheel-tire の下（source_tire_single_assembly.STORE_DIR）
+LIVERY_CACHE_DIR = "_fh6-livery-cache"  # 準備のキャッシュの直下（ペイントの設計の写し）
+DROPPED_KINDS = ("shared_blob", "swatch_index", "wheel_default_paint", "livery_design")
 
 
 @dataclass(frozen=True)
@@ -50,6 +78,8 @@ class CacheRevisions:
     overlay: int
     part_option: int
     standard_tire: int
+    # 開く部品の記録（open-parts、2026-12-07）。None は今のコードの版
+    open_parts: int | None = None
 
 
 def current_revisions() -> CacheRevisions:
@@ -156,6 +186,35 @@ def _referenced_paths(folder: Path) -> set[str]:
     return found
 
 
+def _idle_for(path: Path, now: float) -> float:
+    """最後に使ってからの秒数（最終アクセスと更新の時刻の新しい方から）。読めなければ 0（消さない）。"""
+    try:
+        stat = path.stat()
+    except OSError:
+        return 0.0
+    return max(0.0, now - max(stat.st_atime, stat.st_mtime))
+
+
+def _read_json_maybe_gzip(path: Path):
+    from .cache_gzip import read as read_cache_bytes
+    return json.loads(read_cache_bytes(path))
+
+
+def _analysis_mesh_gone(path: Path, meshes_dir: Path, revisions: CacheRevisions) -> bool:
+    """部品の色の解析結果が、今の版でない車体の形か、置き場に無い車体の形の物なら True。読めなければ False（消さない）。"""
+    try:
+        record = _read_json_maybe_gzip(path)
+    except (OSError, ValueError, EOFError):
+        return False
+    mesh = (record.get("metadata") or {}).get("mesh") if isinstance(record, dict) else None
+    if not isinstance(mesh, str) or not mesh:
+        return False
+    chassis = _CHASSIS_RE.search(mesh)
+    if chassis and int(chassis.group(1)) != revisions.chassis:
+        return True
+    return not (meshes_dir / Path(mesh).name).is_file()
+
+
 def collect_cache_units(output_root: Path | str, *, revisions: CacheRevisions | None = None,
                         current_prepared_dir: Path | str | None = None, measure: bool = True) -> list[CacheUnit]:
     """消す単位の一覧。単位はまとめて消す（GLB と付属の JSON、タイヤのフォルダー等）。
@@ -168,6 +227,8 @@ def collect_cache_units(output_root: Path | str, *, revisions: CacheRevisions | 
     revisions = revisions or current_revisions()
     cache = root / VEHICLE_CACHE_DIR
     units: list[CacheUnit] = []
+    now = time.time()
+    stale_analysis: list[CacheUnit] = []
     current_key = _key(current_prepared_dir) if current_prepared_dir else None
 
     # 1. ペイントごとの準備のフォルダー
@@ -245,6 +306,22 @@ def collect_cache_units(output_root: Path | str, *, revisions: CacheRevisions | 
                                 pairs.setdefault(path.name.split(".", 1)[0], []).append(path)
                         for paths in pairs.values():
                             add("tire_source", paths, rebuild_seconds=20.0)
+                    elif group.name == TIRE_STAGE_DIR and group.is_dir():
+                        # タイヤの段の写し：選んだホイールの大きさの物は鍵ごとに分ける（2026-12-07）。既定の大きさの物は
+                        # 今までどおり消さない
+                        from .source_tire_single_assembly import selected_size_groups
+                        selected = selected_size_groups(entry)
+                        chosen = {path for paths, _chassis in selected.values() for path in paths}
+                        for paths, chassis in selected.values():
+                            add("tire_stage_size", paths, obsolete=not (cache / "meshes" / chassis).is_file(),
+                                rebuild_seconds=5.0)
+                        rest = sorted(path for path in group.iterdir() if path not in chosen)
+                        if rest or not selected:
+                            add("tire_text", rest or [group], pinned=True)
+                    elif group.name in (SWATCH_INDEX_DIR, SHARED_BLOB_DIR) and group.is_dir():
+                        # 外した置き場（2026-12-06）：フォルダーごと古い版の残骸
+                        add("swatch_index" if group.name == SWATCH_INDEX_DIR else "shared_blob", [group],
+                            obsolete=True)
                     else:
                         # タイヤの側面の文字の Texture 等：小さく、多くの車種で共通に使うので消さない。
                         add("tire_text", [group], pinned=True)
@@ -252,26 +329,70 @@ def collect_cache_units(output_root: Path | str, *, revisions: CacheRevisions | 
                 for folder in sorted(entry.iterdir()):
                     if not _is_link(folder):
                         add("projection_mask", [folder], rebuild_seconds=2.0)
+            elif name == "open-parts":
+                # 開く部品の記録（車種ごとの小さい JSON、2026-12-07）。名前の版が今のコードと違えば古い版の残骸
+                from .open_parts import FILE_RE as OPEN_PARTS_FILE_RE, OPEN_PARTS_REVISION
+                current = revisions.open_parts if revisions.open_parts is not None else OPEN_PARTS_REVISION
+                for path in sorted(entry.iterdir()):
+                    if _is_link(path) or not path.is_file():
+                        continue
+                    if _OPEN_PARTS_TEMP_RE.match(path.name):
+                        # 書く途中で止まった一時ファイル（2026-12-12）。書いている最中の新しい物は消さない
+                        stale = _idle_for(path, now) > OPEN_PARTS_TEMP_STALE_SECONDS
+                        add("open_parts_temp", [path], obsolete=stale, pinned=not stale)
+                        continue
+                    match = OPEN_PARTS_FILE_RE.match(path.name)
+                    add("open_parts", [path], obsolete=bool(match and int(match.group(1)) != current),
+                        pinned=match is None, rebuild_seconds=0.5)
             elif name == "wheel-routing":
                 for path in sorted(entry.iterdir()):
                     if not _is_link(path) and path.is_file():
                         add("wheel_routing", [path], rebuild_seconds=1.0)
             elif name == "vehicle-analysis":
-                add("analysis", [entry], small_analysis=True, pinned=True)
+                for group in sorted(entry.iterdir()):
+                    if _is_link(group):
+                        continue
+                    if group.name == WHEEL_DEFAULT_PAINT_DIR:
+                        # 外した置き場（2026-12-06）：まとめて古い版の残骸
+                        add("wheel_default_paint", [group], obsolete=True)
+                        continue
+                    if group.name == ANALYSIS_TRIM_DIR and group.is_dir():
+                        for path in sorted(group.iterdir()):
+                            if _is_link(path) or not path.is_file():
+                                continue
+                            # 古いかどうか（中身を読む）は、使わずに日数が過ぎたものだけを後で調べる
+                            unit = add("analysis_trim", [path], small_analysis=True, rebuild_seconds=1.0)
+                            unit.pinned = _idle_for(path, now) <= STALE_DAYS * 86400
+                            stale_analysis.append(unit)
+                    else:
+                        add("analysis", [group], small_analysis=True, pinned=True)
             elif name == "body-trim-textures":
                 add("trim_texture", [entry], pinned=True)
             else:
                 add("other", [entry], pinned=True)
+
+    # 解析結果：使わずに日数が過ぎたもののうち、記録の車体の形が今の版でない・置き場に無いものを古い残骸にする
+    meshes_dir = cache / "meshes"
+    for unit in stale_analysis:
+        if not unit.pinned:
+            unit.obsolete = _analysis_mesh_gone(unit.paths[0], meshes_dir, revisions)
+            unit.pinned = not unit.obsolete
+    # 3. ペイントの設計の写し（_fh6-livery-cache。2026-12-06 に外した置き場）：中身はすべて古い版の残骸
+    livery_cache = root / LIVERY_CACHE_DIR
+    if livery_cache.is_dir() and not _is_link(livery_cache):
+        add("livery_design", [livery_cache], obsolete=True)
 
     if not measure:
         return units
     for unit in units:
         unit.bytes, unit.last_used = _measure(unit.paths)
 
-    # 3. 参照：どの準備のフォルダー（車の番号）が、どのキャッシュの単位を使っているか
+    # 4. 参照：どの準備のフォルダー（車の番号）が、どのキャッシュの単位を使っているか
     owners = []
     for unit in units:
-        if unit.kind == "prepared":
+        # 外した置き場（DROPPED_KINDS）は、もう読まれない。準備の記録に場所が文字で残っていても（設計の識別の場所
+        # canonical_design_cache_root は作らない場所）、参照に数えない（表示中の車の分も消す。2026-12-06）
+        if unit.kind == "prepared" or unit.kind in DROPPED_KINDS:
             continue
         owners.append(([_key(path) for path in unit.paths], unit))
     for prepared_unit, references in prepared:

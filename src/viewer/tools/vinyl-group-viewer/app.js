@@ -4,6 +4,7 @@ import {FlatGroupPainter, FlatGroupScene, fitBounds, viewBounds} from './flat-re
 import {LayerTree} from './layer-tree.js';
 import {GroupExtras} from './group-extras.js';
 import {saveCaptureImage} from './shared/native-image-save.mjs';
+import {formatDisplayDateText, formatDisplayDateTime} from './shared/date-format.mjs';
 import {installViewerHelp} from './shared/viewer-help.js';
 import helpJa from './shared/locales/ja.js';
 import helpEn from './shared/locales/en.js';
@@ -121,6 +122,17 @@ function fh6PositionText(group) {
   return t('list.fh6_position', {index: group.fh6_index, column: group.fh6_column, row: group.fh6_row});
 }
 
+// 取得した日時（保存のデータの C_group の更新時刻。この PC の時刻で、言語の日時の形。2026-12-09）
+function savedText(group) {
+  if (!Number.isFinite(group?.modified)) return '';
+  return formatDisplayDateTime(new Date(group.modified * 1000), getLanguage());
+}
+
+// バイナルグループの日付（header の YYYY-MM-DD）を、言語の日付の形で出す。並べ替えは元の YYYY-MM-DD で行う
+function dateText(value) {
+  return value ? formatDisplayDateText(value, getLanguage()) : '';
+}
+
 function sortedFilteredGroups() {
   const needle = elements.search.value.trim().toLocaleLowerCase();
   const filter = elements.filter.value;
@@ -132,9 +144,18 @@ function sortedFilteredGroups() {
   const byFh6 = (a, b) => fh6Index(a) - fh6Index(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const byTitle = (a, b) => collator.compare(a.title || '', b.title || '') || byFh6(a, b);
   const shapes = group => (Number.isFinite(group.shape_count) ? group.shape_count : -1);
+  // 取得の順：保存のデータの C_group の更新時刻（秒）。無い件は新しい順・古い順とも後ろ
+  const saved = group => (Number.isFinite(group.modified) ? group.modified : null);
+  const bySaved = direction => (a, b) => {
+    const left = saved(a), right = saved(b);
+    if (left === null || right === null) return (left === null) - (right === null) || byFh6(a, b);
+    return direction * (left - right) || byFh6(a, b);
+  };
   const order = {
     'date-desc': (a, b) => (b.date || '').localeCompare(a.date || '') || byTitle(a, b),
     'date-asc': (a, b) => (a.date || '9999').localeCompare(b.date || '9999') || byTitle(a, b),
+    'saved-desc': bySaved(-1),
+    'saved-asc': bySaved(1),
     'fh6': byFh6,
     'title': byTitle,
     'creator': (a, b) => collator.compare(a.creator || '', b.creator || '') || byFh6(a, b),
@@ -170,7 +191,7 @@ function renderList() {
     // 日付と図形の数は、幅が足りないときは切らずに次の行へ送る（4 桁の図形の数も全部出す）
     const meta = document.createElement('span');
     meta.className = 'vg-card-row';
-    for (const text of [group.date, Number.isFinite(group.shape_count)
+    for (const text of [dateText(group.date), Number.isFinite(group.shape_count)
       ? t('list.shapes', {count: group.shape_count}) : t('list.shapes_unknown')]) {
       if (!text) continue;
       const item = document.createElement('span');
@@ -259,7 +280,7 @@ function renderStripInfo() {
     facts.append(term, detail);
   };
   add('info.shapes', Number.isFinite(group.shape_count) ? group.shape_count : '');
-  add('info.date', group.date);
+  add('info.date', dateText(group.date));
   add('info.fh6_position', fh6PositionText(group));
   const note = document.createElement('p');
   note.className = 'vg-strip-note';
@@ -630,8 +651,10 @@ function renderInfo() {
   const counts = manifest.counts;
   add('info.title', header.title || t('list.untitled'));
   add('info.creator', header.creator);
-  add('info.date', header.date);
-  add('info.fh6_position', fh6PositionText(state.groups.find(group => group.id === state.selectedId)));
+  add('info.date', dateText(header.date));
+  const listed = state.groups.find(group => group.id === state.selectedId);
+  add('info.saved', savedText(listed));
+  add('info.fh6_position', fh6PositionText(listed));
   add('info.description', header.description);
   add('info.shapes', manifest.header_shape_count_matches ? counts.shapes
     : `${counts.shapes} ${t('info.header_mismatch', {count: header.shape_count})}`);

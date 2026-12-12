@@ -246,6 +246,26 @@ pub(crate) fn mesh_record(data: &[u8], v13: bool, out: &mut Vec<u8>) -> bool {
     }
 }
 
+/// 骨格の塊の骨の名前の、塊の中の位置と長さ（read_bones と同じ読み方。2026-12-07、開く部品の骨の名前を GLB の
+/// 記録に足すため）。読めなければ None。
+pub(crate) fn skeleton_name_spans(data: &[u8]) -> Option<Vec<(usize, usize)>> {
+    let mut r = Reader::new(data);
+    let count = r.u16()? as usize;
+    if !(1..=32767).contains(&count) {
+        return None;
+    }
+    let mut spans = Vec::with_capacity(count);
+    for _ in 0..count {
+        let name = r.text()?;
+        if name.is_empty() {
+            return None;
+        }
+        spans.push((r.pos - name.len(), name.len()));
+        r.take(6 + 64)?;
+    }
+    Some(spans)
+}
+
 /// read_bones と world_bone_matrices と同じ。読めなければ None。
 fn bones_record(data: &[u8], out: &mut Vec<u8>) -> Option<u32> {
     let mut r = Reader::new(data);

@@ -3,19 +3,19 @@
  * 帯の 1 行目はタイトル、2 行目は作成者・アップロード日・撮影日時（無い項目は書かない）。
  * GPU で描いた画像はそのまま上に置き、帯の分だけ下へ伸ばす。描画・カメラ・寸法の決め方は変えない。
  */
+import {formatDisplayDateTime} from './date-format.mjs';
+
 export const CAPTION_COLORS = Object.freeze({band: '#17202a', title: '#ffffff', detail: '#c4ced8'});
 const CAPTION_FONT = '"Yu Gothic UI", "Yu Gothic", "Meiryo", "Segoe UI", sans-serif';
 const DETAIL_SEPARATOR = '   ·   ';
 
-/** 撮影日時の文字（日本時間の「日/月/年 時:分 JST」。FH6 とレポートのアップロード日と同じ並び）。 */
-export function formatCaptureTime(date = new Date()) {
+/**
+ * 撮影日時の文字（日本時間。日本語は「年/月/日 時:分 JST」、英語は「日/月/年 時:分 JST」。2026-12-09 に言語の形へ）。
+ * 形は date-format.mjs の 1 か所で決める。
+ */
+export function formatCaptureTime(date = new Date(), language = 'ja') {
   if (!(date instanceof Date) || !Number.isFinite(date.valueOf())) throw new Error('撮影日時が不正です');
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date);
-  const byType = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${byType.day}/${byType.month}/${byType.year} ${byType.hour}:${byType.minute} JST`;
+  return formatDisplayDateTime(date, language, {timeZone: 'Asia/Tokyo', zone: 'JST'});
 }
 
 /** 帯の 2 行の文字。fields = {title, creator, uploadDate, capturedAt}、labels = {creator, uploaded, captured}。 */

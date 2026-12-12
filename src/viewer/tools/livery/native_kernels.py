@@ -30,7 +30,7 @@ import threading
 from pathlib import Path
 
 DLL_NAME = "lo4fh6_native.dll"
-NATIVE_VERSION = 15  # 1 は C の版、2 は Rust の BC4 だけの版、3 は C_livery の解読を足した版（2026-11-20）、
+NATIVE_VERSION = 18  # 1 は C の版、2 は Rust の BC4 だけの版、3 は C_livery の解読を足した版（2026-11-20）、
 #                     4 は車体の変換のメッシュ 1 つ分の数値の処理を足した版（2026-11-21）、
 #                     5 は画像（SwatchBin）と材質の値の読み取りを足した版（2026-11-22）、
 #                     6 は GLB の文書（JSON）の読み書きと、車体・ホイール・タイヤの段の GLB の処理を足した版（2026-11-22）、
@@ -44,11 +44,18 @@ NATIVE_VERSION = 15  # 1 は C の版、2 は Rust の BC4 だけの版、3 は 
 #                     読む版（2026-11-30）、
 #                     14 はホイールの位置合わせの後にホイールの部品の頂点を詰める段（lo4_glb_quantize_wheel）を足した版
 #                     （2026-11-30）、
-#                     15 はページへ渡す GLB の文書を小さくする処理（lo4_glb_slim_json）を足した版（2026-12-04）
+#                     15 はページへ渡す GLB の文書を小さくする処理（lo4_glb_slim_json）を足した版（2026-12-04）、
+#                     16 は車体の形の GLB の区画を EXT_meshopt_compression の形に詰める・戻す処理（lo4_glb_view_pack・
+#                     lo4_glb_view_unpack）を足した版（2026-12-05）、
+#                     17 は車の動きの記録（clipd）の圧縮した骨の動きの塊の展開（lo4_clip_decode）を足した版（2026-12-07）、
+#                     18 は変換の場の記録の骨の名前を塊ごとに差し替える関数（lo4_stock_bone_alias）を足した版（2026-12-08）
 # C_livery の解読の出力の図形 1 つ（Rust の RECORD_SIZE と同じ並び）
 LIVERY_RECORD = struct.Struct("<6dIIIHBB4B")
 # 作った DLL の SHA-256（build_lo4fh6_native.py が書き込む）。違う DLL は読み込まない。
-DLL_SHA256 = "ff57a69e7c0671e72d2a183dd1cc85464d7cfa46480aa908dfd3c95d08efec02"
+DLL_SHA256 = "98677971e2ae60b5d51b3c9e745f131895a15049e021bbeb901c422355cd39c8"
+# 上の DLL を作ったときの Rust のソース（native/lo4fh6_native の中の全部）の照合値（2026-12-10。build_lo4fh6_native.py が
+# 書き込む）。試験で今のソースの照合値と比べ、ソースだけ直して DLL を作り直していないことを見つける。読み込みには使わない。
+DLL_SOURCE_SHA256 = "93b7a3ba05126cedceee8fc6485f71193f50f00ff3bc08c608c11dc67e0d870d"
 
 # 車体の変換のメッシュ 1 つ分の入力（Rust の mesh.rs の MeshParams・MeshElement と同じ並び。2026-11-21）
 class MeshElement(ctypes.Structure):
@@ -148,6 +155,8 @@ _V6_FUNCTIONS = {
     # 部品の版 8（2026-11-23）
     "lo4_json_project": ([ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p,
                           ctypes.c_size_t, _SIZE_P], ctypes.c_int64),
+    # 部品の版 17（2026-12-07）：車の動きの記録の塊の展開（clip_decode.rs。clip_pose_decode.py が使う）
+    "lo4_clip_decode": ([ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, _SIZE_P], ctypes.c_int64),
     # 部品の版 15（2026-12-04）
     "lo4_glb_slim_json": ([ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p,
                            ctypes.c_size_t, _SIZE_P], ctypes.c_int64),

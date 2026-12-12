@@ -97,6 +97,54 @@ class FH6RasterDecalResolver:
                 return self._names[name]
         return None
 
+    def quad_extent(self, raster_id: int) -> tuple[float, float] | None:
+        """ゲームがそのロゴを描く四角の幅・高さ（ModelBin の座標）。decal<番号>.modelbin の頂点の範囲（2026-12-10）。
+
+        ゲームは画像（swatchbin）の画素の数でなく、この形でロゴを描く。Decals.zip の 270 個はすべて
+        0.8438 の正方形（画像は 256 画素 268 個・200 画素 2 個）。形が無い・読めないときは None。
+        """
+        number = int(raster_id)
+        key = (self._identity, "quad", number) if self._identity is not None else None
+        if key is not None:
+            with _MEMO_LOCK:
+                remembered = _DECODED.get(key)
+            if remembered is not None:
+                return remembered
+        member = None
+        for name in (f"decal{number}.modelbin", f"decal{number:03d}.modelbin"):
+            if name in self._names:
+                member = self._names[name]
+                break
+        if member is None:
+            return None
+        try:
+            from tools.livery.independent_chassis.modelbin_geometry_decoder import (
+                extract_raw_geometry, mesh_decode, parse_bundle)
+            with zipfile.ZipFile(self.archive) as bundle:
+                raw = bundle.read(member)
+            blobs = parse_bundle(raw)
+            xs: list[float] = []
+            ys: list[float] = []
+            for blob in blobs:
+                if blob.tag != "Mesh":
+                    continue
+                geometry = extract_raw_geometry(raw, mesh_decode(raw, blob), blobs)
+                if geometry is None:
+                    continue
+                positions = geometry["arrays"][("POSITION", 0)]
+                xs.extend(float(v) for v in positions[:, 0])
+                ys.extend(float(v) for v in positions[:, 1])
+        except Exception:  # noqa: BLE001  形を読めなければ None（呼ぶ側が止める）
+            return None
+        if not xs or not ys:
+            return None
+        extent = (max(xs) - min(xs), max(ys) - min(ys))
+        if not (extent[0] > 0 and extent[1] > 0):
+            return None
+        if key is not None:
+            _remember(_DECODED, key, extent, _DECODED_LIMIT)
+        return extent
+
     def __call__(self, raster_id: int):
         number = int(raster_id)
         if number not in self._images:

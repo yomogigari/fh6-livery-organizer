@@ -11,13 +11,18 @@ GameDB の表示名の列は `_&<64 ビットの整数>` の形のキーで、�
 - 0x94：項目の数（uint32）
 - 0x98〜：項目（ID uint32・文字列の領域の先頭からの位置 uint32）× 項目の数
 - その後：文字列の領域（UTF-8、NUL 終端）
-- 第 1 区画の後の区画（ID の名前など）は使わない。
+- 第 1 区画の後：ID の名前の区画（parse_string_names。2026-12-08）
+  - 第 1 区画の終わり〜：区画の残りのバイト数（uint32）・名前の領域のバイト数（uint32）・項目の数（uint32）
+  - その後：項目（ID uint32・名前の領域の先頭からの位置 uint32）× 項目の数、名前の領域（ASCII、NUL 終端）
+  - 名前は `IDS_DisplayName_<番号>` の形（Data_Car は車の番号、List_LiveryMaterials は仕上げの番号）。
+    GameDB が無くても、車の番号・仕上げの番号から表示の名前を引ける（2026-12-08、FH6 の実ファイルで長さの検算が一致）。
 """
 from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
 import struct
+from typing import Any
 import zipfile
 
 # Viewer の言語 → 文字列の表の ZIP の名前
@@ -58,19 +63,56 @@ def parse_string_table(data: bytes) -> dict[int, str]:
     return result
 
 
+def parse_string_names(data: bytes) -> dict[str, int]:
+    """.str の ID の名前の区画から、名前 → 項目の ID の辞書を作る（2026-12-08）。構造が合わなければ拒否する。"""
+    if len(data) < _HEADER_END:
+        raise GameStringTableError("文字列の表が短すぎます")
+    section_end, = struct.unpack_from("<I", data, 0x88)
+    if section_end + 12 > len(data):
+        raise GameStringTableError("ID の名前の区画がありません")
+    rest, names_size, count = struct.unpack_from("<III", data, section_end)
+    if not 0 <= count <= _MAX_ENTRIES:
+        raise GameStringTableError(f"ID の名前の項目の数が不正です: {count}")
+    entries = section_end + 12
+    region = entries + count * 8
+    if section_end + 12 + rest != len(data) or region + names_size != len(data):
+        raise GameStringTableError("ID の名前の区画の長さが合いません")
+    result: dict[str, int] = {}
+    for index in range(count):
+        ident, offset = struct.unpack_from("<II", data, entries + index * 8)
+        if offset >= names_size:
+            raise GameStringTableError("ID の名前の位置が領域の外です")
+        end = data.find(b"\0", region + offset)
+        if end < 0:
+            raise GameStringTableError("ID の名前の終端がありません")
+        result[data[region + offset:end].decode("ascii", "replace")] = ident
+    return result
+
+
+def _read_table_bytes(archive: str, table: str) -> bytes:
+    with zipfile.ZipFile(archive) as bundle:
+        try:
+            return bundle.read(f"{table}.str")
+        except KeyError as exc:
+            raise GameStringTableError(f"文字列の表がありません: {table}") from exc
+
+
 @lru_cache(maxsize=32)
 def _cached_table(archive: str, size: int, mtime_ns: int, table: str) -> dict[int, str]:
     del size, mtime_ns  # キャッシュの鍵（ファイルが変われば読み直す）
-    with zipfile.ZipFile(archive) as bundle:
-        try:
-            data = bundle.read(f"{table}.str")
-        except KeyError as exc:
-            raise GameStringTableError(f"文字列の表がありません: {table}") from exc
-    return parse_string_table(data)
+    return parse_string_table(_read_table_bytes(archive, table))
 
 
-def load_string_table(content_root: Path | str, language: str, table: str) -> dict[int, str]:
-    """ゲームの Content フォルダーから、言語（ja・en）の文字列の表を読む。"""
+@lru_cache(maxsize=32)
+def _cached_named_table(archive: str, size: int, mtime_ns: int, table: str) -> dict[str, str]:
+    del size, mtime_ns
+    data = _read_table_bytes(archive, table)
+    strings = parse_string_table(data)
+    return {name: strings[ident].strip() for name, ident in parse_string_names(data).items()
+            if isinstance(strings.get(ident), str) and strings[ident].strip()}
+
+
+def _archive_path(content_root: Path | str, language: str, table: str) -> tuple[Path, Any]:
     archive_name = LANGUAGE_ARCHIVES.get(language)
     if archive_name is None:
         raise GameStringTableError(f"対応していない言語です: {language}")
@@ -80,6 +122,22 @@ def load_string_table(content_root: Path | str, language: str, table: str) -> di
     stat = archive.stat()
     if stat.st_size == 0:
         raise GameStringTableError(f"文字列の表の ZIP が空です: {archive.name}")
+    return archive, stat
+
+
+def load_named_strings(content_root: Path | str, language: str, table: str) -> dict[str, str]:
+    """ゲームの Content フォルダーから、言語（ja・en）の文字列の表を、ID の名前 → 文字列の辞書で読む（2026-12-08）。
+
+    例：Data_Car の `IDS_DisplayName_1397` → "Agera"、List_LiveryMaterials の `IDS_DisplayName_4` → "メタルフレーク"。
+    空の文字列の項目は入れない。
+    """
+    archive, stat = _archive_path(content_root, language, table)
+    return _cached_named_table(str(archive), stat.st_size, stat.st_mtime_ns, table)
+
+
+def load_string_table(content_root: Path | str, language: str, table: str) -> dict[int, str]:
+    """ゲームの Content フォルダーから、言語（ja・en）の文字列の表を読む。"""
+    archive, stat = _archive_path(content_root, language, table)
     return _cached_table(str(archive), stat.st_size, stat.st_mtime_ns, table)
 
 

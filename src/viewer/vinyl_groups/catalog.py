@@ -85,7 +85,8 @@ def group_folder(save_root: Path, name: str) -> Path | None:
 def list_groups(save_root: Path | str) -> list[dict[str, Any]]:
     """バイナルグループの一覧（題名・作成者・日付・図形の数・縮小画像があるか）。
 
-    図形の数は header の値（`C_group` は開かない）。並びは FH6 の画面の順（`fh6_order_key`）で、
+    図形の数は header の値（`C_group` は開かない）。`modified` は `C_group` の更新時刻（秒）で、ページの「取得の順」と
+    「取得した日時」に使う（header の日付は作成者の付けた日付で、取得した日ではない）。並びは FH6 の画面の順（`fh6_order_key`）で、
     各件に FH6 での位置（`fh6_index`・`fh6_column`・`fh6_row`）を付ける。位置は、この一覧に載る件（`C_group` がある件）で数える。
     """
     root = Path(save_root)

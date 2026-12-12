@@ -5,12 +5,12 @@
 
 // 節と、その中の項目（locales の鍵）。並びは画面ごとに HELP_ORDERS で変える（その画面に関わる節を先にする）。
 const HELP_SECTIONS = {
-  view: ['help.view.drag', 'help.view.reset', 'help.view.rotate', 'help.view.lights', 'help.view.quit'],
+  view: ['help.view.drag', 'help.view.reset', 'help.view.driver', 'help.view.rotate', 'help.view.resize', 'help.view.lights', 'help.view.quit'],
   save: ['help.save.current', 'help.save.six', 'help.save.caption'],
-  menus: ['help.menus.body_parts', 'help.menus.display', 'help.menus.lighting', 'help.menus.hdr',
-    'help.menus.demo', 'help.menus.close'],
-  settings: ['help.settings.open', 'help.settings.integration', 'help.settings.cache', 'help.settings.gamedb',
-    'help.settings.vinyl'],
+  menus: ['help.menus.body_parts', 'help.menus.wheel_size', 'help.menus.body_kit_names', 'help.menus.open_parts', 'help.menus.flip', 'help.menus.display',
+    'help.menus.lighting', 'help.menus.light_color', 'help.menus.hdr', 'help.menus.garage', 'help.menus.plain_paint', 'help.menus.demo', 'help.menus.close'],
+  settings: ['help.settings.open', 'help.settings.plain', 'help.settings.integration', 'help.settings.cache',
+    'help.settings.gamedb', 'help.settings.vinyl'],
   vinyl_list: ['help.vinyl_list.order', 'help.vinyl_list.layout', 'help.vinyl_list.position',
     'help.vinyl_list.move'],
   vinyl_picture: ['help.vinyl_picture.zoom', 'help.vinyl_picture.layers', 'help.vinyl_picture.compare',

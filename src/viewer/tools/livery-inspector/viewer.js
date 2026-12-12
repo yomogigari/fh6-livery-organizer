@@ -25,10 +25,16 @@ import {frameBufferImage, downloadImage, withReferenceCaptureResolution, capture
 import {evaluateReleaseSceneCapture} from './release-scene-capture-audit.mjs';
 import {saveCaptureImage} from './native-image-save.mjs';
 import {appendCaptureCaption, formatCaptureTime} from './capture-caption.mjs';
+import {formatDisplayDateText} from './date-format.mjs';
 import {composeSixCarViews, SIX_CAR_VIEWS} from './six-view-capture.mjs';
 import {frameVisibleCar, horizontalOverheadCameraUp} from './camera-frame-fit.mjs';
+import {DRIVER_VIEW_DIRECTIONS, DRIVER_VIEW_NEAR, driverEyePosition, driverViewFov, driverViewPartKind}
+  from './driver-view.mjs';
 import {THUMBNAIL_CAMERA_PRESET_ID, THUMBNAIL_CAMERA_DIRECTION, thumbnailCameraDirection}
   from './thumbnail-camera-preset.mjs';
+import {OPEN_PART_FIRST_SLOT, OPEN_PART_SLOT_COUNT, fadeBlackAt, fadeDuration, normalizeOpenParts,
+  openPartBinding, openPartBlockers, openPartCloseBlockers, openPartHasButton, openPartInCloseAll, openPartLabel, openPartLayersMatrix,
+  openPartsClosedBy, openPartsForOpenAll, stepOpenProgress} from './open-parts.mjs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {inspectReceivedSourceWheelGlb} from './source-wheel-glb-browser-preflight.mjs';
@@ -41,6 +47,7 @@ import {measureLosslessAtlasPng} from './gpu-atlas-png-size-probe.js';
 import {measureSyntheticOpfsIo} from './gpu-atlas-synthetic-opfs-probe.js';
 import {measureSparseAtlasTiles} from './gpu-atlas-sparse-tile-probe.js';
 import {createDemoVehicleMosaic, normalizedDemoStrength, maskedDemoText} from './demo-privacy.js';
+import {installPlainPaintMenu} from './plain-paint.mjs';
 
 // ---- 「HDR の見え方に寄せる」の表示の色域（2026-11-29）----
 // HDR の画面に映る色へ寄せる（照明の欄の入・切。照明の組とは別で、どの照明でも使える。既定は切）。Viewer は SDR（BT.709）の色で描くので、HDR の画面では色が狭くくすんで見える。
@@ -145,6 +152,11 @@ const glassModeSelect = document.querySelector('#glass-mode');
 const environmentModeSelect = document.querySelector('#environment-mode');
 // 照明の欄の「HDR の見え方に寄せる」（設定 viewer_hdr_look。既定は切）
 const hdrLookCheckbox = document.querySelector('#hdr-look');
+// 照明の欄の「照明の色」（設定 viewer_light_color。既定は標準。2026-12-09）
+const lightColorSelect = document.querySelector('#light-color');
+// 照明の欄の「ガレージの壁を表示」（設定 viewer_garage_walls。既定は切）と「車体をひっくり返す」（覚えない。2026-12-07）
+const garageWallsCheckbox = document.querySelector('#garage-walls');
+const flipVehicleCheckbox = document.querySelector('#flip-vehicle');
 const reflectionAngleControl = document.querySelector('#reflection-angle-control');
 const reflectionAngleInput = document.querySelector('#reflection-angle');
 const reflectionAngleOutput = document.querySelector('#reflection-angle-output');
@@ -157,7 +169,16 @@ const languageSelect = document.querySelector('#language');
 const bodyKitControl = document.querySelector('#body-kit-control');
 const bodyKitSelect = document.querySelector('#body-kit');
 const partOptionControls = document.querySelector('#part-option-controls');
+const wheelSizeControls = document.querySelector('#wheel-size-controls');
+const wheelSizeNote = document.querySelector('#wheel-size-note');
 const bodyPartsEmptyNotice = document.querySelector('#body-parts-empty');
+// 開く部品の開け閉め（2026-12-07）
+const openPartsControls = document.querySelector('#open-parts-controls');
+const openPartsList = document.querySelector('#open-parts-list');
+const openPartsNote = document.querySelector('#open-parts-note');
+const openPartsOpenAllButton = document.querySelector('#open-parts-open-all');
+const openPartsCloseAllButton = document.querySelector('#open-parts-close-all');
+const openPartsFadeLayer = document.querySelector('#open-parts-fade');
 const sectionFilterSelect = document.querySelector('#section-filter');
 const viewButtons = [...document.querySelectorAll('[data-view]')];
 const viewerParams = new URLSearchParams(window.location.search);
@@ -212,7 +233,8 @@ function formatBuildIdentityLabel(identity, fallbackLabel = '') {
   const commit = /^[0-9a-f]{40}$/.test(identity.source_commit || '') ? identity.source_commit.slice(0, 12) : '';
   if (identity.schema === 'lo4fh6.viewer.runtime-source-identity.v1' && commit) {
     if (identity.source_type === 'git-archive') {
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(identity.source_committed_date || '') ? identity.source_committed_date : '';
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(identity.source_committed_date || '')
+        ? formatDisplayDateText(identity.source_committed_date, getLanguage()) : '';
       return date ? t('build.source_dated', {commit, date}) : t('build.source', {commit});
     }
     // ブランチの名前はサーバーが安全な文字だけにしている。
@@ -221,7 +243,8 @@ function formatBuildIdentityLabel(identity, fallbackLabel = '') {
   if (identity.schema === 'lo4fh6.viewer.private-build-identity.v1') {
     if (ja && typeof identity.display_label === 'string' && identity.display_label) return identity.display_label;
     if (!commit) return t('build.private_kit_unknown');
-    return t('build.private_kit', {commit, built: String(identity.built_at_jst || identity.source_commit_at_jst || '-')});
+    return t('build.private_kit', {commit,
+      built: formatDisplayDateText(String(identity.built_at_jst || identity.source_commit_at_jst || '-'), getLanguage())});
   }
   return ja && fallbackLabel ? fallbackLabel : t('build.unidentified');
 }
@@ -367,6 +390,117 @@ function sceneLightingLook() {
 }
 function sceneEnvironmentIntensity() {
   return reflectionStrength * sceneLightingLook().environmentIntensity;
+}
+
+// ---- 照明の色（2026-12-09） ----
+// 照明の欄の「照明の色」。照明の組（ゲーム風・Xbox風・スタジオ風）の上に、場面の光の色合いを重ねる。標準は今までの色のまま
+// （どの値にも手を付けない）。昼・夕暮れ・夜は次のように変える（材質のシェーダーは作り直さない。映り込みの部屋（PMREM）は作り直す）。
+// - 光：上からの光（半球の光の空の側・上の光）は sky、横からの光（縁・前の光）は envSide、半球の光の地の側は ground、
+//   主の光（影を落とす光）は sun の色にする。明るさは、元の光の色の明るさ（輝度）を保ったまま色だけを替えてから、色の値
+//   （1 を超えてよい）を掛ける。ガレージのオレンジの明かり（warm）は色を変えず accent を掛ける。
+// - 映り込みの部屋：天井を向く面と部屋の箱の天井は envTop、壁は envSide、床は envBottom を掛ける（ガレージの壁の見える部屋も同じ）。
+// - 背景の色は envSide を掛ける。どの値にも gain を掛ける（ゲームの自動の露出の代わりに、光と映り込みの明るさを戻す。灯にも同じ gain を掛ける）。
+//   露出（トーンの写しの明るさ）は変えない。露出を上げると、光を受けない模様の光る色・背景の明るい物まで明るくなるため
+//   （夜は、まわりの光は暗く、灯は gain の分だけ明るくなり、ライトが映える）。
+// 色の根拠：ゲームの原本 media/timeofday/TimeOfDayA.xml の曲線を、朝 8:00・昼 12:00・夕方 17:00・夕暮れ 18:30・薄明 19:30・
+// 夜 23:00 で読んだ値の、昼に対する比。時刻は、曲線の形がはっきり変わる所から選んだ（8:00 は日の光の倍率 SunColorMult が
+// 0.15→1 に上がり灯の SwitchOnLights が 1→0 になる直後、17:00 は地平の色 AtmosphereBottomColour が青から黄へ変わる所、
+// 19:30 は日の光の倍率が 0.15 に落ち SwitchOnLights が 1 になった直後で、地平に暖かい色が残る所）。
+//   朝・夕方・薄明の sun・sky・envSide は、それぞれ SunColor×SunColorMult・CarHLColourTop・AtmosphereBottomColour の比
+//   （1 を超える夕方の地平は 1 に収めた。薄明の地平は、昼の地平が青い分だけ比が大きく出て、壁が明るい橙になり青い時刻に見え
+//   なかったので、比の 0.15 倍にした。空の上の光より少し暗い暖かい色）。ground・envBottom は HLBottomColour の比の半分（夕暮れ・夜で、比のままでは
+//   横の面が明るくなりすぎたのと同じ理由）。gain は場面の明るさ（空と日の光の輝度）が夕暮れ・夜の間に並ぶように選んだ。
+//   sun：SunColor×SunColorMult の比（夕暮れ 0.839,0.497,0.094・夜 0.020,0.035,0.123）。
+//   sky・envTop：夜は CarHLColourTop の比（0.0195,0.0447,0.0933）。夕暮れは比（0.340,0.389,0.452）の青みが見本の上の面
+//     （桃がかった白）と合わないので、明るさを保って見本に寄せた。
+//   envSide：夕暮れは AtmosphereBottomColour（地平の色）の比の向き（1,0.416,0.010）を、夜は地平がほぼ黒なので暗い灰にした。
+//   ground・envBottom：HLBottomColour の比は昼の床が暗い分だけ大きく出て、夜の横の面が明るくなりすぎる（見本は横が暗い）ので、
+//     夕暮れ・夜とも空の値より暗くした。
+// - 灯（2026-12-09 の 2 回目）：灯（前照灯・尾灯の発光・床へ落とす光）は時刻で明るさの変わらない光で、ゲームでは場面の
+//   露出がそのまま掛かる（暗い場面ほど露出が上がり、灯が明るく見える。media/timeofday/TimeOfDay.xml の
+//   toneAdaptiveExposure も暗い場面ほど露出を足す：明るい 0.001・暗い 0.437・とても暗い 1.3）。この画面は露出を変えず、
+//   場面の光に gain を掛けて露出の代わりにしているので、灯にも同じ gain を掛ける（lampLightBoost）。光の輪（原本の
+//   LightPresets.bin の glow の値。carLampGlows）は、昼のガレージの Xbox の画像では見えない（明るい場面では露出が低い）
+//   ので、gain が 1 の時刻（標準・昼・夕方）は出さず、(gain−1)÷(夜の gain−1) の量で出す（lampGlowAmount）。
+// 昼は比が 1 なので、光の色を中立の白にそろえるだけ（今の光の青み・黄みを除く）。saturation（輝度の灰へ寄せる割合）と gain は、
+// Xbox の見本の画像（3960 の夜・夕暮れ）と並べて決めた（2026-12-09 の照明の色の変更の記録）。研究用の照明（反射帯など）には使わない。
+const LIGHT_COLOR_LOOKS = Object.freeze({
+  standard: null,
+  // 朝 8:00（日が昇った直後。低い日の橙と、まだ暗い青みの空、黄緑がかった地平。灯はちょうど消える所）
+  morning: Object.freeze({
+    sun: [0.744, 0.429, 0.067], sky: [0.270, 0.319, 0.385], ground: [0.10, 0.13, 0.19],
+    envTop: [0.270, 0.319, 0.385], envSide: [0.641, 0.577, 0.323], envBottom: [0.10, 0.13, 0.19],
+    saturation: 0.9, accent: 0.7, gain: 1.6,
+  }),
+  day: Object.freeze({
+    sun: [1, 1, 1], sky: [1, 1, 1], ground: [1, 1, 1],
+    envTop: [1, 1, 1], envSide: [1, 1, 1], envBottom: [1, 1, 1], accent: 1, gain: 1,
+  }),
+  // 夕方 17:00（日が傾いた明るい黄金色の時間。空はまだ明るく、地平は黄みがかる）
+  afternoon: Object.freeze({
+    sun: [0.919, 0.711, 0.276], sky: [0.628, 0.656, 0.692], ground: [0.28, 0.29, 0.33],
+    envTop: [0.628, 0.656, 0.692], envSide: [1.0, 0.73, 0.38], envBottom: [0.28, 0.29, 0.33],
+    saturation: 1.0, accent: 1, gain: 1.0,
+  }),
+  dusk: Object.freeze({
+    sun: [0.839, 0.497, 0.094], sky: [0.45, 0.36, 0.42], ground: [0.10, 0.09, 0.08],
+    envTop: [0.45, 0.36, 0.42], envSide: [1.0, 0.42, 0.06], envBottom: [0.10, 0.09, 0.08],
+    saturation: 1.0, accent: 0.7, gain: 1.15,
+  }),
+  // 薄明 19:30（日の入りの後。日の光はほぼ無く、青い空と、地平に残る暖かい色。灯が点く）
+  twilight: Object.freeze({
+    sun: [0.089, 0.050, 0.016], sky: [0.202, 0.253, 0.319], ground: [0.09, 0.11, 0.18],
+    envTop: [0.202, 0.253, 0.319], envSide: [0.112, 0.065, 0.004], envBottom: [0.09, 0.11, 0.18],
+    saturation: 0.8, accent: 0.4, gain: 2.5,
+  }),
+  night: Object.freeze({
+    sun: [0.020, 0.035, 0.123], sky: [0.0195, 0.0447, 0.0933], ground: [0.008, 0.011, 0.022],
+    envTop: [0.0195, 0.0447, 0.0933], envSide: [0.006, 0.006, 0.008], envBottom: [0.008, 0.011, 0.022],
+    saturation: 0.7, accent: 0.2, gain: 4.5,
+  }),
+});
+const LIGHT_COLOR_NAMES = Object.freeze(Object.keys(LIGHT_COLOR_LOOKS));
+// URL の light-color（standard／morning／day／afternoon／dusk／twilight／night）は試しの上書きで、あれば保存した値より先に使う
+const lightColorUrlParam = viewerParams.get('light-color');
+let lightColor = LIGHT_COLOR_NAMES.includes(lightColorUrlParam) ? lightColorUrlParam : 'standard';
+// 今の照明の色の値。標準と、研究用の照明（反射帯など）では null（何も変えない）
+function lightColorLook() {
+  if (!['home_soft', 'studio'].includes(environmentMode)) return null;
+  return LIGHT_COLOR_LOOKS[lightColor] || null;
+}
+// 色の値 [r, g, b]（線形）を、輝度の灰へ寄せてから THREE.Color にする
+function lightColorTint(values, look) {
+  const [r, g, b] = values;
+  const saturation = look.saturation ?? 1;
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const gain = look.gain ?? 1;
+  return new THREE.Color(luma + (r - luma) * saturation, luma + (g - luma) * saturation, luma + (b - luma) * saturation)
+    .multiplyScalar(gain);
+}
+// 光の色を、元の色の輝度を保った中立の白に、照明の色の値を掛けた色にする
+function setTintedLightColor(color, baseHex, values, look) {
+  color.setHex(baseHex);
+  const luma = 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+  color.copy(lightColorTint(values, look)).multiplyScalar(luma);
+}
+// 映り込みの部屋・ガレージの見える部屋の面の色に掛ける値（向きで天井・壁・床を分ける）。照明の色が無ければ null
+function lightColorSurfaceTint(look, normalY, positionY) {
+  if (!look) return null;
+  if (normalY > 0.7 || normalY < -0.7) return lightColorTint(positionY > 0 ? look.envTop : look.envBottom, look);
+  return lightColorTint(look.envSide, look);
+}
+function lightColorPlaneTint(look, rotation, positionY) {
+  if (!look) return null;
+  const normal = new THREE.Vector3(0, 0, 1).applyEuler(new THREE.Euler(rotation[0], rotation[1], rotation[2]));
+  return lightColorSurfaceTint(look, normal.y, positionY);
+}
+// 部屋の箱（BoxGeometry、内側を見る）の材質。照明の色があれば面ごと（+x, -x, 天井, 床, +z, -z）に色を掛ける
+function lightColorRoomMaterial(baseColor, look) {
+  if (!look) return new THREE.MeshBasicMaterial({color: baseColor, side: THREE.BackSide});
+  return [0, 0, 1, -1, 0, 0].map(normalY => new THREE.MeshBasicMaterial({
+    color: new THREE.Color(baseColor).multiply(lightColorSurfaceTint(look, normalY === 0 ? 0 : 1, normalY)),
+    side: THREE.BackSide,
+  }));
 }
 let reflectionStrengthExplicit = viewerParams.has('reflection-strength');
 const requestedReflectionStrength = reflectionStrengthExplicit
@@ -935,6 +1069,12 @@ const camera = new THREE.PerspectiveCamera(36, 1, 0.01, 1000);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.dampingFactor = 0.075;
+// 運転席の視点では、左右のドラッグの向きを逆にする（上下はそのまま。本物の窓での確かめで、目の前の点の周りを回す
+// 向きが首を振る向きと逆に感じられたため。2026-12-07）。外の視点・自動回転は今までどおり。
+if (typeof controls._rotateLeft === 'function') {
+  const rotateLeftAroundTarget = controls._rotateLeft.bind(controls);
+  controls._rotateLeft = angle => rotateLeftAroundTarget(driverViewState ? -angle : angle);
+}
 // 自動回転の速さ：もとの速さ 0.65 に倍率を掛ける。標準は 2 倍、選べるのは 1〜3 倍（2026-11-22）。
 // 選んだ倍率は Viewer の設定に保存し、次に開いたときは /api/manifest の viewer_preferences で受け取る。
 const AUTO_ROTATE_BASE_SPEED = 0.65;
@@ -975,6 +1115,12 @@ let rendererContextReleased = false;
 let renderWidth = 0;
 let renderHeight = 0;
 let renderPixelRatio = 0;
+// 窓の大きさを変えている間（2026-12-11）。変えている間は描画面と描画の目標（提示・比べ）を作り直さず、
+// 前の大きさの描画面を CSS で引き伸ばして見せる（縦横比だけはカメラに入れるので形は崩れない）。影の図も描き直さない。
+// 最後の大きさの変更から RESIZE_SETTLE_MS 経ったら、1 回だけ今の大きさで作り直して描く（見た目は今までと同じに戻る）。
+const RESIZE_SETTLE_MS = 150;
+let interactiveResizeActive = false;
+let interactiveResizeTimer = 0;
 let renderRequests = 0;
 let renderedFrames = 0;
 let modelBounds = null;
@@ -1038,6 +1184,26 @@ document.addEventListener('pywebviewready', () => reportViewerStage(latestViewer
 // Python の口（quit_viewer）が届いたときだけ出す（ブラウザーで開いたときは出さない）。口の注入は非同期なので、
 // 準備完了の知らせと、回数を決めた見直しの両方で確かめる。
 const quitViewerButton = document.querySelector('#quit-viewer');
+// ペイント無しで開いた車の地の色・仕上げ（2026-12-08。目録の plain_paint があるときだけ出す。plain-paint.mjs）
+const plainPaintMenu = installPlainPaintMenu({
+  panel: document.querySelector('#viewer-plain-paint'),
+  colorSelect: document.querySelector('#plain-paint-color'),
+  finishSelect: document.querySelector('#plain-paint-finish'),
+  swatch: document.querySelector('#plain-paint-swatch'),
+  note: document.querySelector('#plain-paint-note'),
+  t, getLanguage, onStatus: message => setStatus(message),
+  // 開き直しを頼む前に、今の視点を読み直しの控えに残す（2026-12-09。差し替えでなくページの読み直しで開いたときも、同じ
+  // 車なら視点を保つ。差し替えで開けたときは swapPaint が控えを捨てる）
+  beforeChange: () => saveViewerReloadState(),
+  // 並べる窓では出さない（左右のページは Organizer の 2 つのペイントを比べるため）
+  hidden: sideBySide,
+  // 2 色目・リム・ブレーキ（2026-12-09）
+  partFields: Object.fromEntries(['secondary', 'wheel', 'caliper'].map(key => [key, {
+    field: document.querySelector(`#plain-paint-${key}-field`),
+    label: document.querySelector(`#plain-paint-${key}-label`),
+    select: document.querySelector(`#plain-paint-${key}`),
+  }])),
+});
 function updateQuitViewerButton() {
   let available = false;
   try {
@@ -1253,12 +1419,11 @@ function createStudioEnvironment(mode = 'studio', sweepDegrees = 0) {
   const reflectionBands = mode === 'bands' || mode === 'sweep' || referenceEnvironment;
   const look = sceneLightingLook().environment;
   studio.background = new THREE.Color(homeSoftEnvironment ? look.background : (referenceEnvironment ? 0x020305 : (reflectionBands ? 0x05070a : 0x11171d)));
+  // 照明の色（2026-12-09）。標準と研究用の照明では null で、今までと同じ材質・色で作る
+  const tint = lightColorLook();
   const room = new THREE.Mesh(
     new THREE.BoxGeometry(18, 10, 24),
-    new THREE.MeshBasicMaterial({
-      color: homeSoftEnvironment ? look.room : (referenceEnvironment ? 0x080a0d : (reflectionBands ? 0x101419 : 0x273038)),
-      side: THREE.BackSide,
-    })
+    lightColorRoomMaterial(homeSoftEnvironment ? look.room : (referenceEnvironment ? 0x080a0d : (reflectionBands ? 0x101419 : 0x273038)), tint)
   );
   studio.add(room);
 
@@ -1269,6 +1434,8 @@ function createStudioEnvironment(mode = 'studio', sweepDegrees = 0) {
   const panel = (width, height, color, position, rotation, parent = studio) => {
     const panelColor = new THREE.Color(color);
     if (homeSoftEnvironment && look.panelGain !== 1) panelColor.multiplyScalar(look.panelGain);
+    const panelTint = lightColorPlaneTint(tint, [rotation.x, rotation.y, rotation.z], position.y);
+    if (panelTint) panelColor.multiply(panelTint);
     const mesh = new THREE.Mesh(
       new THREE.PlaneGeometry(width, height),
       new THREE.MeshBasicMaterial({ color: panelColor, side: THREE.DoubleSide })
@@ -1282,6 +1449,8 @@ function createStudioEnvironment(mode = 'studio', sweepDegrees = 0) {
     // 照明の組の面だけで部屋を作る（Xbox のガレージ。標準の照明の板は置かない）
     for (const [width, height, color, gain, position, rotation] of look.walls) {
       const wallColor = new THREE.Color(color).multiplyScalar(gain);
+      const wallTint = lightColorPlaneTint(tint, rotation, position[1]);
+      if (wallTint) wallColor.multiply(wallTint);
       const wall = new THREE.Mesh(new THREE.PlaneGeometry(width, height),
         new THREE.MeshBasicMaterial({ color: wallColor, side: THREE.DoubleSide }));
       wall.position.set(...position);
@@ -1551,6 +1720,7 @@ function applyGroundShadowProfile() {
 
 function configureGroundShadow(bounds) {
   if (!bounds || bounds.isEmpty()) return;
+  bounds = displayedVehicleBounds(bounds);  // 車体をひっくり返しているときは回した後の箱（2026-12-07）
   const size = bounds.getSize(new THREE.Vector3());
   const center = bounds.getCenter(new THREE.Vector3());
   const horizontalExtent = Math.max(size.x, size.z, 1.0);
@@ -1589,6 +1759,19 @@ function applyLightProfile(mode) {
     light.color.setHex(lights[name][0]);
     light.intensity = profile[name] * lights[name][1];
   }
+  // 照明の色（2026-12-09）。標準では何もしない
+  const tint = lightColorLook();
+  if (tint) {
+    setTintedLightColor(hemisphereLight.color, lights.hemi[0], tint.sky, tint);
+    setTintedLightColor(hemisphereLight.groundColor, lights.hemi[1], tint.ground, tint);
+    setTintedLightColor(keyLight.color, lights.key[0], tint.sun, tint);
+    // 上からの光は空の色、横からの光（縁・前）は地平の色（壁と同じ envSide）
+    setTintedLightColor(topFillLight.color, lights.top[0], tint.sky, tint);
+    for (const [light, name] of [[rimLight, 'rim'], [frontFillLight, 'front']]) {
+      setTintedLightColor(light.color, lights[name][0], tint.envSide, tint);
+    }
+    warmAccentLight.intensity *= tint.accent;
+  }
   applyGroundShadowProfile();
 }
 
@@ -1625,6 +1808,11 @@ scene.add(contactShadowCatcher);
 const CAR_LIGHT_POOL_MAX = 6;
 // 原本の強さ（前照灯 1 つで 1000〜8500）を、この画面の光の強さ（主の光 約 2）に合わせる倍率
 const CAR_LIGHT_POOL_SCALE = 0.004;
+// 暗い時刻の灯の光の形の明るさの倍率（Xbox の夜の見本の芯の色に合わせた。2026-12-10）
+const CAR_LIGHT_POOL_BEAM_SCALE = 0.05;
+const CAR_LIGHT_POOL_RADIUS = 13;
+// 投影の画像の種類ごとの、暗い時刻の床の光の色の乗数（上の説明。無い種類は 1）
+const CAR_LIGHT_PROJECTION_WARM = Object.freeze({halogen: 1.15, led: 1.0});
 // 車体の GLB の X は原本（Lights.bin・ground_AO）の向きと逆（左の前照灯の部品が +X にある。前は同じ +Z）
 const CAR_LIGHTS_SCENE_X = -1;
 const CAR_GROUND_AO_STRENGTH = 0.8;
@@ -1647,18 +1835,29 @@ function carFloorOverlayUniforms(mode) {
     lo4Dir: {value: Array.from({length: CAR_LIGHT_POOL_MAX}, () => new THREE.Vector3(0, 0, 1))},
     lo4Color: {value: Array.from({length: CAR_LIGHT_POOL_MAX}, () => new THREE.Vector3())},
     lo4Shape: {value: Array.from({length: CAR_LIGHT_POOL_MAX}, () => new THREE.Vector3(1, 1, 1))},
+    // 灯ごとの、暗い時刻の床の光の色合いの強め（投影の画像の種類で決める。CAR_LIGHT_PROJECTION_WARM。2026-12-10）
+    lo4Warm: {value: Array.from({length: CAR_LIGHT_POOL_MAX}, () => 1.0)},
     lo4Albedo: {value: new THREE.Color(1, 1, 1)},
+    // 暗い時刻の灯の光の形の量（2026-12-10。0 で今までの式、1 で Xbox の夜の見本に合わせた式）
+    lo4BeamMix: {value: 0.0},
+    // 車の長さ（m。暗い時刻の光の届く距離を、見本と同じく車の長さの比で決める。2026-12-10）
+    lo4CarLength: {value: 4.0},
   };
 }
 const CAR_FLOOR_OVERLAY_VERTEX = `
     varying vec3 vLo4World;
+    varying float vLo4Radius;
     void main() {
       vec4 world = modelMatrix * vec4(position, 1.0);
       vLo4World = world.xyz;
+      // 板（円）の中心からの距離（床の円の縁で灯の光をやわらかく消すため。2026-12-10）
+      vLo4Radius = length(position.xy);
       gl_Position = projectionMatrix * viewMatrix * world;
     }`;
 const CAR_FLOOR_OVERLAY_FRAGMENT = `
     #define LO4_POOL_MAX ${CAR_LIGHT_POOL_MAX}
+    #define LO4_BEAM_SCALE ${CAR_LIGHT_POOL_BEAM_SCALE.toFixed(4)}
+    #define LO4_BEAM_FRINGE 0.15
     uniform int lo4FloorMode;
     uniform sampler2D lo4AoMap;
     uniform float lo4AoStrength;
@@ -1669,8 +1868,12 @@ const CAR_FLOOR_OVERLAY_FRAGMENT = `
     uniform vec3 lo4Dir[LO4_POOL_MAX];
     uniform vec3 lo4Color[LO4_POOL_MAX];
     uniform vec3 lo4Shape[LO4_POOL_MAX];
+    uniform float lo4Warm[LO4_POOL_MAX];
     uniform vec3 lo4Albedo;
+    uniform float lo4BeamMix;
+    uniform float lo4CarLength;
     varying vec3 vLo4World;
+    varying float vLo4Radius;
     void main() {
       if (lo4FloorMode == 0) {
         // 接地の陰。画像の左（u=0）は原本の車の左（原本の -X、GLB の +X）、上（v=0）は車の前（+Z）
@@ -1690,7 +1893,36 @@ const CAR_FLOOR_OVERLAY_FRAGMENT = `
         // スポットの角度（x：届く距離、y：外側の cos、z：内側の cos）。床は上向きなので、光の入る角度は -l.y
         float spot = smoothstep(lo4Shape[i].y, lo4Shape[i].z, dot(l, lo4Dir[i]));
         float window = pow(clamp(1.0 - pow(d / lo4Shape[i].x, 4.0), 0.0, 1.0), 2.0);
-        sum += lo4Color[i] * (spot * window * clamp(-l.y, 0.0, 1.0) / (d * d));
+        float classic = vLo4Radius <= 7.0 ? spot * window * clamp(-l.y, 0.0, 1.0) / (d * d) : 0.0;
+        // 暗い時刻の形（2026-12-10。Xbox の夜の見本（3960、灯が点いた物）：灯のすぐ前は暗く、2 つの扇が先で 1 つに
+        // まとまり、車の長さの 2 倍ほどまで同じほどの明るさで届き、縁はやわらかい）。円錐の半分の角の 0.9 倍〜0.45 倍で 0→1、
+        // 距離は 6 m を境になだらかに弱め（1/(1+(d/6)^2)）、4.5〜7.5 m で消す（見本はゲームの露出で芯が飽和し、遠くまで
+        // ほぼ同じ明るさに見える）。床へ入る角度では弱めない。明るさは LO4_BEAM_SCALE で、芯が白く飽和せず灯の色（暖かい
+        // 黄色）が残る程度（見本の芯の色 230,200,165 ほど）にした。
+        if (lo4BeamMix > 0.0) {
+          float halfAngle = acos(clamp(lo4Shape[i].y, -1.0, 1.0));
+          float cone = smoothstep(cos(halfAngle * 0.9), cos(halfAngle * 0.45), dot(l, lo4Dir[i]));
+          // 届く距離：見本（3960）では光の先が車の長さの 2 倍ほど。灯から車の長さの 1.4〜2.4 倍で弱める。板の縁（13 m）の手前
+          // 11〜12.9 m でも弱める（光が床の円の外へ出る所だけ。床の円の縁では切らない）
+          float reach = (1.0 - smoothstep(1.4 * lo4CarLength, 2.4 * lo4CarLength, d))
+            * (1.0 - smoothstep(11.0, 12.9, vLo4Radius));
+          // 手前の淡い扇（2026-12-10）：見本では、バンパーのすぐ前から主な光の縁まで、左右の灯ごとの細い扇がうっすら（主な光の
+          // 1〜2 割）明るい。上下の角度だけを 0.45 倍に縮めて同じ円錐で測る（左右の広がりは主な光と同じ細さのまま、手前の
+          // 急な角度まで入る）。前の版は円錐を広げたので、2 つの扇の間が埋まって 1 つの三角に見えた
+          vec3 squash = vec3(1.0, 0.45, 1.0);
+          float fringe = smoothstep(cos(halfAngle * 0.9), cos(halfAngle * 0.45),
+            dot(normalize(l * squash), normalize(lo4Dir[i] * squash))) * LO4_BEAM_FRINGE;
+          float beam = max(cone, fringe) * reach * (-l.y > 0.0 ? 1.0 : 0.0) / (1.0 + d * d / 36.0) * LO4_BEAM_SCALE;
+          // 色は、その車の灯の色（LightPresets.bin）を、投影の画像の種類ごとの乗数（lo4Warm。CAR_LIGHT_PROJECTION_WARM）で
+          // 乗じる。ハロゲンの投影の画像（projectiontexture_halogen_hdr_lite）は、この画面では読めない形（種類 7）だが、
+          // 3960（ハロゲン）の Xbox の夜の画像の芯（クリーム〜黄）に、灯の色のまま（1 乗）では白っぽく、1.6 乗では橙〜桃に
+          // 寄りすぎたので 1.15 乗にした。LED（色 0.7, 0.8, 1.0）は灯の色のまま。
+          vec3 warm = pow(lo4Color[i] / max(max(lo4Color[i].r, lo4Color[i].g), max(lo4Color[i].b, 1e-4)), vec3(lo4Warm[i]))
+            * max(max(lo4Color[i].r, lo4Color[i].g), lo4Color[i].b);
+          sum += mix(lo4Color[i] * classic, warm * beam, lo4BeamMix);
+        } else {
+          sum += lo4Color[i] * classic;
+        }
       }
       gl_FragColor = vec4(sum * lo4Albedo * 0.31830988618, 1.0);
       #include <tonemapping_fragment>
@@ -1716,8 +1948,15 @@ const carLightPoolMaterial = new THREE.ShaderMaterial({
   transparent: true,
   blending: THREE.AdditiveBlending,
   depthWrite: false,
+  // 床から 2 mm 上の板なので、視点を大きく引くと奥行きの細かさが足りず、床と奥行きを取り合って黒い筋が出た（2026-12-10）。
+  // 奥行きを少し手前へずらして床より前に描く
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -4,
 });
-const carLightPool = trackObjectResources(new THREE.Mesh(new THREE.CircleGeometry(7, 96), carLightPoolMaterial));
+// 板は床の円（半径 7 m）より広い 13 m。今までの式は床の円の中だけで描き（標準・昼・夕方の見た目は今までと同じ）、暗い時刻の
+// 見本の形の光だけが、灯の当たる所で床の円の外まで届く（2026-12-10。円の縁で光が切れて短く見えた）
+const carLightPool = trackObjectResources(new THREE.Mesh(new THREE.CircleGeometry(CAR_LIGHT_POOL_RADIUS, 128), carLightPoolMaterial));
 carLightPool.rotation.x = -Math.PI / 2;
 carLightPool.renderOrder = 3;
 carLightPool.visible = false;
@@ -1727,13 +1966,1139 @@ let carGroundAoFile = '';
 let carGroundAoTexture = null;
 let carLightPoolSources = [];
 carGroundAo.onBeforeRender = () => {
-  const shown = floor.visible && Boolean(carGroundAoTexture) && groundShadowEnabledForPresentation();
+  const shown = !vehicleFlipped && floor.visible && Boolean(carGroundAoTexture) && groundShadowEnabledForPresentation();
   carGroundAoMaterial.uniforms.lo4AoStrength.value = shown ? CAR_GROUND_AO_STRENGTH * sceneLightingLook().shadow : 0.0;
 };
 carLightPool.onBeforeRender = () => {
-  const count = floor.visible && lampLightsOn ? Math.min(carLightPoolLimit(), carLightPoolSources.length) : 0;
+  const count = !vehicleFlipped && floor.visible && lampLightsOn ? Math.min(carLightPoolLimit(), carLightPoolSources.length) : 0;
   carLightPoolMaterial.uniforms.lo4Count.value = count;
-  carLightPoolMaterial.uniforms.lo4Albedo.value.copy(floor.material.color);
+  // 照明の色ごとの灯の明るさ（lampLightBoost）を床の色に掛けて渡す（床へ落ちる光＝光×床の色なので同じ）。
+  // 暗い時刻（2026-12-09）は、灯が当たる所の床の色を、展示の暗い艶のある床の色から、路面ほどの灰（CAR_LIGHT_POOL_NIGHT_ALBEDO）
+  // へ光の輪と同じ量（lampGlowAmount）で寄せる。床の色はふだん、映り込みを見せるためにとても暗くしてあり（0.022）、そのままでは
+  // 夜でも灯の光が床に見えなかった。標準・昼・夕方は量が 0 で今までと同じ（床そのものの色は変えないので、灯が当たらない所は
+  // どの時刻も同じ）。
+  carLightPoolMaterial.uniforms.lo4Albedo.value.copy(floor.material.color)
+    .lerp(CAR_LIGHT_POOL_NIGHT_ALBEDO, lampGlowAmount()).multiplyScalar(lampLightBoost());
+  // 暗い時刻は、光の形を Xbox の夜の見本に合わせた式へ寄せる（標準・昼・夕方は 0 で今までの式のまま）
+  carLightPoolMaterial.uniforms.lo4BeamMix.value = lampGlowAmount();
+  // リトラクタブルのライト（2026-12-10）：前照灯の灯は、ライトの開け閉めの開き具合だけ床へ光を落とす（閉じていれば 0）
+  const headOpen = headLampOpenFactor();
+  carLightPoolSources.forEach((row, index) => {
+    if (index >= count) return;
+    const scale = Array.isArray(row.parts) && row.parts.includes('head') ? headOpen : 1;
+    carLightPoolMaterial.uniforms.lo4Color.value[index].copy(row.lo4BaseColor || new THREE.Vector3()).multiplyScalar(scale);
+  });
+};
+
+// リトラクタブルのライト（2026-12-10）：開け閉めの部品に前照灯（記録の部品の名前 headlightL・headlightR 等）があれば、その
+// 開き具合（0＝閉じた・1＝開いた。いちばん閉じている物）を返す。無ければ 1。ゲームでは、閉じたリトラクタブルのライトは
+// 点いていない（点けると上がる）ので、床の光・光の輪・レンズの光りに掛ける。開け閉めの記録と進みは読むだけ。
+let lastHeadLampOpenFactor = 1;
+function headLampOpenFactor() {
+  const heads = openParts?.parts?.filter(part => /^headlight/i.test(String(part.key || ''))) || [];
+  if (!heads.length) return 1;
+  return Math.min(...heads.map(part => openPartProgress(part.key)));
+}
+// 暗い時刻に、灯が当たる所の床の色（路面の灰。直線の値）
+const CAR_LIGHT_POOL_NIGHT_ALBEDO = new THREE.Color(0.12, 0.12, 0.12);
+
+// ---- 灯の光の輪（2026-12-09） ----
+// 原本の LightPresets.bin の光の輪の値（car_lights.py の glows：位置・向き・色・大きさ（m）・明るさ・灯の向きから見た角度の
+// 弱まり）で、点いている前照灯・尾灯の前に、足し合わせで光る丸い板（Sprite）を置く。車の材質・シェーダーは変えない
+// （板の材質だけ。数は 16 まで）。量は lampGlowAmount（標準・昼・夕方は 0 で出さない。昼のガレージの Xbox の画像に輪が
+// 見えないため）。明るさ＝明るさ×色×（主の輪の明るさ×角度の弱まり＋外の輪の明るさ×角度の弱まり）×量×
+// CAR_LAMP_GLOW_SCALE。角度は、灯の向きと、灯から視点への向きの間の角度で、輪ごとに始め〜終わりで 1→0。原本の値では、
+// 前照灯の多く（明るさ 1.1・主の輪 5）は輪がはっきり出て、尾灯（1.5・主の輪 0.01）はほとんど出ない。車の部品に隠れる所は奥行きで隠す
+// （灯の前 CAR_LAMP_GLOW_LIFT m に置く）。画面の「ライト」が切・車体をひっくり返したとき・タイヤとホイールだけの撮影では出さない。
+const CAR_LAMP_GLOW_MAX = 16;
+// 明るさの倍率（夜の 3960 の前照灯（1.1×5）の輪の芯が 0.8 ほど＝灯の 2 倍ほどの広さで白く光る程度に合わせた）
+const CAR_LAMP_GLOW_SCALE = 0.15;
+const CAR_LAMP_GLOW_LIFT = 0.06;
+const carLampGlows = new THREE.Group();
+carLampGlows.name = 'lo4fh6-car-lamp-glows';
+carLampGlows.visible = false;
+scene.add(carLampGlows);
+let carLampGlowTexture = null;
+function lampGlowTexture() {
+  if (carLampGlowTexture) return carLampGlowTexture;
+  const size = 64;
+  const canvas2d = document.createElement('canvas');
+  canvas2d.width = canvas2d.height = size;
+  const context = canvas2d.getContext('2d');
+  const gradient = context.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  // 中心が強く、外へなだらかに弱まる（光の輪の芯と裾）
+  for (const [stop, alpha] of [[0, 1], [0.08, 0.75], [0.25, 0.28], [0.5, 0.08], [0.75, 0.02], [1, 0]]) {
+    gradient.addColorStop(stop, `rgba(255,255,255,${alpha})`);
+  }
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, size, size);
+  carLampGlowTexture = trackTexture(new THREE.CanvasTexture(canvas2d));
+  carLampGlowTexture.colorSpace = THREE.SRGBColorSpace;
+  return carLampGlowTexture;
+}
+function lampGlowFalloff(angle, start, end) {
+  if (!(end > start)) return angle <= start ? 1 : 0;
+  return 1 - THREE.MathUtils.smoothstep(angle, start, end);
+}
+const lampGlowToCamera = new THREE.Vector3();
+// 光の輪の量：(gain−1)÷(夜の gain−1)。0〜1
+function lampGlowAmount() {
+  const gain = lightColorLook()?.gain ?? 1;
+  return THREE.MathUtils.clamp((gain - 1) / (LIGHT_COLOR_LOOKS.night.gain - 1), 0, 1);
+}
+function updateCarLampGlows(rows) {
+  for (const child of [...carLampGlows.children]) {
+    carLampGlows.remove(child);
+    child.material.dispose();
+  }
+  const list = Array.isArray(rows) ? rows.filter(row => [row?.position, row?.direction, row?.color].every(
+    v => Array.isArray(v) && v.length === 3 && v.every(n => Number.isFinite(Number(n))))
+    && Number(row.size) > 0 && Number(row.brightness) > 0).slice(0, CAR_LAMP_GLOW_MAX) : [];
+  for (const row of list) {
+    const material = new THREE.SpriteMaterial({map: lampGlowTexture(), color: 0x000000, blending: THREE.AdditiveBlending,
+      depthWrite: false, depthTest: true, transparent: true, fog: false});
+    const sprite = new THREE.Sprite(material);
+    const [px, py, pz] = row.position.map(Number);
+    const direction = new THREE.Vector3(...row.direction.map(Number)).setX(Number(row.direction[0]) * CAR_LIGHTS_SCENE_X).normalize();
+    sprite.position.set(px * CAR_LIGHTS_SCENE_X, py, pz).addScaledVector(direction, CAR_LAMP_GLOW_LIFT);
+    sprite.scale.setScalar(Number(row.size) * 2);
+    sprite.renderOrder = 3;
+    const base = new THREE.Color(...row.color.map(Number)).multiplyScalar(Number(row.brightness));
+    const [primary, start, end] = Array.isArray(row.primary) ? row.primary.map(Number) : [0, 0, 90];
+    const [secondary, secondStart, secondEnd] = Array.isArray(row.secondary) ? row.secondary.map(Number) : [0, 0, 0];
+    sprite.onBeforeRender = (_renderer, _scene, viewCamera) => {
+      lampGlowToCamera.copy(viewCamera.position).sub(sprite.position).normalize();
+      const angle = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(lampGlowToCamera.dot(direction), -1, 1)));
+      const shape = (primary || 0) * lampGlowFalloff(angle, start, end)
+        + (secondary || 0) * lampGlowFalloff(angle, secondStart, secondEnd);
+      // 前照灯の光の輪は、リトラクタブルのライトの開き具合を掛ける（閉じていれば出さない）
+      const open = row.part === 'head' ? headLampOpenFactor() : 1;
+      material.color.copy(base).multiplyScalar(shape * CAR_LAMP_GLOW_SCALE * lampGlowAmount() * open);
+    };
+    carLampGlows.add(sprite);
+  }
+  return list.length;
+}
+function carLampGlowsShown() {
+  return carLampGlows.children.length > 0 && lampLightsOn && !vehicleFlipped && !wheelTireInspectionScope
+    && lampGlowAmount() > 0;
+}
+
+// ---- 見えるガレージの壁（2026-12-07） ----
+// 照明の欄の「ガレージの壁を表示」。Xbox風 の映り込みの部屋（createStudioEnvironment の basePanels: false の道）と同じ面
+// （GARAGE_REFLECTION_WALLS の壁・オレンジの帯・天井の明かり）と部屋の箱（ROOM の大きさ・room の色）を、同じ形・色・明るさ
+// （MeshBasicMaterial、色×明るさの倍率）で場面に置く。見えている壁と、車に映っている壁がそろう。
+// - 床に置く面（床と床のスポットの光）は置かない。見える床は Viewer の床で、部屋の広さまで同じ材質の床を足す。
+// - 面はどれも内向きの片面。視点が部屋の外に出ても、視点と車の間の面は裏から見るので描かれず、車を隠さない。
+// - 映り込みの部屋は床 y=GARAGE_FLOOR_Y で作ってあるので、見える部屋は今の床の高さに合わせて上下に動かす（差は数 cm）。
+// - 視点は壁と天井の明かりの内側に留める（keepCameraInGarage）。ただし「斜め」・6 方向で車全体が入る距離（frameModel が
+//   決めた距離）までは許す（長い車の横から見る視点は壁の外になるが、上のとおり手前の壁は描かれない）。
+// - ほかの照明（ゲーム風・スタジオ風）は出さない。その映り込みは部屋でなく照明の板（白い板）なので、ガレージの壁を
+//   見せると、車に映る物と周りの物が食い違う。
+// FH6 の原本では、ガレージは場所の形（media/tracks/homespace02 の GeoChunk）で、空の画像（hdrskies/Forte_Garage_01）は
+// 青い空の階調だけだった（2026-12-07 に調べた）。形・色の根拠は、映り込みの部屋と同じ Xbox の見本の画像。
+const GARAGE_ROOM_SIZE = Object.freeze([18, 10, 24]);
+// 壁の内側の半分の幅（x・z）と、天井の明かりの高さ（GARAGE_REFLECTION_WALLS から求める）
+const GARAGE_INNER = (() => {
+  let x = Infinity, z = Infinity, top = Infinity;
+  for (const [, , , , [px, py, pz], [rx, ry]] of GARAGE_REFLECTION_WALLS) {
+    if (Math.abs(rx) > 1e-6) {
+      if (rx > 0) top = Math.min(top, py);
+      continue;
+    }
+    if (Math.abs(Math.abs(ry) - Math.PI / 2) < 1e-6) x = Math.min(x, Math.abs(px));
+    else z = Math.min(z, Math.abs(pz));
+  }
+  return Object.freeze({x, z, top});
+})();
+const GARAGE_CAMERA_MARGIN = 0.35;
+const garageRoom = new THREE.Group();
+garageRoom.name = 'lo4fh6-garage-room';
+garageRoom.visible = false;
+scene.add(garageRoom);
+// 入・切。URL の garage-walls（1／0）は試しの上書きで、あれば保存した値より先に使う
+const garageWallsUrlParam = new URLSearchParams(window.location.search).get('garage-walls');
+let garageWallsOn = garageWallsUrlParam === '1';
+// frameModel が決めた視点の距離（壁の外でも、ここまでは許す）
+let garageFramedDistance = 0;
+
+function buildGarageRoom() {
+  const look = SCENE_LIGHTING_LOOKS.xbox.environment;
+  // 部屋の箱は面ごと（+x, -x, 天井, 床, +z, -z）の材質にする。照明の色（2026-12-09）で天井・壁・床に別の色を掛けるため
+  // （標準では 6 つとも同じ色で、今までと同じ見た目）
+  const room = new THREE.Mesh(new THREE.BoxGeometry(...GARAGE_ROOM_SIZE),
+    [0, 0, 1, -1, 0, 0].map(() => new THREE.MeshBasicMaterial({color: look.room, side: THREE.BackSide})));
+  room.name = 'lo4fh6-garage-room-box';
+  room.userData.lo4BaseColor = new THREE.Color(look.room);
+  garageRoom.add(room);
+  for (const [width, height, color, gain, position, rotation] of look.walls) {
+    if (rotation[0] < -1e-6) continue;  // 床に置く面（Viewer の床を使う）
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(width, height),
+      new THREE.MeshBasicMaterial({color: new THREE.Color(color).multiplyScalar(gain)}));
+    wall.position.set(...position);
+    wall.rotation.set(...rotation);
+    wall.userData.lo4BaseColor = wall.material.color.clone();
+    wall.userData.lo4LightColorFace = [rotation, position[1]];
+    garageRoom.add(wall);
+  }
+  // 部屋の広さの床（Viewer の床と同じ材質を共有する。円い床より少し下）
+  const garageFloor = new THREE.Mesh(new THREE.PlaneGeometry(GARAGE_ROOM_SIZE[0], GARAGE_ROOM_SIZE[2]), floor.material);
+  garageFloor.name = 'lo4fh6-garage-floor';
+  garageFloor.rotation.x = -Math.PI / 2;
+  garageFloor.position.y = GARAGE_FLOOR_Y - 0.004;
+  garageRoom.add(garageFloor);
+  garageRoom.traverse(child => {
+    child.castShadow = false;
+    child.receiveShadow = false;
+  });
+  trackObjectResources(garageRoom);
+}
+
+// ガレージの見える部屋の色に、照明の色（2026-12-09）を映り込みの部屋と同じ形で掛ける（標準では元の色に戻す）
+function applyGarageRoomLightColor() {
+  const tint = lightColorLook();
+  for (const child of garageRoom.children) {
+    const base = child.userData.lo4BaseColor;
+    if (!base) continue;
+    if (Array.isArray(child.material)) {
+      child.material.forEach((material, face) => {
+        const normalY = face === 2 || face === 3 ? 1 : 0;
+        const surface = lightColorSurfaceTint(tint, normalY, face === 3 ? -1 : 1);
+        material.color.copy(base);
+        if (surface) material.color.multiply(surface);
+      });
+    } else {
+      const [rotation, positionY] = child.userData.lo4LightColorFace;
+      const surface = lightColorPlaneTint(tint, rotation, positionY);
+      child.material.color.copy(base);
+      if (surface) child.material.color.multiply(surface);
+    }
+  }
+}
+
+function garageRoomShown() {
+  return garageWallsOn && environmentChoice() === 'xbox' && !wheelTireInspectionScope;
+}
+
+// 入・切と照明に合わせて、壁を出す・欄を押せるかを決める（照明を替えたときも呼ぶ）
+function applyGarageWalls() {
+  const shown = garageRoomShown();
+  if (shown && !garageRoom.children.length) buildGarageRoom();
+  if (shown) applyGarageRoomLightColor();
+  garageRoom.visible = shown;
+  garageRoom.position.y = floor.position.y - GARAGE_FLOOR_Y;
+  if (garageWallsCheckbox) {
+    const xbox = environmentChoice() === 'xbox';
+    garageWallsCheckbox.checked = garageWallsOn;
+    garageWallsCheckbox.disabled = !xbox;
+    // 題（title）は言語を替えても合うよう、言葉の鍵ごと替える
+    const label = garageWallsCheckbox.closest('label');
+    if (label) {
+      label.dataset.i18nTitle = xbox ? 'lighting.garage_walls_title' : 'lighting.garage_walls_xbox_only';
+      label.title = t(label.dataset.i18nTitle);
+    }
+  }
+  if (shown) keepCameraInGarage();
+  requestRender();
+  return shown;
+}
+
+function changeGarageWalls() {
+  garageWallsOn = garageWallsCheckbox.checked === true;
+  const shown = applyGarageWalls();
+  saveViewerDisplaySetting('garage_walls', garageWallsOn);
+  viewerEvent('garage-walls', '', {on: garageWallsOn, shown, inner: GARAGE_INNER, lift: garageRoom.position.y});
+}
+
+const garageCameraBox = new THREE.Box3();
+const garageCameraRay = new THREE.Ray();
+const garageCameraHit = new THREE.Vector3();
+// 視点を壁・天井の明かりの内側に留める（描く前に毎回）。注視点が部屋の外なら何もしない。
+function keepCameraInGarage() {
+  if (!garageRoom.visible) return false;
+  const lift = floor.position.y - GARAGE_FLOOR_Y;
+  garageRoom.position.y = lift;
+  const margin = GARAGE_CAMERA_MARGIN;
+  garageCameraBox.min.set(-GARAGE_INNER.x + margin, lift - GARAGE_ROOM_SIZE[1] / 2 + margin, -GARAGE_INNER.z + margin);
+  garageCameraBox.max.set(GARAGE_INNER.x - margin, lift + GARAGE_INNER.top - margin, GARAGE_INNER.z - margin);
+  const target = controls.target;
+  if (!garageCameraBox.containsPoint(target)) return false;
+  const distance = camera.position.distanceTo(target);
+  if (distance < 1e-6) return false;
+  garageCameraRay.origin.copy(target);
+  garageCameraRay.direction.subVectors(camera.position, target).divideScalar(distance);
+  if (!garageCameraRay.intersectBox(garageCameraBox, garageCameraHit)) return false;
+  const limit = Math.max(garageCameraHit.distanceTo(target), garageFramedDistance);
+  if (distance <= limit + 1e-6) return false;
+  camera.position.copy(target).addScaledVector(garageCameraRay.direction, limit);
+  return true;
+}
+
+// ---- 車体をひっくり返す（2026-12-07） ----
+// 照明の欄の「車体をひっくり返す」。下回りを見るため、車を前後の軸（z）で 180° 回し、屋根（見えている部品の一番上）を
+// 今の床に着ける（床・壁・光は動かさない。上からの光が下回りに当たる）。
+// 描き方：車は動かさず、描く間だけ（場面の onBeforeRender で掛け、onAfterRender で外す）車の外の物（光・床・影の受け・
+// ガレージの壁）とカメラに同じ行列 F を掛け、映り込み（scene.environmentRotation）も z で 180° 回す。F は 2 回掛けると元に
+// 戻る（F＝F の逆）ので、写る絵は「車に F を掛けた」のと同じになる。車を回すと、ペイントの模様の貼り方（lo4SampleLivery）・
+// ラメ・ホイールの切り欠きなど世界の座標を使うシェーダーが、回した座標で引いてしまい模様が消えた（2026-12-07 の撮影）ため。
+// ホイールの合わせ・ボディキットのずらし・ランプの箱など、車の世界の座標で計算する処理も、回していない車のまま見る。
+// 視点の合わせ（frameModel）と接地の影（configureGroundShadow）は、回した後の箱（displayedVehicleBounds）を使う。
+// 車ごとの接地の陰（ground_AO）と灯火の床の光は、車の下・前に置く物なので、ひっくり返したときは出さない。
+// 覚えない。同じ車の次のペイントへの入れ替えでは保ち、別の車では戻す（swapPaint）。同じページの読み直し（ボディキット等）では
+// 引き継ぐ。URL の flip=1 は試し用。
+const VEHICLE_FLIP_FLOOR_GAP = 0.004;
+let vehicleFlipped = new URLSearchParams(window.location.search).get('flip') === '1'
+  || pendingReloadState?.flipped === true;
+const vehicleFlipMatrix = new THREE.Matrix4();
+let vehicleFlipKey = null;
+let vehicleFlipTop = null;
+const vehicleFlipSaved = [];
+let vehicleFlipCameraSaved = null;
+let vehicleFlipEnvironmentSaved = null;
+// F の回す部分だけ（z で 180°）
+const VEHICLE_FLIP_ROTATION = new THREE.Matrix4().set(-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
+const vehicleFlipBox = new THREE.Box3();
+
+// 回していない車の、見えている部品の一番上の高さ（部品・根の visible を見る。根の visible は描く組の切り替えなので見ない）
+function vehicleVisibleTopY(root) {
+  if (!root) return null;
+  let top = -Infinity;
+  root.updateMatrixWorld(true);
+  root.traverse(mesh => {
+    if (!mesh.isMesh || !mesh.geometry) return;
+    for (let node = mesh; node && node !== root; node = node.parent) if (node.visible === false) return;
+    if (meshCategory(mesh) === 'hidden') return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    if (!mesh.geometry.boundingBox) return;
+    top = Math.max(top, vehicleFlipBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld).max.y);
+  });
+  return Number.isFinite(top) ? top : null;
+}
+
+// 回す行列：x は車の真ん中で折り返し、y は一番上が床＋隙間に来るように。z（前後）はそのまま。
+function updateVehicleFlipMatrix() {
+  if (!model || !modelBounds || modelBounds.isEmpty()) return false;
+  const key = [model, modelBounds, floor.position.y];
+  if (!vehicleFlipKey || key.some((value, index) => value !== vehicleFlipKey[index])) {
+    vehicleFlipKey = key;
+    vehicleFlipTop = vehicleVisibleTopY(model) ?? modelBounds.max.y;
+  }
+  const centerX = (modelBounds.min.x + modelBounds.max.x) * 0.5;
+  const lift = floor.position.y + VEHICLE_FLIP_FLOOR_GAP + vehicleFlipTop;
+  vehicleFlipMatrix.set(-1, 0, 0, 2 * centerX, 0, -1, 0, lift, 0, 0, 1, 0, 0, 0, 0, 1);
+  return true;
+}
+
+// 画面に出している車の箱（ひっくり返しているときは回した後の箱）
+function displayedVehicleBounds(bounds) {
+  if (!vehicleFlipped || !bounds || bounds.isEmpty() || !updateVehicleFlipMatrix()) return bounds;
+  return bounds.clone().applyMatrix4(vehicleFlipMatrix);
+}
+
+// 描く間だけ掛けた行列を外す（掛けていなければ何もしない）
+function restoreVehicleFlipAfterRender() {
+  while (vehicleFlipSaved.length) {
+    const [object, autoUpdate, matrix] = vehicleFlipSaved.pop();
+    object.matrix.copy(matrix);
+    object.matrixAutoUpdate = autoUpdate;
+    object.updateMatrixWorld(true);
+  }
+  if (vehicleFlipCameraSaved) {
+    const [cameraObject, world, inverse] = vehicleFlipCameraSaved;
+    cameraObject.matrixWorld.copy(world);
+    cameraObject.matrixWorldInverse.copy(inverse);
+    vehicleFlipCameraSaved = null;
+  }
+  if (vehicleFlipEnvironmentSaved) {
+    scene.environmentRotation.copy(vehicleFlipEnvironmentSaved);
+    vehicleFlipEnvironmentSaved = null;
+  }
+}
+
+// 車の外の物とカメラに F を掛ける（renderer.render の中、行列を更新した後・描く前に呼ばれる）
+function applyVehicleFlipForRender(_renderer, _scene, renderCamera) {
+  restoreVehicleFlipAfterRender();
+  if (!vehicleFlipped || !updateVehicleFlipMatrix()) return;
+  const roots = new Set(variantRoots.values());
+  for (const child of scene.children) {
+    if (roots.has(child)) continue;
+    vehicleFlipSaved.push([child, child.matrixAutoUpdate, child.matrix.clone()]);
+    child.matrixAutoUpdate = false;
+    // 半球の光は位置を向きとして使うので、回すだけ（ずらさない）
+    child.matrix.premultiply(child.isHemisphereLight ? VEHICLE_FLIP_ROTATION : vehicleFlipMatrix);
+    child.updateMatrixWorld(true);
+  }
+  if (renderCamera?.isCamera) {
+    vehicleFlipCameraSaved = [renderCamera, renderCamera.matrixWorld.clone(), renderCamera.matrixWorldInverse.clone()];
+    renderCamera.matrixWorld.premultiply(vehicleFlipMatrix);
+    renderCamera.matrixWorldInverse.copy(renderCamera.matrixWorld).invert();
+  }
+  vehicleFlipEnvironmentSaved = scene.environmentRotation.clone();
+  scene.environmentRotation.z += Math.PI;
+}
+scene.onBeforeRender = applyVehicleFlipForRender;
+scene.onAfterRender = restoreVehicleFlipAfterRender;
+
+function applyVehicleFlip(on) {
+  vehicleFlipped = on === true;
+  if (flipVehicleCheckbox) flipVehicleCheckbox.checked = vehicleFlipped;
+  // 開いている部品はすぐ閉じ、ひっくり返している間は開け閉めのボタンを押せなくする（2026-12-07）。一番上の高さは
+  // 閉じた車で求めるため（開けた部品があると床に埋まる・浮く）
+  if (vehicleFlipped) closeOpenPartsNow();
+  updateOpenPartsControls();
+  if (modelBounds && !modelBounds.isEmpty()) {
+    configureGroundShadow(modelBounds);
+    // 今選んでいる視点（斜め・前・後…）で合わせ直す。選んでいなければ「斜め」。運転席の視点のときは外の「斜め」へ戻る
+    // （frameCameraView が運転席を抜ける。ひっくり返している間は運転席を出さない：currentDriverViewEstimate）
+    frameCameraView(viewButtons.find(button => button.classList.contains('active'))?.dataset?.view || 'home');
+  }
+  // 運転席のボタンの押せる・押せない（ひっくり返しの間は押せない）を合わせる
+  updateDriverViewButtons();
+  requestRender();
+  return vehicleFlipped;
+}
+
+function changeVehicleFlip() {
+  const on = applyVehicleFlip(flipVehicleCheckbox.checked === true);
+  viewerEvent('flip-vehicle', '', {on, top: vehicleFlipTop, floorY: floor.position.y,
+    bounds: displayedVehicleBounds(modelBounds)?.min?.toArray?.()});
+}
+
+// ── 開く部品の開け閉め（2026-12-07、ページの段） ──
+// 記録は契約の open_parts（データの段 #230、tools/livery/open_parts.py）。計算は open-parts.mjs。
+// - 動く部品のメッシュは、原本の動きの曲線（curve_glb）で、ゲームと同じ時間（記録の duration_seconds。だいたい 1 秒）で
+//   蝶番の周りに回す。メッシュの行列（matrix）を変えるだけで、形・材質は変えない。
+// - ペイントの模様・ラメ・ホイールの切り欠きは、閉じた姿勢の座標で引く（模様が開けたドアの上を滑らないように）。
+//   塗装のシェーダーは、頂点の属性 lo4OpenPart（動く骨ごとの番号。動かないメッシュは 0）で、下の
+//   lo4OpenPartClosed（開いた姿勢 → 閉じた姿勢の行列。番号 0・1 は単位）を引き、世界の座標をこの行列で閉じた姿勢へ
+//   戻してから投影する。材質は多くのメッシュで共有するので、メッシュごとの uniform でなく頂点の属性で見分ける。
+// - 開けている間は隠す物：掛ける順を確かめていない骨（confirmed が false。支柱・ダンパー・ワイパーなど。開くと外れて
+//   見えるため）。支柱のうち、塊の値で相手の骨（もう一端の付け先）を指し続ける物は、記録の版 8 から確かめた物
+//   （confirmed_by: aim）になり、ふたと一緒に伸び縮みして見える（2026-12-09）。位置だけが動く部品は記録の曲線どおり
+//   動かし、2 m より遠くへ動く物（ゲームでは外す・しまう動き。画面の外へ持ち上げる・床の下へ移す）は開ききったら隠す
+//   （2026-12-07 の 2 回目。以前は位置だけ動く部品を開け始めにすぐ隠し、動かずに消えて見えた。スライドドアも消えていた）。
+// - 2 つの部品の動きが重なる骨（記録の bone_stack。3616 のトランクのふたに載るウイング）は、内側の部品（ウイング）の
+//   動きを先に、外側の部品（ふた）の動きを後に掛ける（open-parts.mjs の openPartLayersMatrix。2026-12-09）。
+// - 陰：床の影（影の地図）は描くたびに今の姿で作り直すので、開けた部品の影も床に出る。部品の陰の画像（Carbin の
+//   AOMapInfo）はゲームも同じ画像を開けた姿で使うので、開けた部品でもそのまま使う（2026-12-09 の調べ。変更記録
+//   RENDER-CLAUDE-OPEN-PARTS-MORE-20261209.json）。
+// - 開けた状態は覚えない（開くたびに閉じた姿勢から）。理由：開け閉めは見るための一時の操作で、次に開いたときの
+//   見た目・縮小画像・撮影を、いつも閉じた姿勢（main と同じ）にそろえるため。同じ車の次のペイントへの入れ替えでは
+//   今の開け閉めを保ち、別の車・ページの読み直し（ボディキットの切り替え等）では閉じた姿勢に戻す。
+// - ひっくり返している間は開け閉めしない（全部閉じて、ボタンを押せなくする）。ひっくり返しは車の見えている部品の
+//   一番上を床に着けるので、開けた部品があると床に埋まる・浮くため。
+// - 6 方向の保存は、閉じた姿勢で撮る（全体の枠は閉じた車で決めているので、開けた部品が枠の外に出るのを避ける）。
+//   撮り終えたら今の開け閉めに戻す。今の視点の保存（JPEG・PNG）は見えているまま。
+const OPEN_PART_CLOSED_UNIFORM = {value: Array.from({length: OPEN_PART_SLOT_COUNT}, () => new THREE.Matrix4())};
+// 塗装のシェーダーの頂点の段に入れる宣言（属性の無いメッシュは 0 を読み、番号 0 は単位の行列）
+const OPEN_PART_VERTEX_DECLARATIONS = `attribute float lo4OpenPart;
+      uniform mat4 lo4OpenPartClosed[${OPEN_PART_SLOT_COUNT}];
+      mat4 lo4OpenPartClosedMatrix() {
+        return lo4OpenPartClosed[int(clamp(lo4OpenPart, 0.0, ${OPEN_PART_SLOT_COUNT - 1}.0) + 0.5)];
+      }`;
+let openPartsContract = undefined;
+let openParts = normalizeOpenParts(null);
+let openPartsCarKey = '';
+// 部品ごとの進み（0＝閉じた・1＝開いた）と目標
+const openPartState = new Map();
+// 結んだメッシュ（部品の組ごと）：{root, mesh, part, bone, layers, hiddenWhenOpen, slot, closedMatrix}
+// layers は重ねる動き（2 つの部品の動きが重なる骨。2026-12-09）。重ならないメッシュは [part・bone の 1 つ]。
+// hiddenWhenOpen は、どの層も確かめていない骨（開けている間は隠すだけで動かさない）
+let openPartMeshes = [];
+const openPartBoundRoots = new Set();
+// 動く骨ごとの番号（`部品\u0000骨`）
+const openPartSlots = new Map();
+let openPartsPoseDirty = false;
+let openPartsLastTimestamp = null;
+// 6 方向の保存の間は、閉じた姿勢で描く
+let openPartsForcedClosed = false;
+const openPartWorkMatrix = new THREE.Matrix4();
+const openPartWorkInverse = new THREE.Matrix4();
+const openPartParentInverse = new THREE.Matrix4();
+
+function openPartMeshBoneName(mesh, root) {
+  for (let node = mesh; node && node !== root; node = node.parent) {
+    const name = node.userData?.lo4fh6_original_rigid_bone_name;
+    if (typeof name === 'string' && name) return name;
+  }
+  return '';
+}
+
+function openPartProgress(key) {
+  if (openPartsForcedClosed) return 0;
+  return openPartState.get(key)?.progress || 0;
+}
+
+// メッシュの形に、動く骨の番号の頂点の属性を付ける（無ければ 0 で作る）。同じ形を別の番号のメッシュと共有していたら、
+// 形を写して分ける（車体の GLB は頂点を車の座標に焼き込んでいるので、ふつうは共有しない）。
+function setOpenPartAttribute(mesh, slot) {
+  let geometry = mesh.geometry;
+  if (!geometry?.attributes?.position) return;
+  const count = geometry.attributes.position.count;
+  const current = geometry.userData.lo4OpenPartSlot;
+  if (current !== undefined && current !== slot) {
+    if (slot === 0) return;
+    geometry = geometry.clone();
+    mesh.geometry = geometry;
+  }
+  if (geometry.attributes.lo4OpenPart?.count === count && geometry.userData.lo4OpenPartSlot === slot) return;
+  geometry.setAttribute('lo4OpenPart', new THREE.BufferAttribute(new Uint8Array(count).fill(slot), 1, false));
+  geometry.userData.lo4OpenPartSlot = slot;
+}
+
+// 鏡写しの写し（記録の版 17）：元の骨 → [写しの骨]
+function openPartMirrorSources() {
+  const sources = new Map();
+  for (const part of openParts.parts) {
+    for (const copy of part.mirrorCopies || []) {
+      if (!sources.has(copy.source)) sources.set(copy.source, []);
+      sources.get(copy.source).push(copy.bone);
+    }
+  }
+  return sources;
+}
+
+// 元のメッシュを組の根の座標で X の鏡に写した写しを作り、同じ親の下に置く（閉じている間は隠す）
+const openPartMirrorScale = new THREE.Matrix4().makeScale(-1, 1, 1);
+function makeOpenPartMirrorCopy(mesh, root, bone) {
+  const copy = mesh.clone();
+  copy.userData = {...mesh.userData, lo4MirrorCopy: true, lo4fh6_original_rigid_bone_name: bone};
+  const parent = mesh.parent;
+  parent.updateWorldMatrix(true, false);
+  const matrix = mesh.matrix.clone().premultiply(parent.matrixWorld)
+    .premultiply(new THREE.Matrix4().copy(root.matrixWorld).invert())
+    .premultiply(openPartMirrorScale).premultiply(root.matrixWorld)
+    .premultiply(new THREE.Matrix4().copy(parent.matrixWorld).invert());
+  copy.matrixAutoUpdate = false;
+  copy.matrix.copy(matrix);
+  copy.matrixWorldNeedsUpdate = true;
+  copy.visible = false;
+  parent.add(copy);
+  return copy;
+}
+
+// メッシュ 1 つを、骨の名前で部品の骨の値に結ぶ
+function bindOpenPartMesh(mesh, root) {
+  // 模様の層（liveryOverlayMaterial の子のメッシュ）は親のメッシュの子なので、親と一緒に動く。別に結ぶと二重に動く
+  // （2026-12-08。確かめの口の「戻す差」が 3311・4264 のボンネット・427 の屋根で 3.6〜19 m を見つけた）
+  if (mesh.userData?.lo4fh6_livery_overlay === true) return;
+  const binding = openPartBinding(openParts, openPartMeshBoneName(mesh, root));
+  if (!binding) {
+    setOpenPartAttribute(mesh, 0);
+    return;
+  }
+  let slot = 0;
+  // 動く層（確かめた骨の層）。番号は動く層の組ごと（同じ組のメッシュは同じ「開いた → 閉じた」の行列）
+  const moving = binding.layers.filter(layer => !layer.hiddenWhenOpen);
+  if (moving.length) {
+    const slotKey = moving.map(layer => `${layer.part.key}\u0000${layer.bone.name}`).join('\u0001');
+    if (!openPartSlots.has(slotKey)) {
+      const next = OPEN_PART_FIRST_SLOT + openPartSlots.size;
+      openPartSlots.set(slotKey, next < OPEN_PART_SLOT_COUNT ? next : 0);
+      if (next >= OPEN_PART_SLOT_COUNT) viewerEvent('open-parts-slot-full', slotKey, {limit: OPEN_PART_SLOT_COUNT});
+    }
+    slot = openPartSlots.get(slotKey);
+  }
+  setOpenPartAttribute(mesh, slot);
+  const mirrorCopy = mesh.userData?.lo4MirrorCopy === true;
+  openPartMeshes.push({root, mesh, part: binding.part, bone: binding.bone, layers: binding.layers,
+    hiddenWhenOpen: !moving.length, hiddenWhenFullyOpen: binding.hiddenWhenFullyOpen, slot, closedMatrix: mesh.matrix.clone(), autoUpdate: mesh.matrixAutoUpdate,
+    prevVisible: mirrorCopy ? true : null, moved: false, mirrorCopy});
+}
+
+function bindOpenPartRoot(root) {
+  openPartBoundRoots.add(root);
+  root.updateMatrixWorld(true);
+  // 前に作った鏡写しの写しは外して作り直す（記録の版 17）
+  const oldCopies = [];
+  root.traverse(node => { if (node.userData?.lo4MirrorCopy === true) oldCopies.push(node); });
+  for (const node of oldCopies) node.parent?.remove(node);
+  const mirrorSources = openPartMirrorSources();
+  const mirrorPending = [];
+  root.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    if (mirrorSources.size && mesh.userData?.lo4fh6_livery_overlay !== true) {
+      for (const bone of mirrorSources.get(openPartMeshBoneName(mesh, root)) || []) mirrorPending.push({mesh, bone});
+    }
+    bindOpenPartMesh(mesh, root);
+  });
+  // 鏡写しの写しを作って結ぶ（写しの骨の値で動く。閉じている間は隠す）
+  for (const {mesh, bone} of mirrorPending) {
+    const copy = makeOpenPartMirrorCopy(mesh, root, bone);
+    copy.userData.lo4OpenHidden = true;
+    bindOpenPartMesh(copy, root);
+  }
+  openPartsPoseDirty = true;
+}
+
+// 契約が替わったら記録を読み直す。同じ車（記録の車と動きの記録の名前が同じ）なら開け閉めを保つ。
+function syncOpenPartsContract() {
+  const data = renderContract?.open_parts ?? null;
+  if (data === openPartsContract) return;
+  openPartsContract = data;
+  openParts = normalizeOpenParts(data);
+  if (openParts.status === 'pending') receiveDeferredOpenParts(data);
+  const carKey = openParts.status === 'ready' ? `${data.car || ''}|${data.source?.clip || ''}` : '';
+  if (carKey !== openPartsCarKey || vehicleFlipped) openPartState.clear();
+  openPartsCarKey = carKey;
+  for (const key of [...openPartState.keys()]) {
+    if (!openParts.parts.some(part => part.key === key)) openPartState.delete(key);
+  }
+  openPartMeshes = [];
+  openPartBoundRoots.clear();
+  openPartSlots.clear();
+  for (const matrix of OPEN_PART_CLOSED_UNIFORM.value) matrix.identity();
+  updateOpenPartsControls();
+}
+
+// 準備中の開く部品の記録を受け取る（api/open-parts?record=<名前>。2026-12-12）。初めて開く車では、受け口が記録を
+// 全部そろった段の後に作る。届いた時に、待ち始めた印がまだ今の契約の物（renderContract.open_parts が同じ）かを見て、
+// 車・ボディキット・ペイントの切り替えや段の作り直しで契約が替わっていれば使わない（古い記録を混ぜない）。
+let openPartsDeferredWaiting = null;
+async function receiveDeferredOpenParts(data) {
+  if (openPartsDeferredWaiting === data) return;
+  openPartsDeferredWaiting = data;
+  const record = String(data.record || '');
+  const current = () => !viewerDisposed && renderContract?.open_parts === data;
+  const adopt = (value, event, detail) => {
+    renderContract.open_parts = value;
+    viewerEvent(event, '', detail);
+    syncOpenPartsContract();
+    requestRender();
+  };
+  let failures = 0;
+  try {
+    while (current()) {
+      let body = null;
+      try {
+        const response = await fetch(`./api/open-parts?record=${encodeURIComponent(record)}`,
+          {cache: 'no-store', signal: loadAbort.signal});
+        if (!response.ok) throw new Error('open-parts-http-' + response.status);
+        body = await response.json();
+        failures = 0;
+      } catch (error) {
+        if (loadAbort.signal.aborted || !current()) return;
+        failures += 1;
+        if (failures >= 5) {
+          adopt({format: data.format, revision: data.revision, available: false,
+            reason: String(error?.message || error)}, 'open-parts-deferred-failed', {record});
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        continue;
+      }
+      if (!current() || body?.record !== record) return;
+      if (body.ready === true && body.open_parts && typeof body.open_parts === 'object') {
+        adopt(body.open_parts, 'open-parts-deferred-ready', {record, seconds: body.seconds ?? null});
+        return;
+      }
+      if (body.unknown === true) {
+        adopt({format: data.format, revision: data.revision, available: false, reason: 'deferred-record-unknown'},
+          'open-parts-deferred-failed', {record});
+        return;
+      }
+    }
+  } finally {
+    if (openPartsDeferredWaiting === data) openPartsDeferredWaiting = null;
+  }
+}
+
+// 今の組（variantRoots）に結ぶ。新しい組は結び、外れた組の記録は捨てる。
+function syncOpenPartRoots() {
+  const roots = new Set(variantRoots.values());
+  let changed = false;
+  if ([...openPartBoundRoots].some(root => !roots.has(root))) {
+    openPartMeshes = openPartMeshes.filter(item => roots.has(item.root));
+    for (const root of [...openPartBoundRoots]) if (!roots.has(root)) openPartBoundRoots.delete(root);
+    changed = true;
+  }
+  for (const root of roots) {
+    if (!openPartBoundRoots.has(root)) {
+      bindOpenPartRoot(root);
+      changed = true;
+    }
+  }
+  if (changed) updateOpenPartsControls();
+}
+
+// 今の進みで、メッシュの行列・隠す物・シェーダーの行列を合わせる。
+function applyOpenPartPoses() {
+  openPartsPoseDirty = false;
+  const slotDone = new Set();
+  for (const item of openPartMeshes) {
+    const {mesh, root, layers} = item;
+    // 隠す：確かめていない骨の層の部品が開いている間と、開ききったら隠す部品（hidden_when_open）が開ききった後
+    // 鏡写しの写し（記録の版 17）は、閉じている間は隠す（閉じた姿は main と同じに保つ）
+    const hide = (item.mirrorCopy && layers.every(layer => openPartProgress(layer.part.key) <= 0)) || layers.some(layer => {
+      const layerProgress = openPartProgress(layer.part.key);
+      return (layer.hiddenWhenOpen && layerProgress > 0) || (layer.hiddenWhenFullyOpen && layerProgress >= 1);
+    });
+    if (hide && mesh.userData.lo4OpenHidden !== true) {
+      item.prevVisible = mesh.visible;
+      mesh.userData.lo4OpenHidden = true;
+      mesh.visible = false;
+    } else if (!hide && mesh.userData.lo4OpenHidden === true) {
+      delete mesh.userData.lo4OpenHidden;
+      mesh.visible = item.prevVisible !== false && meshPartVisible(mesh);
+      item.prevVisible = null;
+    }
+    if (item.hiddenWhenOpen) continue;
+    // 層の動きを重ねた行列（車の座標。内側の部品の動きから掛ける）。どの層も動いていなければ閉じた姿勢
+    const layered = openPartLayersMatrix(layers, openPartProgress);
+    if (!layered) {
+      // 閉じた姿勢：一度も動かしていないメッシュには触れない（既定の見た目を main と同じに保つ）
+      if (!item.moved) continue;
+      item.moved = false;
+      mesh.matrix.copy(item.closedMatrix);
+      mesh.matrixAutoUpdate = item.autoUpdate;
+      if (mesh.matrixAutoUpdate) mesh.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
+      if (item.slot && !slotDone.has(item.slot)) {
+        slotDone.add(item.slot);
+        OPEN_PART_CLOSED_UNIFORM.value[item.slot].identity();
+      }
+      continue;
+    }
+    // 車の座標（組の根の座標）での動き D を、世界の動き Dw ＝ 根 · D · 根⁻¹ にする
+    root.updateWorldMatrix(true, false);
+    openPartWorkMatrix.fromArray(layered);
+    openPartWorkMatrix.premultiply(root.matrixWorld)
+      .multiply(openPartWorkInverse.copy(root.matrixWorld).invert());
+    if (item.slot && !slotDone.has(item.slot)) {
+      slotDone.add(item.slot);
+      OPEN_PART_CLOSED_UNIFORM.value[item.slot].copy(openPartWorkMatrix).invert();
+    }
+    // メッシュの行列 ＝ 親⁻¹ · Dw · 親 · 閉じた行列
+    const parent = mesh.parent;
+    if (parent) parent.updateWorldMatrix(true, false);
+    item.moved = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.copy(item.closedMatrix);
+    if (parent) {
+      mesh.matrix.premultiply(parent.matrixWorld).premultiply(openPartWorkMatrix)
+        .premultiply(openPartParentInverse.copy(parent.matrixWorld).invert());
+    } else {
+      mesh.matrix.premultiply(openPartWorkMatrix);
+    }
+    mesh.matrixWorldNeedsUpdate = true;
+  }
+}
+
+// 描くたびに呼ぶ（renderFrame）。動いている部品があれば true（続けて描く）。
+function updateOpenParts(timestamp) {
+  if (!modelReady) return false;
+  syncOpenPartsContract();
+  if (openParts.status !== 'ready') return false;
+  syncOpenPartRoots();
+  const dt = openPartsLastTimestamp === null ? 0 : Math.min(0.1, Math.max(0, (timestamp - openPartsLastTimestamp) / 1000));
+  let moving = false;
+  let black = 0;
+  // 閉じきった部品がある（排他で押せなくしたボタンを見直す。2026-12-09）
+  let closedNow = false;
+  for (const part of openParts.parts) {
+    const state = openPartState.get(part.key);
+    if (!state) continue;
+    // 暗転して切り替える部品：記録の fade_timing の黒の濃さで描画面を黒くし、jump_seconds の時に一気に姿勢を置き換える
+    if (state.fade) {
+      if (state.fade.start === null) state.fade.start = timestamp;
+      const elapsed = (timestamp - state.fade.start) / 1000;
+      if (!state.fade.swapped && elapsed >= part.fadeTiming.jumpSeconds) {
+        state.progress = state.target;
+        state.fade.swapped = true;
+        openPartsPoseDirty = true;
+        if (state.progress === 0) closedNow = true;
+      }
+      if (elapsed >= fadeDuration(part.fadeTiming)) {
+        state.fade = null;
+      } else {
+        black = Math.max(black, fadeBlackAt(part.fadeTiming, elapsed));
+        moving = true;
+      }
+      continue;
+    }
+    if (state.progress === state.target) continue;
+    state.progress = stepOpenProgress(state.progress, state.target, dt, part.duration);
+    openPartsPoseDirty = true;
+    if (state.progress !== state.target) moving = true;
+    else if (state.progress === 0) closedNow = true;
+  }
+  if (closedNow) updateOpenPartButtons();
+  openPartsLastTimestamp = moving ? timestamp : null;
+  if (openPartsFadeLayer) openPartsFadeLayer.style.opacity = black > 0 ? String(black) : '';
+  if (openPartsPoseDirty) applyOpenPartPoses();
+  return moving;
+}
+
+// 結んだメッシュがある部品（ボタンを出す部品）
+function openPartsWithMeshes() {
+  // 重ねる動きの層の部品も入れる（3616 のウイングのメッシュは、bone_part ではトランクの部品。2026-12-09）
+  const keys = new Set(openPartMeshes.flatMap(item => item.layers.map(layer => layer.part.key)));
+  return openParts.parts.filter(part => keys.has(part.key));
+}
+
+// 部品のボタンを出す部品（ゲームのガレージに、その部品だけを開ける点がある物。use が false の部品は出さず、動かさない）
+function openPartsWithButtons() {
+  return openPartsWithMeshes().filter(openPartHasButton);
+}
+
+// mode：'button'（部品のボタン。ゲームの点の開け方：fade の部品は暗転して切り替える）・'all'（全部開ける・全部閉める。
+// 全部開けるはゲームと同じく曲線どおりに開ける。閉めるときは開けたときと同じ形で閉める）
+// 部品が開いている（開けている途中を含む）か
+function openPartIsOpen(key) {
+  const state = openPartState.get(key);
+  return Boolean(state && (state.target === 1 || state.progress > 0));
+}
+
+// 部品の排他（記録の版 10。ゲームの操作の点の前の条件）：閉じている必要がある部品が開いている間は開けられない
+function openPartBlockedNow(part) {
+  return openPartBlockers(part, openParts.parts, openPartIsOpen);
+}
+
+// 両方向の排他（記録の版 17）：動く範囲が重なる部品が開いている間は、この部品を閉めることもできない
+function openPartCloseBlockedNow(part) {
+  return openPartCloseBlockers(part, openParts.parts, openPartIsOpen);
+}
+
+function setOpenPartTargets(keys, open, mode = 'button') {
+  if (vehicleFlipped) return;
+  const opened = [];
+  for (const key of keys) {
+    const part = openParts.parts.find(item => item.key === key);
+    if (!part || part.use !== true) continue;
+    // ゲームでは、閉じている必要がある部品が開いている間は開けられない（全部開けるの部品は openPartsForOpenAll で選んである）
+    if (open && mode === 'button' && openPartBlockedNow(part).length) continue;
+    if (!open && mode === 'button' && openPartCloseBlockedNow(part).length) continue;
+    if (open) opened.push(part);
+    const state = openPartState.get(key) || {progress: 0, target: 0, fade: null, viaFade: false};
+    const target = open ? 1 : 0;
+    if (state.target === target && !state.fade) continue;
+    const fade = mode === 'button' ? part.openAction === 'fade' : (!open && state.viaFade === true);
+    state.target = target;
+    state.fade = fade ? {start: null, swapped: false} : null;
+    if (open) state.viaFade = fade;
+    openPartState.set(key, state);
+  }
+  // 開けた部品が閉じている必要のある部品は閉じる（ゲームではトランクを開けると RC F の可動の空力部品が閉じる）。
+  // 開けたときと同じ形（暗転で開けた物は暗転）で閉じる
+  for (const part of opened) {
+    for (const other of openPartsClosedBy(part, openParts.parts)) {
+      const state = openPartState.get(other.key);
+      if (!state || state.target !== 1) continue;
+      state.target = 0;
+      state.fade = state.viaFade ? {start: null, swapped: false} : null;
+    }
+  }
+  openPartsLastTimestamp = null;
+  updateOpenPartButtons();
+  viewerEvent('open-parts', open ? 'open' : 'close', {keys: [...keys]});
+  requestRender();
+}
+
+// 全部をすぐ閉じる（ひっくり返すとき）
+function closeOpenPartsNow() {
+  for (const state of openPartState.values()) { state.progress = 0; state.target = 0; state.fade = null; state.viaFade = false; }
+  if (openPartsFadeLayer) openPartsFadeLayer.style.opacity = '';
+  openPartsPoseDirty = true;
+  if (openParts.status === 'ready') applyOpenPartPoses();
+  updateOpenPartButtons();
+}
+
+// 6 方向の保存の間だけ閉じた姿勢で描く（fn の後に今の開け閉めへ戻す）
+function withOpenPartsClosed(fn) {
+  if (openParts.status !== 'ready' || ![...openPartState.values()].some(state => state.progress > 0)) return fn();
+  openPartsForcedClosed = true;
+  applyOpenPartPoses();
+  try {
+    return fn();
+  } finally {
+    openPartsForcedClosed = false;
+    applyOpenPartPoses();
+  }
+}
+
+function openPartButtonLabel(part, parts) {
+  const {key, params} = openPartLabel(part, parts);
+  const name = t(key, params);
+  return part.doorStyle && part.doorStyle !== 'conventional'
+    ? t('open_parts.with_style', {name, style: t(`open_parts.style.${part.doorStyle}`)}) : name;
+}
+
+function updateOpenPartButtons() {
+  if (!openPartsList) return;
+  for (const button of openPartsList.querySelectorAll('button[data-open-part]')) {
+    const state = openPartState.get(button.dataset.openPart);
+    button.setAttribute('aria-pressed', state?.target === 1 ? 'true' : 'false');
+    // 閉じている部品で、閉じている必要がある部品が開いていれば押せなくして理由を出す（開いている部品は閉められる）
+    const part = openParts.parts.find(item => item.key === button.dataset.openPart);
+    // 開いている部品も、動く範囲が重なる部品が開いていれば閉められない（記録の版 17。MX-5 RF の屋根とトランク）
+    const blockers = !part ? [] : state?.target !== 1 ? openPartBlockedNow(part) : openPartCloseBlockedNow(part);
+    button.disabled = vehicleFlipped || blockers.length > 0;
+    if (blockers.length) {
+      button.dataset.blockedBy = blockers.map(other => other.key).join(' ');
+      button.title = t(state?.target === 1 ? 'open_parts.close_blocked_title' : 'open_parts.blocked_title',
+        {name: blockers.map(other => openPartButtonLabel(other, openParts.parts))
+        .join('・')});
+    } else if (button.dataset.blockedBy !== undefined) {
+      delete button.dataset.blockedBy;
+      button.title = button.dataset.baseTitle || '';
+    }
+  }
+  // 記録の準備中（後から届く。2026-12-12）は押せない
+  const pending = openParts.status === 'pending';
+  if (openPartsOpenAllButton) openPartsOpenAllButton.disabled = vehicleFlipped || pending;
+  if (openPartsCloseAllButton) openPartsCloseAllButton.disabled = vehicleFlipped || pending;
+}
+
+// 「車体・部品」の開け閉めの欄。開く部品が無い・記録が無い車では、欄を出さずに理由を出す。
+function updateOpenPartsControls() {
+  if (!openPartsControls || !openPartsList || !openPartsNote) return;
+  const parts = openParts.status === 'ready' && openPartBoundRoots.size ? openPartsWithButtons() : [];
+  const openAllParts = openParts.status === 'ready' && openPartBoundRoots.size
+    ? openPartsForOpenAll(openPartsWithMeshes()) : [];
+  let noteKey = '';
+  // 記録の準備中は、欄と「全部開ける」「全部閉める」を出して押せなくし、準備中と書く（届いたら作り直す）
+  const pending = openParts.status === 'pending';
+  if (pending) noteKey = 'open_parts.pending';
+  else if (openParts.status === 'unavailable') noteKey = 'open_parts.unavailable';
+  else if (openParts.status === 'none') noteKey = 'open_parts.none';
+  else if (openParts.status === 'ready' && openPartBoundRoots.size && !parts.length) noteKey = 'open_parts.no_meshes';
+  else if (parts.length && vehicleFlipped) noteKey = 'open_parts.flipped';
+  openPartsList.replaceChildren();
+  for (const part of parts) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.openPart = part.key;
+    button.textContent = openPartButtonLabel(part, parts);
+    button.dataset.openAction = part.openAction;
+    if (part.openAction === 'fade') {
+      button.title = t(part.hiddenWhenOpen ? 'open_parts.fade_hide_title' : 'open_parts.fade_title');
+    } else if (part.hiddenWhenOpen) {
+      button.title = t('open_parts.hidden_when_open_title');
+    }
+    button.dataset.baseTitle = button.title;
+    button.addEventListener('click', () => {
+      const state = openPartState.get(part.key);
+      setOpenPartTargets([part.key], state?.target !== 1);
+    });
+    openPartsList.append(button);
+  }
+  openPartsControls.classList.toggle('hidden', !pending && !parts.length && !openAllParts.length);
+  if (openPartsOpenAllButton) openPartsOpenAllButton.classList.toggle('hidden', !pending && !openAllParts.length);
+  // 全部開けるで開く部品が無い車は、全部閉めるも出さない（ゲームでも 3604 Jimco #179 Hammerhead には「すべて開ける」
+  // 「すべて閉める」が無い。利用者の確かめ。全部閉めるの範囲は全部開けると同じ。記録の版 14）
+  if (openPartsCloseAllButton) openPartsCloseAllButton.classList.toggle('hidden', !pending && !openAllParts.length);
+  openPartsNote.textContent = noteKey ? t(noteKey) : '';
+  openPartsNote.dataset.i18n = noteKey;
+  openPartsNote.title = noteKey === 'open_parts.unavailable' ? openParts.reason : '';
+  openPartsNote.classList.toggle('hidden', !noteKey);
+  updateOpenPartButtons();
+  updateBodyPartsEmptyNotice();
+}
+
+if (openPartsOpenAllButton) {
+  // 全部開ける：ゲームの全部開ける操作と同じく、explode の部品だけを曲線どおりに開ける（2616 ならドア・ボンネット・ウイング。
+  // トランクは入らない）。1 つずつの点しか無い部品（1477 のトランク・2487 の屋根）は、部品のボタンで開ける
+  openPartsOpenAllButton.addEventListener('click', () => setOpenPartTargets(
+    openPartsForOpenAll(openPartsWithMeshes()).map(part => part.key), true, 'all'));
+}
+if (openPartsCloseAllButton) {
+  // 全部閉める：ゲームの全部閉める（CarEvents:Implode）と同じ範囲だけ（記録の implode。2026-12-09）。暗転して外した屋根など
+  // 範囲の外の部品は、その部品のボタンでだけ閉じる。ひっくり返す・入れ替え・6 方向の保存の内部の閉じ方（closeOpenPartsNow・
+  // withOpenPartsClosed・別の車の読み直し）は、今までどおり全部を閉じる
+  openPartsCloseAllButton.addEventListener('click', () => setOpenPartTargets(
+    openPartsWithMeshes().filter(openPartInCloseAll).map(part => part.key), false, 'all'));
+}
+
+// ── 開く部品の模様の確かめ（2026-12-08。再発を防ぐための口。撮影の道具・試験が読む） ──
+// 開けると模様が消える・滑る誤りを機械で見つける。描く物は変えない（調べる間だけ開いた姿勢にして、元に戻す）。
+// (1) 部品ごとに「模様を描くメッシュ」（塗装・窓の材質で許可面がある、または模様の層を重ねた）の数を、閉じた姿勢と
+//     開いた姿勢で数える。意図して隠すメッシュ（確かめていない支柱・外す部品）は別に数え、それ以外で減ったら lost。
+// (2) 動くメッシュの頂点を、開いた姿勢の行列で動かし、シェーダーと同じ lo4OpenPartClosed[番号] で閉じた姿勢へ戻して、
+//     閉じた姿勢の位置との差（m）の最大を出す（番号の割り当て・逆行列の誤りを見つける）。頂点の属性の番号も比べる。
+// (3) 模様の UV（uv3）があり、塗る場所に結び付いた（結び付けの値が 0 でない）外装の部品なのに模様を描かないメッシュを
+//     数える（開け閉めに依らない。2616 のカーボンのドアの面の形）。
+function openPartMeshDrawsLivery(mesh, root) {
+  if (!mesh?.isMesh) return false;
+  // 描く組の根の visible は描く間だけ切り替わるので見ない（根の手前まで）
+  for (let node = mesh; node && node !== root; node = node.parent) if (node.visible === false) return false;
+  if (mesh.userData?.lo4fh6_livery_overlay_added === true) return true;
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  return materials.some(material => {
+    const uniforms = material?.uniforms || material?.userData?.lo4Uniforms;
+    const allowed = uniforms?.meshAllowedSlots?.value;
+    return Boolean(uniforms?.paintMap) && Boolean(allowed) && Array.from(allowed).some(value => Number(value) > 0);
+  });
+}
+
+// 部品の色の記録（原本の材質のシェーダーの種類・ステッカーを重ねる印）
+function openPartTrimRecord(mesh) {
+  const sha = String(mesh?.userData?.lo4fh6_original_material_sha256
+    || mesh?.geometry?.userData?.lo4fh6_original_material_sha256 || '').toLowerCase();
+  const group = renderContract?.body_trim_colors?.groups?.[sha];
+  return {sha: sha.slice(0, 12), shaderFamily: String(group?.shader_family || ''), maskedLivery: group?.masked_livery === true,
+    userLivery: typeof group?.user_livery === 'boolean' ? group.user_livery : null, alphaMode: String(group?.alpha_mode || ''),
+    explicitNonPaintName: isExplicitNonPaintMaterialName(mesh), nonPaintShader: isOriginalNonPaintShaderMaterial(mesh),
+    declaredRole: String(mesh?.userData?.lo4_role || ''), guarded: String(mesh?.userData?.lo4fh6_source_nonpaint_trim_guarded || ''),
+    accessory: String(mesh?.userData?.lo4fh6_source_accessory_compare || ''), carbonTrim: sourcePaintRoleCarbonTrim(mesh),
+    explicitNonPaintIdentity: isExplicitNonPaintIdentity(meshOwnIdentity(mesh)),
+    groupState: String(paintGroupRecordForMesh(mesh)?.state || ''),
+    groupFinish: String(paintGroupRecordForMesh(mesh)?.finish?.finish_material_name || '')};
+}
+
+function openPartsLiveryAudit() {
+  const result = {status: openParts.status, parts: [], maxClosedError: 0, attributeMismatches: 0,
+    liverylessBodyMeshes: [], overlaidBodyMeshes: [], ownIdentityRecovered: [], checkedVertices: 0, hiddenDrawingMeshes: []};
+  if (openParts.status !== 'ready' || !openPartMeshes.length) return result;
+  const savedState = new Map([...openPartState].map(([key, state]) => [key, {...state}]));
+  const count = () => {
+    const rows = new Map();
+    for (const item of openPartMeshes) {
+      const row = rows.get(item.part.key) || {drawing: 0, intendedHidden: 0};
+      if (openPartMeshDrawsLivery(item.mesh, item.root)) row.drawing += 1;
+      else if (item.mesh.userData.lo4OpenHidden === true) row.intendedHidden += 1;
+      rows.set(item.part.key, row);
+    }
+    return rows;
+  };
+  const setAll = progress => {
+    for (const part of openParts.parts) openPartState.set(part.key, {progress, target: progress});
+    applyOpenPartPoses();
+    for (const root of openPartBoundRoots) root.updateMatrixWorld(true);
+  };
+  const closedWorld = new Map();
+  const point = new THREE.Vector3();
+  try {
+    setAll(0);
+    const closed = count();
+    // 閉じた姿で模様を描くメッシュ（開けると隠れるかを下で見る。2026-12-09）
+    const drawingClosed = new Set(openPartMeshes.filter(item => openPartMeshDrawsLivery(item.mesh, item.root)));
+    // 閉じた姿勢の頂点（メッシュごとに最大 64 点）
+    for (const item of openPartMeshes) {
+      const position = item.mesh.geometry?.attributes?.position;
+      if (!position || item.hiddenWhenOpen || !item.slot) continue;
+      const step = Math.max(1, Math.floor(position.count / 64));
+      const rows = [];
+      for (let index = 0; index < position.count; index += step) {
+        rows.push([index, point.fromBufferAttribute(position, index).applyMatrix4(item.mesh.matrixWorld).clone()]);
+      }
+      closedWorld.set(item, rows);
+      const attribute = item.mesh.geometry.attributes.lo4OpenPart;
+      if (!attribute || attribute.getX(0) !== item.slot) result.attributeMismatches += 1;
+    }
+    setAll(1);
+    const open = count();
+    // (4) 開けると主な面が消える物（2026-12-09。2290 918 Spyder のウイングの板）：閉じた姿で模様を描き、開いた姿で隠れるメッシュの
+    // うち、開ききったら隠す部品（暗転して外す・遠くへ飛ぶ）でない物
+    for (const item of drawingClosed) {
+      if (item.mesh.userData.lo4OpenHidden !== true || item.layers.some(layer => layer.hiddenWhenFullyOpen)) continue;
+      result.hiddenDrawingMeshes.push({part: item.part.key, bone: item.bone.name,
+        name: String(item.mesh.name || '').slice(0, 80)});
+    }
+    for (const [item, rows] of closedWorld) {
+      const back = OPEN_PART_CLOSED_UNIFORM.value[item.slot];
+      const position = item.mesh.geometry.attributes.position;
+      for (const [index, before] of rows) {
+        const recovered = point.fromBufferAttribute(position, index).applyMatrix4(item.mesh.matrixWorld).applyMatrix4(back);
+        result.maxClosedError = Math.max(result.maxClosedError, recovered.distanceTo(before));
+        result.checkedVertices += 1;
+      }
+    }
+    for (const part of openParts.parts) {
+      const before = closed.get(part.key);
+      if (!before) continue;
+      const after = open.get(part.key) || {drawing: 0, intendedHidden: 0};
+      result.parts.push({key: part.key, motion: part.motion, closedDrawing: before.drawing,
+        openDrawing: after.drawing, intendedHidden: after.intendedHidden,
+        lost: Math.max(0, before.drawing - after.drawing - after.intendedHidden)});
+    }
+  } finally {
+    openPartState.clear();
+    for (const [key, state] of savedState) openPartState.set(key, state);
+    applyOpenPartPoses();
+    requestRender();
+  }
+  // (3) 外装の部品で模様を描かないメッシュ（模様の UV と塗る場所の結び付けがある物）。あわせて、入れ物の ModelBin の名前でなく
+  // メッシュ自身の名前で判定したことで塗装に上がったメッシュ（ownIdentityRecovered）を数える
+  const physical = variantRoots.get('physical') || model;
+  physical?.traverse(mesh => {
+    if (mesh.isMesh && mesh.userData?.lo4_role_recovery === 'trim_uv3_body'
+        && isExplicitNonPaintIdentity(meshIdentity(mesh))) {
+      result.ownIdentityRecovered.push({name: String(mesh.name || '').slice(0, 80),
+        material: meshMaterialNameLower(mesh).slice(0, 60), bone: openPartMeshBoneName(mesh, physical)});
+    }
+  });
+  physical?.traverse(mesh => {
+    if (!mesh.isMesh || !mesh.geometry?.getAttribute('uv3') || !hasPaintGroupBinding(mesh)) return;
+    if (meshCategory(mesh) === 'hidden') return;
+    for (let node = mesh; node && node !== physical; node = node.parent) if (node.visible === false) return;
+    const identity = meshIdentity(mesh);
+    if (!exteriorLiveryIdentity(mesh)) return;
+    if (openPartMeshDrawsLivery(mesh, physical)) {
+      if (mesh.userData.lo4fh6_livery_overlay_added === true) {
+        result.overlaidBodyMeshes.push({name: String(mesh.name || '').slice(0, 80),
+          material: meshMaterialNameLower(mesh).slice(0, 60), ...openPartTrimRecord(mesh),
+          // 2026-12-08 の決まり（名前で役割の補完に入らなかった部品を、原本の材質の印で重ねる）で増えた物
+          byShaderFlag: mesh.userData?.lo4fh6_role_recovery_blocked !== 'original-nonpaint-shader'});
+      }
+      return;
+    }
+    result.liverylessBodyMeshes.push({
+      name: String(mesh.name || '').slice(0, 80), material: meshMaterialNameLower(mesh).slice(0, 60),
+      bone: openPartMeshBoneName(mesh, physical), category: meshCategory(mesh),
+      blocked: mesh.userData.lo4fh6_role_recovery_blocked || '', noLiveryCarbon: mesh.userData.lo4fh6_no_livery_carbon_trim === true,
+      overlay: maskedLiveryOverlayMesh(mesh), ...openPartTrimRecord(mesh)});
+  });
+  return result;
+}
+window.__lo4fh6OpenPartsLiveryAudit = openPartsLiveryAudit;
+
+// 撮影の道具・試験が読む値
+window.__lo4fh6OpenPartsProbe = () => ({
+  status: openParts.status,
+  reason: openParts.reason,
+  flipped: vehicleFlipped,
+  slots: openPartSlots.size,
+  roots: openPartBoundRoots.size,
+  parts: openParts.parts.map(part => ({
+    key: part.key, event: part.event, motion: part.motion, doorStyle: part.doorStyle, use: part.use,
+    openAction: part.openAction, explode: part.explode, hiddenWhenOpenRecord: part.hiddenWhenOpen,
+    fading: Boolean(openPartState.get(part.key)?.fade), button: openPartHasButton(part),
+    progress: openPartState.get(part.key)?.progress || 0, target: openPartState.get(part.key)?.target || 0,
+    // メッシュの数は、重ねる動きの層にこの部品がある物も数える（2026-12-09）
+    meshes: openPartMeshes.filter(item => item.layers.some(layer => layer.part === part)).length,
+    hiddenWhenOpen: openPartMeshes.filter(item => item.layers.some(layer => layer.part === part
+      && layer.hiddenWhenOpen)).length,
+    hiddenWhenFullyOpen: openPartMeshes.filter(item => item.part === part && item.hiddenWhenFullyOpen).length,
+    hiddenNow: openPartMeshes.filter(item => item.layers.some(layer => layer.part === part)
+      && item.mesh.userData.lo4OpenHidden === true).length,
+    // 2 つ以上の部品の動きを重ねるメッシュ
+    stacked: openPartMeshes.filter(item => item.layers.length > 1 && item.layers.some(layer => layer.part === part)).length,
+    // 支柱の確かめ（記録の版 8）で動かす骨に載るメッシュ
+    aimMeshes: openPartMeshes.filter(item => item.layers.some(layer => layer.part === part
+      && layer.bone.confirmedBy === 'aim')).length,
+    // 両端の付け先から解いた骨（記録の版 13）で動かす骨に載るメッシュ
+    linkageMeshes: openPartMeshes.filter(item => item.layers.some(layer => layer.part === part
+      && layer.bone.confirmedBy === 'linkage')).length,
+    label: openPartButtonLabel(part, openParts.parts),
+  })),
+});
+
+// 撮影の道具・試験が、部品を途中の進みで止めて撮るための口（2026-12-09。開け途中の支柱・陰を確かめる）。
+// progressByKey：{部品の key: 0〜1}。描く物の作りは変えず、ボタンと同じ進みの値だけを置く（動かさずにその姿勢で止める）
+window.__lo4fh6OpenPartsPose = progressByKey => {
+  if (openParts.status !== 'ready' || vehicleFlipped || !progressByKey || typeof progressByKey !== 'object') {
+    return window.__lo4fh6OpenPartsProbe();
+  }
+  for (const [key, value] of Object.entries(progressByKey)) {
+    const part = openParts.parts.find(item => item.key === key);
+    const progress = Math.min(1, Math.max(0, Number(value) || 0));
+    if (!part) continue;
+    openPartState.set(key, {progress, target: progress, fade: null, viaFade: false});
+  }
+  openPartsPoseDirty = true;
+  applyOpenPartPoses();
+  updateOpenPartButtons();
+  requestRender();
+  return window.__lo4fh6OpenPartsProbe();
 };
 
 // 4 輪の中心の真ん中（x, z）。無ければ車の箱の真ん中。
@@ -1793,11 +3158,19 @@ function updateCarGroundExtras(bounds) {
     uniforms.lo4Pos.value[index].set(px * CAR_LIGHTS_SCENE_X, py, pz);
     uniforms.lo4Dir.value[index].set(dx * CAR_LIGHTS_SCENE_X, dy, dz).normalize();
     uniforms.lo4Color.value[index].set(...row.color.map(Number)).multiplyScalar(Number(row.intensity) * CAR_LIGHT_POOL_SCALE);
+    row.lo4BaseColor = uniforms.lo4Color.value[index].clone();
     const half = THREE.MathUtils.degToRad(Math.min(Number(row.cone_deg), 178) / 2);
     uniforms.lo4Shape.value[index].set(Number(row.range), Math.cos(half), Math.cos(half * 0.55));
+    uniforms.lo4Warm.value[index] = CAR_LIGHT_PROJECTION_WARM[String(row.projection || '')] ?? 1.0;
   });
   carLightPool.position.set(center.x, floor.position.y + 0.002, center.y);
   carLightPool.visible = carLightPoolSources.length > 0;
+  {
+    const box = displayedVehicleBounds(bounds);
+    const length = box && !box.isEmpty() ? box.getSize(new THREE.Vector3()).z : 0;
+    uniforms.lo4CarLength.value = length > 1 && length < 30 ? length : 4.0;
+  }
+  updateCarLampGlows(valid ? data.glows : []);
   viewerEvent('car-lights', String(carLightPoolSources.length), {
     floorY: floor.position.y, center: center.toArray(), lamps: carLampMeshCenters(),
     sources: carLightPoolSources.map((row, index) => uniforms.lo4Pos.value[index].toArray().map(v => Math.round(v * 1000) / 1000)),
@@ -1822,6 +3195,9 @@ function applyEnvironmentPresentation() {
   const look = sceneLightingLook();
   renderer.toneMappingExposure = lo4ToneMappingExposureFor(homeSoft ? look.exposure : 1.12);
   scene.background.setHex(homeSoft ? look.background : 0x090b0e);
+  // 照明の色（2026-12-09）。背景は壁と同じ色を掛ける。標準では何もしない
+  const tint = lightColorLook();
+  if (tint) scene.background.multiply(lightColorTint(tint.envSide, tint));
   floor.material.color.setHex(homeSoft ? look.floor.color : 0x11161a);
   floor.material.roughness = homeSoft ? look.floor.roughness : 0.86;
   floor.material.metalness = homeSoft ? look.floor.metalness : 0.05;
@@ -1836,11 +3212,24 @@ function applyEnvironmentPresentation() {
   }
   applyLiveryColorGrade();
   applyGlassOpacityProfile();
+  applyGarageWalls();
 }
 
 let model = null;
 let homeCamera = camera.position.clone();
 let homeTarget = controls.target.clone();
+// 運転席からの視点（2026-12-07。関数は resetView の後）
+const driverViewButtons = [...document.querySelectorAll('[data-driver-view]')];
+const driverZoomButton = document.querySelector('#driver-view-zoom');
+const EXTERIOR_CAMERA_FOV = camera.fov;
+// 回転の中心を目の少し先に置く距離（メートル）。0 にはできない（OrbitControls が向きを決められない）
+const DRIVER_VIEW_TARGET_DISTANCE = 0.05;
+// 入っている間だけの状態：{direction, zoomed, eyes}。外の視点のときは null
+let driverViewState = null;
+// 今の車で求めた目の位置（driverEyePosition の結果）。車・部品が替わったら作り直す
+let driverViewEstimate = null;
+let driverViewEstimateModel = null;
+let driverViewEstimateVersion = -1;
 let paintMaterials = [];
 let glassMaterials = [];
 let renderContract = null;
@@ -1983,6 +3372,7 @@ function changeDemoTextPrivacy() {
 }
 // 保存する画像（現在視点・6方向）の下の帯に書く、ペイントの情報（2026-11-21）。タイトルはペイントから読んだ物を先に使い、
 // 作成者とアップロード日は Organizer から届いた物を使う。「タイトル・作成者を隠す」がオンのときは、どちらも伏せる。
+// アップロード日は Organizer から DD/MM/YYYY で届く。今の言語の日付の形に書き直す（読めない形はそのまま。2026-12-09）。
 function captureCaptionFields(capturedAt) {
   const organizer = currentManifest?.capture_caption || {};
   const titleText = String(currentManifest?.livery?.title || organizer.title || organizer.vehicle_name || '').trim();
@@ -1990,8 +3380,8 @@ function captureCaptionFields(capturedAt) {
   return {
     title: titleText ? maskedDemoText(titleText, demoHideTitle.checked, t('demo.title_redacted')) : '',
     creator: creatorText ? maskedDemoText(creatorText, demoHideTitle.checked, t('demo.creator_redacted')) : '',
-    uploadDate: String(organizer.upload_date || '').trim(),
-    capturedAt: formatCaptureTime(capturedAt),
+    uploadDate: formatDisplayDateText(String(organizer.upload_date || '').trim(), getLanguage()),
+    capturedAt: formatCaptureTime(capturedAt, getLanguage()),
   };
 }
 function withCaptureCaption(image, capturedAt) {
@@ -2164,13 +3554,32 @@ function finishMaterialRow(code) {
   return row && !row.error && row.viewer_candidate ? row : null;
 }
 
+// メーカー指定色の塗装の部品の、項目の材質の行（2026-12-07。Python の仕上げの表の "maker:材質名" の行）。
+// 項目の材質が車体の地の塗装と同じ（先頭の項目の Body・Hood 等で、色も同じ）なら null（地の塗装のまま描く）。
+function manufacturerSlotMaterialRow(sourceFinish) {
+  if (!sourceFinish || !Number.isInteger(sourceFinish.manufacturer_selector_raw)) return null;
+  const key = String(sourceFinish.manufacturer_material_key || '');
+  const row = key.startsWith('maker:') ? renderContract?.finish_materials?.finishes?.[key] : null;
+  if (!row || row.error || !row.viewer_candidate) return null;
+  const sameAsBase = sourceFinishIsManufacturerBasePaint(sourceFinish)
+    && String(row.material_name || '').toLowerCase() === String(assetRoutingBasePaint()?.material_name || '').toLowerCase();
+  return sameAsBase ? null : row;
+}
+
+// 部品の記録の仕上げの行：仕上げの番号の行、無ければメーカー指定色の項目の材質の行（2026-12-07）。
+function sourceFinishMaterialRow(sourceFinish) {
+  return sourceFinish ? (finishMaterialRow(sourceFinish.finish_code_raw) || manufacturerSlotMaterialRow(sourceFinish)) : null;
+}
+
 // 部品の記録の仕上げ（sourceFinish）を、車体の地の塗装（base_paint_material）と同じ形にする（2026-11-29）。
 // ボンネット・ウイング・Body_Secondary 等の記録の仕上げが車体と違うとき、その仕上げ自体の光沢・金属度・上塗り・ラメ・
 // 2 色で描く（ミラーの group.viewer_candidate と同じ決め方）。表に仕上げが無ければ null（今までどおり）。
+// メーカー指定色の部品は、その塗る場所の項目の材質（カーボン・艶消し・工場出荷色等）で描く（2026-12-07）。
 function sourceFinishPartPaint(sourceFinish) {
-  const row = sourceFinish ? finishMaterialRow(sourceFinish.finish_code_raw) : null;
+  const row = sourceFinishMaterialRow(sourceFinish);
   if (!row) return null;
   return {
+    manufacturer_slot: !finishMaterialRow(sourceFinish.finish_code_raw),
     finish_id: Number(sourceFinish.finish_code_raw),
     material_name: row.material_name,
     shader_family: row.shader_family,
@@ -2185,12 +3594,13 @@ function sourceFinishPartPaint(sourceFinish) {
 // それ以外は車体の地の塗装の仕上げ。凹凸（normal）は部品ごとの仕上げだけ（車体の地の塗装の凹凸は今までどおり
 // base_paint_material.detail_normal）。画像が無い・読めなければ使わない（今までどおり単色）。
 function finishLookForMaterial(profile, kind, sourceFinish, sourceBoundPaint, partPaint) {
-  const look = {map: null, rmao: null, normal: null, normalScale: 1.0, roughnessShift: 0.0, selfColored: false};
+  const look = {map: null, rmao: null, normal: null, normalScale: 1.0, roughnessShift: 0.0, selfColored: false,
+    weave: null, weaveStrength: 0.0};
   if (profile !== 'asset_routing' || kind !== 'body') return look;
   const partFinish = Boolean(sourceBoundPaint || partPaint);
   const code = partFinish ? sourceFinish.finish_code_raw
     : (sourceFinishDiffersFromBasePaint(sourceFinish) ? null : assetRoutingBasePaint()?.finish_id);
-  const row = finishMaterialRow(code);
+  const row = partFinish ? sourceFinishMaterialRow(sourceFinish) : finishMaterialRow(code);
   if (!row) return look;
   const pattern = finishTextureView(row.pattern);
   const rmao = finishTextureView(row.rmao);
@@ -2200,6 +3610,9 @@ function finishLookForMaterial(profile, kind, sourceFinish, sourceBoundPaint, pa
   const shift = Number(row.game_material_parameters?.roughness_shift);
   look.roughnessShift = Number.isFinite(shift) ? shift : 0.0;
   if (partFinish) {
+    // カーボンの糸の向きのマスク（法線と同じ UV・繰り返し。2026-12-07）
+    look.weave = row.weave ? finishTextureView(row.weave) : null;
+    look.weaveStrength = Number(row.weave?.anisotropy) || 0.0;
     look.normal = finishTextureView(row.normal);
     const intensity = Number(row.normal?.intensity);
     if (look.normal && Number.isFinite(intensity)) look.normalScale = Math.max(0.0, Math.min(4.0, intensity));
@@ -2221,7 +3634,7 @@ function orangePeelLookForMaterial(profile, kind, sourceFinish, sourceBoundPaint
   const partFinish = Boolean(sourceBoundPaint || partPaint);
   const code = partFinish ? sourceFinish.finish_code_raw
     : (sourceFinishDiffersFromBasePaint(sourceFinish) ? null : assetRoutingBasePaint()?.finish_id);
-  const entry = finishMaterialRow(code)?.orange_peel;
+  const entry = (partFinish ? sourceFinishMaterialRow(sourceFinish) : finishMaterialRow(code))?.orange_peel;
   const strength = Number(entry?.strength);
   const map = entry && Number.isFinite(strength) && strength > 0 ? finishTextureView(entry) : null;
   if (!map) return look;
@@ -2265,7 +3678,7 @@ async function preloadFinishTextures() {
   const finishes = renderContract?.finish_materials?.finishes || {};
   const wanted = new Map();
   for (const row of Object.values(finishes)) {
-    for (const [key, color] of [['pattern', true], ['rmao', false], ['normal', false], ['orange_peel', false]]) {
+    for (const [key, color] of [['pattern', true], ['rmao', false], ['normal', false], ['orange_peel', false], ['weave', false]]) {
       const entry = row?.[key];
       const file = String(entry?.file || '');
       if (file.endsWith('.swatch') && entry.swatch && !finishTextures.has(file)) wanted.set(file, [entry.swatch, color]);
@@ -2415,8 +3828,31 @@ function basePaintFlakeLayer(basePaint = assetRoutingBasePaint()) {
   const fraction = Math.max(0.0, Math.min(1.0, Math.min(1.0, coverage) * FLAKE_FRACTION_PER_COVERAGE));
   if (fraction <= 0.0 || glitter <= 0.0) return null;
   const tint = Math.max(0.0, Math.min(0.9, Math.min(1.0, coverage) * Math.min(1.0, glitter) * FLAKE_TINT_PER_COVERAGE));
+  const aniso = flakeAnisoGlitter(family, params, roughness);
   return {color: colors.color, flopColor: colors.flopColor, flopPower: colors.flopPower,
-    fraction, strength: glitter * FLAKE_STRENGTH, roughness, tint, hex: colors.hex};
+    fraction, strength: glitter * FLAKE_STRENGTH, roughness, tint, hex: colors.hex,
+    anisoAmount: aniso ? aniso.amount : 0.0, anisoGate: aniso ? aniso.gate : 0.0, anisoGain: aniso ? glitter : 0.0};
+}
+
+// ラメの粒の向きで直接の光を映す（2026-12-06）。原本のシェーダーの DXIL（car_automotive_paint_user・car_glitter_paint_user の
+// CarLightScenario）では、粒の法線の傾き（1−N·粒）を量で割った値 s（0〜1）だけ、直接の光の映り込みの法線を粒の向きへ
+// 曲げる（法線＝粒の向き×s＋N×√(1−s²)）。遠くでは距離で 0 へ弱まる（ページでは粒が画素より小さいと弱める）。
+//   car_automotive_paint_user：AnisoGlitterBool が真のときだけ。量は 0.6（1.6667 を掛ける形）、さらに粗さが 0.4 以下で 1・
+//     0.7 で 0 の係数と 0.99 を掛ける。真の材質は MetallicPaint・HighFlake・LowFlake（ツートンは偽）。
+//   car_glitter_paint_user：切り替えなしで常に。量は材質の AnisoAmount_floatVal、係数は 0.995。
+// 値の無い古い目録・ほかの系統は null（今までどおり、直接の光の粒は描かない）。
+const AUTOMOTIVE_ANISO_GLITTER_AMOUNT = 0.6;
+function flakeAnisoGlitter(family, params, roughness) {
+  if (family === 'car_automotive_paint_user') {
+    if (params.aniso_glitter !== true) return null;
+    const gate = Math.max(0.0, Math.min(1.0, (0.7 - roughness) / 0.3)) * 0.99;
+    return gate > 0.0 ? {amount: AUTOMOTIVE_ANISO_GLITTER_AMOUNT, gate} : null;
+  }
+  if (family === 'car_glitter_paint_user') {
+    const amount = Number(params.aniso_amount);
+    return Number.isFinite(amount) && amount > 0.0 ? {amount: Math.max(0.01, Math.min(4.0, amount)), gate: 0.995} : null;
+  }
+  return null;
 }
 
 // ラメの色と、見る角度で移る先の色（2026-11-29）。原本のシェーダー car_automotive_paint_user の DXIL の式：
@@ -2483,6 +3919,18 @@ function basePaintFactoryMetalLayer(basePaint = assetRoutingBasePaint()) {
 // 金属の車体の塗装の明るさの下限（地の色に掛ける環境光の倍率）。
 const METAL_AMBIENT_FLOOR = 0.25;
 
+// 地の塗装のシェーダーが上塗り（クリア）の層を持たないか（2026-12-06）。原本の car_standard_user（AluminumBrushed・
+// AluminumPolished などの金属の仕上げ）・car_standard は、ShaderBin に ClearCoat の引数が無く、DXIL でも映り込みの
+// 立方体の画像を同じ向きで 2 回引くだけ（car_automotive_paint にある上塗りの層の別の向きの 3 回目が無い。2026-12-06 の
+// Xbox の色の調べ）。金属の映り込みは
+// 地の色（金属度 1 なら塗装の色）だけで、白い上塗りの映り込みは重ならない。ステッカーの所も上塗りは無い（金属度は
+// 原本どおり 0 のまま。11-28 の試しのようにステッカーを金属にはしない＝白いステッカーは白いまま）。
+// 研究の上塗りの確かめ（asset_routing_clearcoat）等の診断の表示は今までどおり。
+function basePaintHasNoClearcoatLayer(basePaint, profile) {
+  if (profile !== 'asset_routing') return false;
+  return ['car_standard', 'car_standard_user'].includes(String(basePaint?.shader_family || '').toLowerCase());
+}
+
 // 2 色の仕上げ（ツートン：UserColorFlopSwitch1/2Bool、MaterialBin の GlancingFlopColor が 2 色目）。
 // 原本のシェーダー（car_automotive_paint(_user) の DXIL、2026-11-29 に逆アセンブルで確認）の式：
 //   色＝mix(2 色目, 地の色, pow(smoothstep(0, 1, saturate(N·V)), GlancingFlopPower))
@@ -2497,13 +3945,29 @@ function basePaintFlopLayer(basePaint = assetRoutingBasePaint()) {
   const chameleon = basePaintChameleonFlopLayer(basePaint);
   if (chameleon) return chameleon;
   const params = basePaint?.game_material_parameters || {};
+  const secondaryHex = String(basePaint?.secondary_color_rgba_hex || '');
+  const secondaryUsable = /^#[0-9a-fA-F]{8}$/.test(secondaryHex) && secondaryHex.slice(-2).toLowerCase() !== '00';
+  // 原本の式（car_automotive_paint_user の DXIL、2026-11-29 の調べ）：角度で変わるかは ColorFlopSwitchBool だけで決まり、
+  // 2 色目は UserColorFlopSwitch2 が真なら第 2 色（S）、偽なら材質の GlancingFlopColor（2026-12-06 に合わせた。以前は
+  // 切り替えのどちらかが真のときだけ変え、2 色目をいつも S にしていた。ツートン 3 材質は 4 つとも真なので結果は同じ）。
+  if (params.color_flop_switch === true) {
+    if (params.user_color_flop_switch2 === true) {
+      if (!secondaryUsable) return null;
+      return {color: new THREE.Color(secondaryHex.slice(0, 7)), strength: FLOP_STRENGTH, power: materialFlopPower(params),
+        hex: secondaryHex};
+    }
+    const rgb = params.glancing_flop_color;
+    if (!Array.isArray(rgb) || rgb.length < 3 || !rgb.slice(0, 3).every(value => Number.isFinite(Number(value)))) return null;
+    const color = new THREE.Color(Number(rgb[0]), Number(rgb[1]), Number(rgb[2]));
+    return {color, strength: FLOP_STRENGTH, power: materialFlopPower(params), hex: '#' + color.getHexString() + 'ff'};
+  }
+  if (params.color_flop_switch === false) return null;
+  // ColorFlopSwitchBool の値が無い古い目録は今までどおり（切り替えのどちらかが真、または名前がツートンなら S へ）。
   const flop = params.user_color_flop_switch1 === true || params.user_color_flop_switch2 === true
     || (params.user_color_flop_switch1 === undefined && /^twotone/i.test(String(basePaint?.material_name || '')));
-  // 原本では ColorFlopSwitchBool が偽なら角度で色が変わらない（値が無い古い目録は今までどおり）。
-  if (!flop || params.color_flop_switch === false) return null;
-  const hex = String(basePaint?.secondary_color_rgba_hex || '');
-  if (!/^#[0-9a-fA-F]{8}$/.test(hex) || hex.slice(-2).toLowerCase() === '00') return null;
-  return {color: new THREE.Color(hex.slice(0, 7)), strength: FLOP_STRENGTH, power: materialFlopPower(params), hex};
+  if (!flop || !secondaryUsable) return null;
+  return {color: new THREE.Color(secondaryHex.slice(0, 7)), strength: FLOP_STRENGTH, power: materialFlopPower(params),
+    hex: secondaryHex};
 }
 
 // カメレオン塗装（2026-11-29）。メーカーの塗装（car_automotive_paint。CascadeIndigoChameleon・Midnight Purple 等）は、
@@ -2888,9 +4352,15 @@ function switchAppearanceOption(key, enabled) {
 function saveViewerReloadState() {
   try {
     window.sessionStorage.setItem('lo4fh6-viewer-reload-state-v1', JSON.stringify({
-      camera: camera.position.toArray(),
-      target: controls.target.toArray(),
+      // 読み直した後の車が同じときだけ使う（2026-12-09。ペイント無しの欄から開き直すと、Python が差し替えでなく
+      // ページの読み直しで開くことがある。別の車を開いたときに、前の車の視点を使わない）
+      car_id: currentCarId(),
+      // 運転席の視点のときは、外の初めの位置を残す（読み直した後は外の画角に戻るため）
+      camera: (driverViewState ? homeCamera : camera.position).toArray(),
+      target: (driverViewState ? homeTarget : controls.target).toArray(),
       section: activeSectionFilter,
+      // 車体をひっくり返した状態（2026-12-07。同じページの読み直しだけで引き継ぐ）
+      flipped: vehicleFlipped,
     }));
   } catch (_error) {
     // sessionStorageが利用できなくても再読込機能は維持する。
@@ -3483,6 +4953,13 @@ function renderDifferenceComparison(primaryMode, secondaryMode, target = null, h
 }
 
 function renderSelectedModeCore(timestamp, target = null) {
+  carLampGlows.visible = carLampGlowsShown();  // 灯の光の輪（2026-12-09）。ライトの入・切・照明の色で決める
+  // リトラクタブルのライトを開け閉めしたら、無色のレンズの光り（開き具合を掛ける）を掛け直す（2026-12-10）
+  const headOpen = headLampOpenFactor();
+  if (headOpen !== lastHeadLampOpenFactor) {
+    lastHeadLampOpenFactor = headOpen;
+    applyLampLights(lampLightsOn);
+  }
   const mode = effectiveCompareMode();
   const partner = comparePartner(materialMode);
   if (mode === 'split' && partner) {
@@ -3550,9 +5027,21 @@ function renderDemoProtected(timestamp) {
 function meshIdentity(mesh) {
   return `${mesh.name || ''} ${mesh.material?.name || ''}`.toLowerCase();
 }
+// メッシュ自身の名前と材質名（ノードの名前は「入れ物の ModelBin__メッシュ」。2026-12-08）。入れ物の名前の語で、中の
+// 別の部品まで決めないために使う（2616 Lamborghini Centenario のドアの外の面 doorLF_a_LODS0 は doorBadgeLF_a.modelbin の
+// 中にあり、入れ物の名前の badge で「塗装でない部品」と見なされ、ドアの塗装と模様が描かれなかった）。
+function meshOwnIdentity(mesh) {
+  const name = String(mesh?.name || '');
+  const own = name.includes('__') ? name.slice(name.indexOf('__') + 2) : name;
+  return `${own} ${mesh?.material?.name || ''}`.toLowerCase();
+}
 function normalizedSourceEntry(value) {
   return String(value || '').replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
 }
+
+// ボディキットが外した標準の部品（場面の根 → [親, 部品] の並び）。その場でキットを替えるとき（changeBodyKit）に戻す
+// （2026-12-08）。userData に入れると、場面の複製（clone）で JSON にされるので別に持つ。
+const bodyKitRemovedMeshes = new WeakMap();
 
 function removeBodyKitReplacedMeshes(root, removedEntries) {
   const removed = new Set((Array.isArray(removedEntries) ? removedEntries : []).map(normalizedSourceEntry));
@@ -3563,8 +5052,21 @@ function removeBodyKitReplacedMeshes(root, removedEntries) {
     const sourceEntry = normalizedSourceEntry(child.userData?.lo4_source_entry);
     if (sourceEntry && removed.has(sourceEntry)) targets.push(child);
   });
-  for (const child of targets) child.parent?.remove(child);
+  const remembered = bodyKitRemovedMeshes.get(root) || [];
+  for (const child of targets) {
+    if (child.parent) remembered.push([child.parent, child]);
+    child.parent?.remove(child);
+  }
+  bodyKitRemovedMeshes.set(root, remembered);
   return targets.length;
+}
+
+// 前のボディキットが外した標準の部品を、元の親へ戻す（戻した数）
+function restoreBodyKitReplacedMeshes(root) {
+  const remembered = bodyKitRemovedMeshes.get(root) || [];
+  bodyKitRemovedMeshes.delete(root);
+  for (const [parent, child] of remembered) parent.add(child);
+  return remembered.length;
 }
 
 
@@ -3641,15 +5143,38 @@ function hasOriginalNonPaintShader(mesh) {
 // 前バンパー・トランクのカーボン。以前はステッカーが描かれなかった）。
 // 塗る場所に結び付いていない部品（結び付けの値が 0）には重ねない（Car 4231 のカナード・スプリッターは結び付けが無く、
 // 重ねるとペイントの地の色で白く覆われた。ゲームでは暗いカーボンのまま）。
+//
+// 2026-12-08：名前の判定（樹脂・めっき等の材質名、入れ物・部品の名前の vent 等）で役割の補完に入らなかった外装の部品も、
+// 原本の材質のシェーダーの印でゲームが模様を描く物なら重ねる（模様が消える不具合を無くす）。印は、カーボン
+// （car_carbonfiber）は MaskedLiveryBool（記録の masked_livery）、塗装（car_automotive_paint 等）は UserLiverySwitchBool
+// （記録の user_livery。部品の色の記録の版 r15）。手持ちのペイントのある全車種の調べで、Car 3311・4264（FXX K）のドア・
+// ボンネット、3860・4160 のバンパー、2616・2910 のカーボンの通気口など 19 メッシュが当たった（材質名は plastic 等でも、
+// シェーダーは塗装で印が真）。印が偽・印の無いシェーダー（car_standard 等）の部品には重ねない。
 function maskedLiveryOverlayMesh(mesh) {
-  if (mesh?.userData?.lo4fh6_role_recovery_blocked !== 'original-nonpaint-shader') return false;
   if (!hasPaintGroupBinding(mesh)) return false;
   if (!mesh.geometry?.getAttribute('uv3')) return false;
-  const proof = renderContract?.body_trim_colors;
-  if (proof?.schema !== 'lo4fh6.body-trim-original-color.v1' || !proof.groups) return false;
-  const sha = String(mesh.userData?.lo4fh6_original_material_sha256
-    || mesh.geometry?.userData?.lo4fh6_original_material_sha256 || '').toLowerCase();
-  return /^[0-9a-f]{64}$/.test(sha) && proof.groups[sha]?.masked_livery === true;
+  const record = sourceTrimRecordForMesh(mesh);
+  if (!record) return false;
+  if (mesh?.userData?.lo4fh6_role_recovery_blocked === 'original-nonpaint-shader') return record.masked_livery === true;
+  if (!exteriorLiveryIdentity(mesh)) return false;
+  // 半透明の材質（記録の alpha_mode が blend）には重ねない。切り抜きの材質（cutout。網の grille 等）は、重ねる層にも
+  // 下の材質の切り抜きの画像を渡して穴を抜く（liveryOverlayMaterial の baseMaterial）。2026-12-09：利用者のゲームの画像で、
+  // 3860 S-Cargo の前のハニカムの網（grille_001、穴の開いた板）とその奥の板（plastic_mgl）に、車体と同じ白の模様が
+  // 載っていた。以前は網の穴をふさぐので重ねず、網・ハニカムの名前の部品も外していた（判断待ちの 3 件）。
+  if (record.alpha_mode && record.alpha_mode !== 'cutout') return false;
+  return originalMaterialDrawsLivery(record);
+}
+
+// 原本の材質のシェーダーが、利用者のペイントの模様を描く印を持つか（部品の色の記録の 1 件）
+function originalMaterialDrawsLivery(record) {
+  if (record?.masked_livery === true) return true;
+  return PAINT_CAPABLE_SHADER_FAMILY.test(String(record?.shader_family || '').toLowerCase()) && record?.user_livery === true;
+}
+
+// 外装の車体の部品の名前（内装・内張り・ドアの枠・エンジンルーム等を除く）。確かめの口の (3) と同じ決まり
+function exteriorLiveryIdentity(mesh) {
+  const identity = meshIdentity(mesh);
+  return isBodyPanelIdentity(identity) && !/interior|\/int|card|liner|jamb|engine|bay/.test(identity);
 }
 
 // 塗る場所に結び付いた部品（lo4fh6_material_binding_hash が 0 でない）。
@@ -3798,6 +5323,55 @@ function sourcePaintRoleCarbonTrim(mesh) {
   return sourceTrimRecordForMesh(mesh)?.paint_role_unbound_carbon === true;
 }
 
+// 原本の材質が窓のシェーダー（car_window・car_window_limotint）なのに、GLB の役割が trim の部品（2026-12-08）。
+// GLB の役割は部品の名前で窓を見分ける（glass で始まる名前だけ）ので、1397 Agera のエンジンの覆いの窓
+// trunkGlass_a（材質は後ろの窓 glassR_a と同じ MatI、gls_window）が trim になり、窓の色 #a5b9b9 の不透明な板で
+// 描かれて、ゲームでその窓に描かれるペイントの紋章の真ん中を隠していた。窓として描く（ペイントの模様は窓と同じく
+// 原本の面の覆いで載る）。内側の面（名前に glass と int を含む：trunkGlassInt_a）は、役割 glass の内側の窓と同じく
+// 描かない。ランプのレンズ（LAMP_GLASS_ENTRY の部品）は今までどおりレンズで描く。戻り値は 'glass'・'hidden'・null。
+const WINDOW_SHADER_FAMILY = /^car_window/;
+const INNER_GLASS_MESH = /glass[a-z0-9]*int|int[a-z0-9]*glass/;
+function sourceWindowGlassTrimCategory(mesh) {
+  if (String(mesh?.userData?.lo4_role || mesh?.userData?.lo4fh6_role || '').toLowerCase() !== 'trim') return null;
+  const record = sourceTrimRecordForMesh(mesh);
+  if (record?.surface !== 'glass' || !WINDOW_SHADER_FAMILY.test(String(record.shader_family || ''))) return null;
+  const entry = String(mesh?.userData?.lo4_source_entry || mesh?.userData?.lo4fh6_source_entry
+    || mesh?.geometry?.userData?.lo4_source_entry || '').replace(/\\/g, '/').toLowerCase();
+  if (LAMP_GLASS_ENTRY.test(entry.split('/').pop() || '')) return null;
+  const own = String(mesh?.userData?.lo4fh6_source_mesh_name || mesh?.userData?.lo4_source_mesh_name || '').toLowerCase();
+  return INNER_GLASS_MESH.test(own) ? 'hidden' : 'glass';
+}
+
+// 窓として描く trim の部品（sourceWindowGlassTrimCategory）のうち、模様の UV（uv3）が車体の範囲（U が 0〜1。窓の面は
+// U が 1〜2）にある物。ゲームは車体の面の模様をこの窓に描く（1397 のエンジンの覆いの窓：UV3 は U 0.74〜0.86 で、
+// ふたの塗装 trunk_a の範囲の中。見本の画像で、紋章が窓の上にも続いて描かれている）。ガラスの材質は窓の面の地図しか
+// 持たないので、車体の面の模様の層（liveryOverlayMaterial）を重ねる。
+// 内装（計器・天井の操作盤・内張り・エンジンルーム等）の窓には重ねない。UV3 が 1 点に潰れた物（模様の UV を持たない）も除く。
+// 窓の模様の色を窓の面の色へ混ぜる割合の倍率（原本の car_window の画素の段の定数 6.6667。2026-12-09）
+const WINDOW_LIVERY_COLOR_GAIN = 6.6667;
+// シェーダーの文に書く同じ値（ペイントによらない定数。文の数値の決まり：ペイントごとに変わる値は uniform で渡す）
+const WINDOW_LIVERY_COLOR_GAIN_GLSL = '6.6667';
+// 窓として描く部品に重ねる車体の模様の層の描く順（窓の材質 renderOrder 2 の後。2026-12-09）
+const WINDOW_TRIM_LIVERY_RENDER_ORDER = 3;
+const WINDOW_TRIM_INTERIOR = /interior|\/int|dash|gauge|console|overhead|card|liner|pillar|steering|seat|floor|engine|bay|visor|sunglass/;
+function windowTrimDrawsBodyLivery(mesh) {
+  if (mesh?.userData?.lo4WindowGlassTrim !== 'glass') return false;
+  const where = `${meshIdentity(mesh)} ${normalizedSourceEntry(mesh.userData?.lo4_source_entry
+    || mesh.userData?.lo4fh6_source_entry)}`;
+  if (WINDOW_TRIM_INTERIOR.test(where)) return false;
+  const uv3 = mesh.geometry?.getAttribute('uv3');
+  if (!uv3?.count) return false;
+  let low = Infinity;
+  let high = -Infinity;
+  for (let index = 0; index < uv3.count; index += 1) {
+    const u = uv3.getX(index);
+    if (!(u >= 0 && u < 1)) return false;
+    low = Math.min(low, u);
+    high = Math.max(high, u);
+  }
+  return high - low > 0.001;
+}
+
 // 純正の模様を見せるか：デザインに層が無く、板に結び付く記録がメーカー指定のとき（描画の契約 factory_livery_stickers）。
 // ゲームでは、層のあるデザインでは板の模様は見えない（Car 1477・4212 のサムネイル）。
 function factoryLiveryStickerShown(mesh) {
@@ -3838,6 +5412,12 @@ function meshCategory(mesh) {
   // 部品として描く（2026-11-29）。
   if (sourceMaterialNoDraw(mesh)) return 'hidden';
   if (sourcePaintRoleCarbonTrim(mesh)) return 'trim';
+  // 原本が窓のシェーダーの trim の部品は窓として描く（2026-12-08、1397 のエンジンの覆いの窓）
+  const windowTrim = sourceWindowGlassTrimCategory(mesh);
+  if (windowTrim) {
+    mesh.userData.lo4WindowGlassTrim = windowTrim;
+    return windowTrim;
+  }
   // ペイントを載せないカーボンで、塗装の記録に結び付かないものは、ほかのカーボンの部品と同じく部品として描く。
   if (isNoLiveryMaterialMesh(mesh) && meshMaterialNameLower(mesh).includes('carbon')
       && /^0{16}$/.test(String(mesh?.userData?.lo4_material_binding_hash || mesh?.userData?.lo4fh6_material_binding_hash || ''))) {
@@ -3891,7 +5471,7 @@ function meshCategory(mesh) {
     declared === 'trim'
     && hasUv3
     && isBodyPanelIdentity(identity)
-    && !isExplicitNonPaintIdentity(identity)
+    && !isExplicitNonPaintIdentity(meshOwnIdentity(mesh))
     && !isExplicitNonPaintMaterialName(mesh)
     && !isAntennaSourceMesh(mesh)
   ) {
@@ -4368,6 +5948,11 @@ const LAMP_LOOK = Object.freeze({
   // 灯）で、色はガラスの側にある（青 #1e1eff・琥珀 #cf7500）。展示では両方を点けたままにする（2026-12-03）
   lightbarTriggers: [49, 50],
   lightbarGlass: 1.0,
+  // 無色のレンズの光り（2026-12-10）：点いた灯を覆う無色のレンズ（前照灯の透明なカバー）を、灯の光が当たって光るように
+  // 光らせる（Xbox の夜の画像では、前照灯のレンズの帯が暖かい黄色に光り、真上からも見える）。色はその車の前照灯の光の色
+  // （car_lights の前照灯のいちばん強い灯の色。carHeadLightHex。無ければ白）、強さは暗い時刻の量（lampGlowAmount）を掛ける
+  // （標準・昼・夕方は 0 で今までと同じ）
+  clearLensGlow: 0.5,
 });
 const LIT_LAMP_TRIGGERS = LAMP_LOOK.litTriggers;
 // 前照灯の ModelBin の名前（headlightL_a・headlightRBulbs_a 等）。
@@ -4498,7 +6083,8 @@ function lampLensGlow(mesh, tintHex, litLampBoxes) {
   if (!litLampBoxes?.length || !mesh?.geometry) return null;
   const rgb = [1, 3, 5].map(i => Number.parseInt(tintHex.slice(i, i + 2), 16) / 255);
   const peak = Math.max(...rgb);
-  if (!(peak > 0) || peak - Math.min(...rgb) <= 0.2) return null;
+  // 無色のレンズ（2026-12-10）。前は光らせなかった
+  const clear = !(peak > 0) || peak - Math.min(...rgb) <= 0.2;
   if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
   mesh.updateWorldMatrix(true, false);
   const lens = mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
@@ -4510,8 +6096,19 @@ function lampLensGlow(mesh, tintHex, litLampBoxes) {
     return volume(overlap) >= 0.3 * volume(box);
   });
   if (!covered) return null;
+  if (clear) return {hex: carHeadLightHex(), intensity: LAMP_LOOK.clearLensGlow, clear: true};
   const hex = '#' + rgb.map(v => Math.round(v / peak * 255).toString(16).padStart(2, '0')).join('');
   return {hex, intensity: LAMP_LOOK.lensGlow};
+}
+
+// その車の前照灯の光の色（sRGB の #rrggbb）。目録の car_lights の前照灯の灯（強い順の先頭）の色。無ければ白
+function carHeadLightHex() {
+  const rows = renderContract?.car_lights?.lights;
+  const head = Array.isArray(rows) ? rows.find(row => Array.isArray(row?.parts) && row.parts.includes('head')
+    && Array.isArray(row.color) && row.color.length === 3) : null;
+  if (!head) return '#ffffff';
+  const color = new THREE.Color().setRGB(...head.color.map(v => Math.max(0, Number(v) || 0)), THREE.LinearSRGBColorSpace);
+  return '#' + color.getHexString(THREE.SRGBColorSpace);
 }
 
 // プロジェクターのレンズ（原本の car_lens）の光り {hex, intensity, projector} か null。レンズの箱を LAMP_LOOK.projectorReach
@@ -4588,18 +6185,27 @@ function lampTextureView(info) {
 let lampLightsOn = true;
 let lampLightsPreferenceApplied = false;
 const lampLightMaterials = new Set();
+// 照明の色ごとの灯の明るさの倍率（場面の露出の代わりの gain と同じ。標準・昼・夕方は 1）
+function lampLightBoost() {
+  return lightColorLook()?.gain ?? 1;
+}
+// 灯の発光の倍率。無色のレンズの光り（emission.clear）は暗い時刻の量（lampGlowAmount）だけで光る（標準・昼・夕方は 0）
+function lampMaterialBoost(material) {
+  return material.userData.lo4LampClearLens ? lampGlowAmount() * headLampOpenFactor() : lampLightBoost();
+}
 function registerLampLight(material, emission) {
   if (!emission) return;
   material.userData.lo4LampLightIntensity = emission.intensity;
   if (emission.projector) material.userData.lo4LampProjectorGlow = true;
+  if (emission.clear) material.userData.lo4LampClearLens = true;
   lampLightMaterials.add(material);
   material.addEventListener('dispose', () => lampLightMaterials.delete(material));
-  material.emissiveIntensity = lampLightsOn ? emission.intensity : 0;
+  material.emissiveIntensity = lampLightsOn ? emission.intensity * lampMaterialBoost(material) : 0;
 }
 function applyLampLights(on) {
   lampLightsOn = on !== false;
   for (const material of lampLightMaterials) {
-    material.emissiveIntensity = lampLightsOn ? material.userData.lo4LampLightIntensity : 0;
+    material.emissiveIntensity = lampLightsOn ? material.userData.lo4LampLightIntensity * lampMaterialBoost(material) : 0;
   }
   lightsButton?.setAttribute('aria-pressed', String(lampLightsOn));
   return lampLightsOn;
@@ -4690,6 +6296,29 @@ function changeHdrDisplayLook() {
   viewerEvent('hdr-look', '', {on, exposure: renderer.toneMappingExposure});
 }
 
+// ---- 照明の色の切り替え（2026-12-09） ----
+// 照明の欄の「照明の色」（#light-color）。その場で光の色・背景・ガレージの見える部屋の色を変え、映り込みの部屋（PMREM）を
+// 作り直す（材質のシェーダーは作り直さない。照明の組を替えるときと同じ重さ）。選んだ値は Viewer の設定（viewer_light_color）に
+// 保存する。並べて比べる窓では照明の欄を出さない（「車体・部品」だけ）ので、両側とも保存した色で開き、窓の中では替えない。
+function applyLightColor(name) {
+  const next = LIGHT_COLOR_NAMES.includes(name) ? name : 'standard';
+  if (lightColorSelect) lightColorSelect.value = next;
+  if (next === lightColor) return false;
+  lightColor = next;
+  applyEnvironmentPresentation();
+  applyLightProfile(materialMode);
+  applyLampLights(lampLightsOn);  // 灯の発光の倍率（lampLightBoost）。床へ落とす光・光の輪は描くたびに読む
+  rebuildStudioEnvironment();
+  return true;
+}
+function changeLightColor() {
+  const started = performance.now();
+  applyLightColor(lightColorSelect.value);
+  saveViewerDisplaySetting('light_color', lightColor);
+  viewerEvent('light-color', '', {lightColor, exposure: renderer.toneMappingExposure,
+    applyMs: Number((performance.now() - started).toFixed(2))});
+}
+
 let displayPreferencesApplied = false;
 function applyViewerDisplayPreferences(preferences) {
   const prefs = preferences && typeof preferences === 'object' ? preferences : {};
@@ -4708,6 +6337,13 @@ function applyViewerDisplayPreferences(preferences) {
   }
   // URL の hdr-look（試しの上書き）があるときは、保存した値を使わない
   if (typeof prefs.hdr_look === 'boolean' && hdrLookUrlParam === null) applyHdrDisplayLook(prefs.hdr_look);
+  // 照明の色（2026-12-09）。URL の light-color（試しの上書き）があるときは、保存した値を使わない
+  if (LIGHT_COLOR_NAMES.includes(prefs.light_color) && lightColorUrlParam === null) applyLightColor(prefs.light_color);
+  // ガレージの壁を表示（2026-12-07）。URL の garage-walls（試しの上書き）があるときは、保存した値を使わない
+  if (typeof prefs.garage_walls === 'boolean' && garageWallsUrlParam === null && prefs.garage_walls !== garageWallsOn) {
+    garageWallsOn = prefs.garage_walls;
+    applyGarageWalls();
+  }
   if (prefs.auto_rotate === true && !controls.autoRotate && !sideBySide) {
     controls.autoRotate = true;
     rotateButton.setAttribute('aria-pressed', 'true');
@@ -5840,7 +7476,8 @@ async function buildPartAoAtlas(record, key) {
       material.uniforms.signedSource.value = result.value.userData?.lo4PartFormat === 'bc4s';
       material.uniforms.sourceChannel.value = record.maps[index]?.channel === 'b' ? 2 : 0;
       const scale = Number(record.maps[index]?.scale);
-      material.uniforms.sourceScale.value = Number.isFinite(scale) && scale >= 1 && scale <= 3 ? scale : 1;
+      // 上限は準備の PART_AO_SCALE_WIDE_LIMIT（値の幅が狭い陰の画像だけ 3 より大きい。2026-12-07）
+      material.uniforms.sourceScale.value = Number.isFinite(scale) && scale >= 1 && scale <= 8 ? scale : 1;
       // 描き先の行 0 が画像の v=0（ほかの部品の画像と同じく flipY なし）
       target.viewport.set(rect.x, rect.y, rect.width, rect.height);
       renderer.setRenderTarget(target);
@@ -6373,6 +8010,8 @@ function partOptionKeyActive(key) {
 }
 
 function meshPartVisible(mesh) {
+  // 開けている間に隠した部品（開く部品の、位置だけ動く部品・確かめていない支柱。2026-12-07）
+  if (mesh.userData?.lo4OpenHidden === true) return false;
   // 部品の選択肢の重ね合わせは選択中だけ表示し、置き換えられた純正の部品は隠す。
   const overlayKey = mesh.userData?.lo4_part_option_overlay;
   if (overlayKey) return partOptionKeyActive(overlayKey);
@@ -6419,9 +8058,11 @@ const WHEEL_CORNERS = Object.freeze(['front_left', 'front_right', 'rear_left', '
 const KIT_WHEEL_SHIFT_LIMIT = Object.freeze([0.3, 0.15, 0.15]);
 
 // ボディキットの標準のタイヤの幅 ÷ 標準の車体のタイヤの幅（前・後）。値が無い・おかしいときは 1（広げない）。
+// ホイールの大きさの欄でタイヤの幅を選んだ軸は、選んだ幅で形を作ってあるので広げない（2026-12-06）。
 function bodyKitTireScale(corner) {
   const variants = renderContract?.assembly_variants || {};
   const axle = corner.startsWith('front') ? 'front' : 'rear';
+  if (Number.isFinite(Number(wheelSizeApplied()[`${axle}_width`]))) return 1;
   const scale = Number(variants[String(activeCarBodyId())]?.body_tire_width_mm?.[axle])
     / Number(variants[String(renderContract?.assembly?.car_body_id)]?.body_tire_width_mm?.[axle]);
   return Number.isFinite(scale) && scale >= 0.5 && scale <= 2 ? scale : 1;
@@ -6460,6 +8101,20 @@ function activeVehicleAssembly() {
 // 動かさないと、張り出したフェンダーの奥に引っ込んで見える。
 const KIT_WHEEL_PART_TYPES = new Set(['WheelStyle', 'Tire', 'Brakes']);
 function applyBodyKitWheelShift(root) {
+  // 前のボディキットで動かした車輪を、元の位置に戻してから動かす（その場でキットを替えるとき。2026-12-08）
+  let restored = 0;
+  root.traverse(mesh => {
+    const base = mesh.userData?.lo4KitWheelBase;
+    if (!Array.isArray(base) || base.length !== 3) return;
+    mesh.position.fromArray(base[0]);
+    mesh.quaternion.fromArray(base[1]);
+    mesh.scale.fromArray(base[2]);
+    mesh.updateMatrix();
+    delete mesh.userData.lo4KitWheelBase;
+    mesh.userData.lo4KitWheelShift = false;
+    restored += 1;
+  });
+  if (restored) root.updateMatrixWorld(true);
   const shift = bodyKitWheelShift();
   const centers = renderContract?.assembly?.wheel_centers;
   if (!shift || !centers) return 0;
@@ -6485,6 +8140,7 @@ function applyBodyKitWheelShift(root) {
       .multiply(new THREE.Matrix4().makeScale(scale, 1, 1)).multiply(new THREE.Matrix4().makeTranslation(-x, -y, -z));
     const parent = toRoot.clone().multiply(mesh.parent.matrixWorld);
     mesh.updateMatrix();
+    mesh.userData.lo4KitWheelBase = [mesh.position.toArray(), mesh.quaternion.toArray(), mesh.scale.toArray()];
     parent.clone().invert().multiply(move).multiply(parent).multiply(mesh.matrix)
       .decompose(mesh.position, mesh.quaternion, mesh.scale);
     mesh.updateMatrix();
@@ -6510,27 +8166,46 @@ function validVehicleAssemblyFormat(assembly) {
 // ボディキットの名前（2026-11-28）。GameDB の List_UpgradeCarBody には純正の部品しか無く、キットの名前の文字列も無いので、
 // 純正は「標準」、ほかは原本のモデル名の手がかり（ワイド・カスタム）か「キット」に、同じ名前の中の番号を付ける
 // （以前は「キット · 3227001」のように部品の番号のままだった。番号はヒントに出す）。
+// 2026-12-08：ゲームの言葉が引ける物は、その言葉にする（bodyKitVariantGameLabel）。仮の名前は引けない物だけ。
 function bodyKitVariantName(variant) {
   const hint = String(variant?.variant_hint || 'variant');
   return ['stock', 'custom', 'wide'].includes(hint) ? hint : 'variant';
 }
+// ゲームの言葉の {ja, en} を今の言語で（無ければ空）
+function bodyKitGameText(names) {
+  return names && typeof names === 'object' ? String(names[getLanguage()] || names.en || names.ja || '') : '';
+}
 // ボディキットの製造元の名前（ゲームの文字列の表から。GameDB が無ければ空）。
 function bodyKitVariantMaker(variant) {
-  const names = variant?.manufacturer;
-  return names && typeof names === 'object' ? String(names[getLanguage()] || names.en || names.ja || '') : '';
+  return bodyKitGameText(variant?.manufacturer);
+}
+// ゲームの言葉だけで作る名前（引けなければ空）。
+// - 部品を 1 種類だけ替える物（CarBody の無い車の交換部品。例：4354 のフロントバンパー）は、
+//   「フロントバンパー（Forza Horizon 6）」のように、アップグレードの画面の部品の種類と製造元（2026-12-08）。
+//   製造元が無ければ部品の種類だけ。言葉はブリッジが GameDB とゲームの文字列の表から引く（part_type_name・part_manufacturer）。
+// - 製造元が分かるキットは「ボディキット（Rocket Bunny）」（2026-12-03）。
+function bodyKitVariantGameLabel(variant) {
+  if (bodyKitVariantName(variant) === 'stock') return '';
+  const part = bodyKitGameText(variant?.part_type_name);
+  if (part) {
+    const partMaker = bodyKitGameText(variant?.part_manufacturer);
+    return partMaker ? t('part.option_maker', {level: part, maker: partMaker}) : part;
+  }
+  const maker = bodyKitVariantMaker(variant);
+  return maker ? t('part.option_maker', {level: t('body_kit.game'), maker}) : '';
 }
 function bodyKitVariantLabel(variant, catalog = bodyKitVariantCatalog) {
   const name = bodyKitVariantName(variant);
-  // 製造元が分かるキットは、ゲームの言葉で「ボディキット（Rocket Bunny）」と出す（2026-12-03）
-  const maker = name === 'stock' ? '' : bodyKitVariantMaker(variant);
-  if (maker) {
-    const label = t('part.option_maker', {level: t('body_kit.game'), maker});
-    const same = catalog.filter(item => bodyKitVariantName(item) !== 'stock' && bodyKitVariantMaker(item) === maker);
-    return same.indexOf(variant) > 0 ? `${label} ${same.indexOf(variant) + 1}` : label;
+  // ゲームの言葉の名前は、同じ名前の 2 つ目から番号を付ける
+  const game = bodyKitVariantGameLabel(variant);
+  if (game) {
+    const same = catalog.filter(item => bodyKitVariantGameLabel(item) === game);
+    return same.indexOf(variant) > 0 ? `${game} ${same.indexOf(variant) + 1}` : game;
   }
   const label = t(`body_kit.${name}`);
   if (name === 'stock') return label;
-  const same = catalog.filter(item => bodyKitVariantName(item) === name);
+  // 仮の名前（キット・ワイド・カスタム）の番号は、ゲームの言葉の名前が付かなかった物の中で数える
+  const same = catalog.filter(item => bodyKitVariantName(item) === name && !bodyKitVariantGameLabel(item));
   if (name !== 'variant' && same.length <= 1) return label;
   return `${label} ${Math.max(1, same.indexOf(variant) + 1)}`;
 }
@@ -6545,6 +8220,8 @@ function updateBodyKitControl() {
     bodyKitSelect.append(option);
   }
   if (Number.isInteger(activeBodyKitPartId)) bodyKitSelect.value = String(activeBodyKitPartId);
+  // 長い名前（「シャーシ補強/ロールケージ（Aston Martin）」等）は閉じた選択で切れるので、選んでいる名前をヒントにも出す（2026-12-08）
+  bodyKitSelect.title = bodyKitSelect.selectedOptions[0]?.textContent || '';
   bodyKitControl.classList.toggle('hidden', bodyKitVariantCatalog.length <= 1);
   updateBodyPartsEmptyNotice();
 }
@@ -6554,7 +8231,9 @@ function updateBodyKitControl() {
 function updateBodyPartsEmptyNotice() {
   if (!bodyPartsEmptyNotice) return;
   const empty = bodyKitControl.classList.contains('hidden')
-    && (!partOptionControls || partOptionControls.classList.contains('hidden'));
+    && (!partOptionControls || partOptionControls.classList.contains('hidden'))
+    && (!wheelSizeControls || wheelSizeControls.classList.contains('hidden'))
+    && (!openPartsControls || openPartsControls.classList.contains('hidden'));
   const key = bodyPartsCatalogReady ? 'toolbar.body_parts_none' : 'toolbar.body_parts_loading';
   bodyPartsEmptyNotice.dataset.i18n = key;
   bodyPartsEmptyNotice.textContent = t(key);
@@ -6630,6 +8309,175 @@ function updatePartOptionControls() {
   updateBodyPartsEmptyNotice();
 }
 
+// ---- ホイールの大きさ（前後のリムの径・タイヤの幅。2026-12-06） ----
+// 選べる値は準備が GameDB の表から読んで目録（render_contract.wheel_size）に入れる。原本の車のファイルには選べる値が
+// 無いので、GameDB を使わない・この車が入っていないときは選べない（値を推し量らない）。タイヤの外径は標準のまま。
+// 選び直すと Python がその大きさで準備し直し（ホイールの形の Morph とタイヤの段）、ページは読み直す。
+const WHEEL_SIZE_KEYS = Object.freeze(['front_rim', 'rear_rim', 'front_width', 'rear_width']);
+let wheelSizeSwitching = false;
+
+function wheelSizeApplied() {
+  const applied = renderContract?.wheel_size?.applied;
+  return applied && typeof applied === 'object' ? applied : {};
+}
+
+// 欄の 1 つの選択肢 [{value, label}]。value の空は標準（選ばない）。
+function wheelSizeChoiceList(key) {
+  const block = renderContract?.wheel_size || {};
+  const options = block.options || {};
+  const [axle, kind] = key.split('_');
+  let values = [];
+  let stock = NaN;
+  if (kind === 'rim') {
+    values = Array.isArray(options.rim_in?.[axle]) ? options.rim_in[axle] : [];
+    stock = Number(options.stock_rim_in?.[axle]);
+  } else {
+    // タイヤの幅はボディキット（車体）ごと。今のキットの車体の値（無ければ準備した車体の値）
+    const byBody = options.width_mm_by_body || {};
+    const body = byBody[String(activeCarBodyId())] || byBody[String(renderContract?.assembly?.car_body_id)] || {};
+    values = Array.isArray(body[axle]) ? body[axle] : [];
+    stock = Number(body.stock?.[axle]);
+  }
+  const unit = value => t(kind === 'rim' ? 'wheel_size.inch' : 'wheel_size.mm', {value});
+  const list = [{value: '', label: t('wheel_size.stock', {value: Number.isFinite(stock) ? unit(stock) : '-'})}];
+  for (const value of values.map(Number).filter(Number.isFinite)) {
+    if (value !== stock) list.push({value: String(value), label: unit(value)});
+  }
+  const applied = Number(wheelSizeApplied()[key]);
+  if (Number.isFinite(applied) && !list.some(item => item.value === String(applied))) {
+    // 準備で使った値が、今のボディキットの選択肢に無い（キットを替えた後）。今の値として出す
+    list.push({value: String(applied), label: t('wheel_size.current', {value: unit(applied)})});
+  }
+  return list;
+}
+
+// 大きさを選び直せる口：Viewer の窓なら Python の口、並べる窓の片側なら親のページ（compare.js）
+function wheelSizeRebuildAvailable() {
+  try {
+    return typeof window.pywebview?.api?.set_wheel_sizes === 'function' || sideBySide;
+  } catch (_error) {
+    return sideBySide;
+  }
+}
+// Python の口の注入は非同期なので、届いた知らせで欄を作り直す（「Viewerを終了」と同じ）
+for (const target of [window, document]) {
+  target.addEventListener('pywebviewready', () => {
+    if (renderContract?.wheel_size) updateWheelSizeControls();
+  });
+}
+
+function updateWheelSizeControls() {
+  if (!wheelSizeControls || !wheelSizeNote) return;
+  wheelSizeControls.replaceChildren();
+  const block = renderContract?.wheel_size;
+  let note = '';
+  if (!block || typeof block !== 'object') {
+    wheelSizeControls.classList.add('hidden');
+  } else if (block.selectable !== true) {
+    wheelSizeControls.classList.add('hidden');
+    note = wheelSizeUnavailableNote(block.unavailable_reason);
+  } else {
+    const usable = wheelSizeRebuildAvailable();
+    if (!usable) note = 'wheel_size.window_only';
+    const applied = wheelSizeApplied();
+    for (const key of WHEEL_SIZE_KEYS) {
+      const list = wheelSizeChoiceList(key);
+      const label = document.createElement('label');
+      label.className = 'setting-control';
+      label.title = t('wheel_size.title');
+      const caption = document.createElement('span');
+      caption.textContent = t(`wheel_size.${key}`);
+      const select = document.createElement('select');
+      select.dataset.wheelSize = key;
+      select.setAttribute('aria-label', key);
+      for (const item of list) {
+        const element = document.createElement('option');
+        element.value = item.value;
+        element.textContent = item.label;
+        select.append(element);
+      }
+      const current = Number(applied[key]);
+      select.value = Number.isFinite(current) ? String(current) : '';
+      select.disabled = !usable || wheelSizeSwitching || list.length <= 1;
+      select.addEventListener('change', changeWheelSize);
+      label.append(caption, select);
+      wheelSizeControls.append(label);
+    }
+    wheelSizeControls.classList.remove('hidden');
+  }
+  wheelSizeNote.textContent = note ? t(note) : '';
+  wheelSizeNote.classList.toggle('hidden', !note);
+  updateBodyPartsEmptyNotice();
+}
+
+// ホイールの大きさを選べない理由の文（2026-12-07）。目録の理由（no-gamedb は、GameDB が無いときと、推し量った車輪の
+// 小さな表で開いたときの両方）と、ブリッジが URL に付けた GameDB の様子（gamedb・gamedb-setting）から決める
+function wheelSizeUnavailableNote(reason) {
+  const gamedb = String(viewerParams.get('gamedb') || '');
+  // GameDB はあるが、この車が入っていない（no-car・estimated-car）
+  if (gamedbCarMissing || gamedb === 'estimated-car' || reason === 'car-not-in-gamedb') return 'wheel_size.car_not_in_gamedb';
+  if (reason === 'no-gamedb' || gamedb === 'missing' || gamedb === 'estimated') {
+    return viewerParams.get('gamedb-setting') === 'off' ? 'wheel_size.gamedb_off' : 'wheel_size.no_gamedb';
+  }
+  // GameDB にこの車はあるが、選べる大きさの行が無い
+  if (reason === 'no-gamedb-rows') return 'wheel_size.no_rows';
+  return 'wheel_size.no_car';
+}
+
+// 欄の今の選択を、Python へ渡す文字列（例 front_rim:18,rear_width:245。標準の欄は書かない）にする
+function wheelSizeSelectionValue() {
+  const parts = [];
+  for (const select of wheelSizeControls?.querySelectorAll('select[data-wheel-size]') || []) {
+    if (select.value) parts.push([select.dataset.wheelSize, select.value]);
+  }
+  parts.sort((a, b) => WHEEL_SIZE_KEYS.indexOf(a[0]) - WHEEL_SIZE_KEYS.indexOf(b[0]));
+  return parts.map(([key, value]) => `${key}:${value}`).join(',');
+}
+
+// 並べる窓の片側：親のページ（compare.js）に頼み、返事を待つ
+function requestWheelSizesFromCompare(value) {
+  return new Promise(resolve => {
+    const id = `${Date.now()}-${Math.random()}`;
+    const listener = event => {
+      if (event.source !== window.parent || event.data?.lo4fh6WheelSizesResult?.id !== id) return;
+      window.removeEventListener('message', listener);
+      resolve(event.data.lo4fh6WheelSizesResult.result || {ok: false, error: 'no-result'});
+    };
+    window.addEventListener('message', listener);
+    window.parent.postMessage({lo4fh6WheelSizes: {id, value}}, '*');
+  });
+}
+
+async function changeWheelSize() {
+  if (wheelSizeSwitching) return;
+  const value = wheelSizeSelectionValue();
+  const previous = String(renderContract?.wheel_size?.applied_text || '');
+  if (value === previous) return;
+  wheelSizeSwitching = true;
+  wheelSizeControls?.querySelectorAll('select').forEach(item => { item.disabled = true; });
+  viewerEvent('wheel-size-change', value || 'stock', {previous: previous || 'stock'});
+  setStatus(t('status.wheel_size_rebuild'));
+  try {
+    const api = window.pywebview?.api;
+    const result = api?.set_wheel_sizes ? await api.set_wheel_sizes(value)
+      : await requestWheelSizesFromCompare(value);
+    if (!result?.ok) throw new Error(String(result?.error || 'unknown error'));
+    viewerEvent('wheel-size-ready', value || 'stock', {reload: result.reload === true});
+    if (result.reload) {
+      saveViewerReloadState();
+      window.location.reload();
+      return;
+    }
+    setStatus('');
+  } catch (error) {
+    viewerEvent('wheel-size-failed', value || 'stock', {message: String(error?.message || error)});
+    setStatus(t('error.wheel_size_rebuild', {message: developerDetailText(error?.message || String(error))}), true);
+  } finally {
+    wheelSizeSwitching = false;
+    updateWheelSizeControls();
+  }
+}
+
 function partOptionsParamValue(selected) {
   return [...selected].map(([name, id]) => `${name}:${id}`).join(',');
 }
@@ -6638,9 +8486,14 @@ function partOptionsParamValue(selected) {
 // 当てて部品は変わらない）ので、同じ車種の次のペイントでは、窓で選んでいた選択をそのまま使う。
 // ページは、選択が決まったとき（読み込みの後・部品を変えた後）に今の選択を Python へ知らせ、Python は次の件が同じ
 // Car ID のときだけ、それを URL（body-kit・parts）に付けて渡す。一覧に無い選択は既定に戻す（loadPackage）。
+// 今の車の番号（無ければ 0）
+function currentCarId() {
+  return Number(currentManifest?.livery?.target_car_id ?? renderContract?.car_id) || 0;
+}
+
 function bodyPartsSelection() {
   return {
-    car_id: Number(currentManifest?.livery?.target_car_id ?? renderContract?.car_id) || 0,
+    car_id: currentCarId(),
     body_kit: bodyKitExplicitlySelected && Number.isInteger(activeBodyKitPartId) ? activeBodyKitPartId : null,
     parts: partOptionsParamValue(activePartOptions),
   };
@@ -6805,6 +8658,42 @@ function loadPartOptionOverlays(selected, signal) {
   })));
 }
 
+// Carbin の材質の上書きが置き場所ごとに違う部品（同じ MatI の SHA を、上書きのある置き場所と無い置き場所が共有する。
+// 2026-12-06）：部品の色の記録の placement_material_overrides の置き場所の識別と材質名が合うメッシュの、記録を引く鍵
+// （lo4fh6_original_material_sha256）を、上書きの記録の鍵に差し替える。元の鍵は placementSourceMaterialSha256 に残し、
+// 何度呼んでも同じ結果にする（段階の表示で場面を作り直すとき）。
+function applyPlacementMaterialOverrides(root) {
+  const proof = renderContract?.body_trim_colors;
+  const rows = Array.isArray(proof?.placement_material_overrides) ? proof.placement_material_overrides : [];
+  if (!rows.length || !proof?.groups) return 0;
+  const table = new Map();
+  for (const row of rows) {
+    const group = String(row?.group || '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(group) || !proof.groups[group]) continue;
+    table.set(`${row.instance_identity}\n${String(row.material_name || '').toLowerCase()}\n${String(row.material_sha256 || '').toLowerCase()}`, group);
+  }
+  let applied = 0;
+  root?.traverse?.(mesh => {
+    if (!mesh.isMesh) return;
+    const data = mesh.userData || {};
+    const source = String(data.placementSourceMaterialSha256 || data.lo4fh6_original_material_sha256
+      || mesh.geometry?.userData?.lo4fh6_original_material_sha256 || '').toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(source)) return;
+    let identity = data.lo4fh6_instance_identity;
+    let material = data.lo4fh6_material_name;
+    for (let node = mesh.parent, depth = 0; node && depth < 2 && (!identity || !material); node = node.parent, depth++) {
+      identity = identity || node.userData?.lo4fh6_instance_identity;
+      material = material || node.userData?.lo4fh6_material_name;
+    }
+    const group = table.get(`${identity || ''}\n${String(material || '').toLowerCase()}\n${source}`);
+    if (!group) return;
+    mesh.userData.placementSourceMaterialSha256 = source;
+    mesh.userData.lo4fh6_original_material_sha256 = group;
+    applied += 1;
+  });
+  return applied;
+}
+
 // 重ね合わせの部品の材質の色（部品の色付け）を契約の表へ加える（車体の分は上書きしない）。
 function mergePartOptionBodyTrim(overlays) {
   const proof = renderContract?.body_trim_colors;
@@ -6848,15 +8737,196 @@ function partOptionSafeFinish(child, resolve) {
   }
 }
 
-function changeBodyKit() {
-  const partId = Number(bodyKitSelect.value);
-  if (!Number.isInteger(partId) || partId === activeBodyKitPartId) return;
+// ボディキットの重ね合わせの GLB と、キットだけにある部品の色・灯の光り（2026-12-05）を読む。重ね合わせが無いキット
+// （標準・外すだけのキット）は null。後回しにしたキット（overlay_deferred）は、サーバーがここで初めて作る。
+function loadBodyKitOverlay(variant, signal) {
+  if (!variant?.mesh_available || !variant.endpoint) return Promise.resolve(null);
+  return fetch(`./${variant.endpoint}`, {signal}).then(response => {
+    if (!response.ok) throw new Error(`Body-kit overlay load failed (${response.status}).`);
+    return response.arrayBuffer();
+  }).then(buffer => {
+    if (viewerDisposed) throw new Error('Viewer closed.');
+    return newGltfLoader().parseAsync(buffer, '').then(adaptFirstpartyChassisMetadata);
+  }).then(item => {
+    item.scene.name = `body-kit overlay ${variant.body_kit_part_id || ''}`.trim();
+    item.scene.userData.lo4_body_kit_overlay = true;
+    trackObjectResources(item.scene);
+    // 読めなくてもキットは描く
+    const meta = String(variant.endpoint).replace('api/local-body-kit-mesh/', 'api/local-body-kit-meta/');
+    return meta === variant.endpoint ? item
+      : fetch(`./${meta}`, {signal}).then(response => (response.ok ? response.json() : null))
+        .catch(() => null).then(info => { item.bodyKitMeta = info; return item; });
+  });
+}
+
+// ボディキットの切り替え（2026-12-08）。ほかの部品（changePartOption）と同じく、重ね合わせをその場で読んで差し替え、
+// 暗転もページの読み直しもしない。読み込みが 0.5 秒を超えたとき・サーバーで作るときだけ、隅に短い文を出す。
+// 読み込んだ重ね合わせはページの中で覚え（loadedBodyKitOverlays）、戻すときは読み直さない。
+// 読み直しと同じ組み立て（標準の部品を外す・重ね合わせを足す・車輪を動かす・部品の一覧）を、元のモデル
+// （variantSourceModel）に行い、材質の複製だけを作り直す。開け閉めは閉じた姿勢に戻す。
+const loadedBodyKitOverlays = new Map();
+let bodyKitPartOptionsRuntime = null;
+let bodyKitSwitching = false;
+const BODY_KIT_STATUS_DELAY_MS = 500;
+
+// その場で替えられないときの理由（今までどおり読み直す）。替えられるなら空
+function bodyKitReloadReason(variant) {
+  if (!variant) return 'unknown-kit';
+  if (!modelReady || !variantSourceModel) return 'not-ready';
+  if (progressivePending()) return 'progressive';
+  if (wheelTireInspectionScope) return 'wheel-tire-scope';
+  if (partOptionSwitching || bodyKitSwitching) return 'busy';
+  return '';
+}
+
+// 読み直しと同じく URL の部品の選択（part-selection）を外し、目録の選択（無ければ空）で GLB の部品を選び直す
+// （ブリッジは準備した選択を URL に付ける。読み直しはそれを外すので、その場の切り替えも同じにする）
+function dropPartSelectionParamLikeReload() {
+  if (!viewerParams.has('part-selection')) return;
+  replaceViewerParam('part-selection', '', '');
+  viewerParams.delete('part-selection');
+  const manifest = currentManifest?.inspection_runtime?.requested_part_selection;
+  requestedPartSelection = manifest && typeof manifest === 'object' && Object.keys(manifest).length
+    ? new Map(Object.entries(manifest).map(([partType, value]) => [String(partType), Number(value)])
+      .filter(([partType, value]) => partType && Number.isInteger(value)))
+    : new Map();
+  preparePartControls(variantSourceModel?.userData?.lo4_part_options);
+}
+
+function reloadForBodyKit(partId, reason) {
   saveViewerReloadState();
   const url = new URL(window.location.href);
   url.searchParams.set('body-kit', String(partId));
   url.searchParams.delete('part-selection');
-  viewerEvent('body-kit-change', '', {bodyKitPartId: partId, playerSaveStateResolved: false});
+  viewerEvent('body-kit-change', '', {bodyKitPartId: partId, playerSaveStateResolved: false, reload: true, reason});
   window.location.replace(url.toString());
+}
+
+// 元のモデルを、選んだボディキットの組み立てにする（読み込みのときと同じ順）
+async function applyBodyKitToSource(root, variant, overlay) {
+  for (const child of [...root.children]) {
+    if (child.userData?.lo4_body_kit_overlay) root.remove(child);
+  }
+  const restored = restoreBodyKitReplacedMeshes(root);
+  if (restored) {
+    // 読み込みのときに外していた部品は、部品の陰の画像の uv2 をまだ写していない
+    trackObjectResources(root);
+    await preparePartAo(root).catch(() => null);
+  }
+  const removedEntries = Array.isArray(variant.removed_entries) ? variant.removed_entries : [];
+  const removedCount = removeBodyKitReplacedMeshes(root, removedEntries);
+  if (removedCount) viewerEvent('body-kit-baseline-removed', String(removedCount), {removed_entries: removedEntries});
+  if (overlay?.scene) {
+    root.add(overlay.scene);
+    viewerEvent('body-kit-overlay-added', String(variant.body_kit_part_id || ''), {
+      added_entries: variant.added_entries || [], removed_entries: removedEntries,
+      player_save_state_resolved: variant.player_save_state_resolved === true, inPlace: true,
+    });
+  }
+  applyBodyKitWheelShift(root);
+  applyPlacementMaterialOverrides(root);
+  return {restored, removedCount};
+}
+
+// 車の箱・床・陰・初めの視点（ダブルクリックで戻る所）を、今の部品に合わせる。今の視点は動かさない
+function refreshModelFrameAfterBodyKit() {
+  model?.updateMatrixWorld(true);
+  if (!model) return;
+  modelBounds = stableInspectionBounds(model);
+  cameraFrameBounds = visibleCarCameraBounds(model, modelBounds);
+  floor.position.y = inspectionFloorY(activeVehicleAssembly(), modelBounds.min.y) - 0.018;
+  contactShadowCatcher.position.y = floor.position.y + 0.0025;
+  configureGroundShadow(modelBounds);
+  if (driverViewState) return;  // 運転席のときは refreshDriverViewAfterModelChange が合わせ直す
+  const pose = {position: camera.position.clone(), quaternion: camera.quaternion.clone(), up: camera.up.clone(),
+    target: controls.target.clone()};
+  frameModel(cameraFrameBounds || modelBounds);
+  camera.position.copy(pose.position);
+  camera.quaternion.copy(pose.quaternion);
+  camera.up.copy(pose.up);
+  controls.target.copy(pose.target);
+  controls.update();
+}
+
+async function changeBodyKit() {
+  const partId = Number(bodyKitSelect.value);
+  if (!Number.isInteger(partId) || partId === activeBodyKitPartId) return;
+  const variant = bodyKitVariantCatalog.find(item => Number(item.body_kit_part_id) === partId) || null;
+  const reason = bodyKitReloadReason(variant);
+  if (reason) {
+    reloadForBodyKit(partId, reason);
+    return;
+  }
+  const previousId = activeBodyKitPartId;
+  const started = performance.now();
+  const cached = loadedBodyKitOverlays.has(partId);
+  bodyKitSwitching = true;
+  bodyKitSelect.disabled = true;
+  partOptionControls?.querySelectorAll('select').forEach(item => { item.disabled = true; });
+  let statusShown = false;
+  const showStatus = () => {
+    if (!bodyKitSwitching) return;
+    statusShown = true;
+    setStatus(t('status.body_kit_preparing'));
+  };
+  // サーバーで作るキット（初めて選ぶ後回しのキット）はすぐ、ほかは 0.5 秒を超えたら文を出す
+  const timer = !cached && variant.overlay_deferred === true ? (showStatus(), null)
+    : setTimeout(showStatus, BODY_KIT_STATUS_DELAY_MS);
+  let changed = false;
+  try {
+    const overlay = cached ? loadedBodyKitOverlays.get(partId) : await loadBodyKitOverlay(variant, loadAbort.signal);
+    if (viewerDisposed) return;
+    loadedBodyKitOverlays.set(partId, overlay);
+    mergePartOptionBodyTrim([{meta: overlay?.bodyKitMeta}]);
+    await preloadSourceBodyTrimTextures();
+    if (viewerDisposed) return;
+    // ここから元のモデルを変える（失敗したら読み直して、確かな姿に戻す）
+    changed = true;
+    closeOpenPartsNow();
+    activeBodyKitPartId = partId;
+    const {restored, removedCount} = await applyBodyKitToSource(variantSourceModel, variant, overlay);
+    if (viewerDisposed) return;
+    dropPartSelectionParamLikeReload();
+    // 選んだキットの部品の一覧。前に選んでいた部品が新しい一覧に無ければ標準に戻す（読み込みのときと同じ）
+    partOptionCatalog = partOptionCatalogForBodyKit(bodyKitPartOptionsRuntime, partId);
+    activePartOptions = new Map([...activePartOptions].filter(([family, id]) => partOptionCatalog.some(
+      entry => entry.family === family && entry.options.some(option => option.id === id && !option.is_stock))));
+    carbonUvAttributeSummary = summarizeCarbonUvAttributes(variantSourceModel);
+    rebuildMaterialVariants();
+    refreshModelFrameAfterBodyKit();
+    // URL と引き継ぎ（同じ車の次のペイントで、このキットを使う）
+    bodyKitExplicitlySelected = true;
+    requestedBodyKitPartId = partId;
+    viewerParams.set('body-kit', String(partId));
+    replaceViewerParam('body-kit', String(partId), '');
+    const parts = partOptionsParamValue(activePartOptions);
+    replaceViewerParam('parts', parts, '');
+    viewerParams.delete('parts');
+    if (parts) viewerParams.set('parts', parts);
+    updateBodyKitControl();
+    updateAssemblyInfo();
+    updatePartOptionControls();
+    updateWheelSizeControls();
+    updateOpenPartsControls();
+    reportBodyPartsSelection();
+    refreshDriverViewAfterModelChange();
+    viewerEvent('body-kit-switched', `${partId} ${Math.round(performance.now() - started)}ms`, {
+      bodyKitPartId: partId, previous: previousId, inPlace: true, cached, statusShown, restored, removed: removedCount,
+      parts, playerSaveStateResolved: false});
+  } catch (error) {
+    if (viewerDisposed || loadAbort.signal.aborted) return;
+    viewerEvent('body-kit-switch-failed', String(partId), {message: String(error?.message || error), changed});
+    // 読み込みの前の失敗も後の失敗も、今までどおりの読み直しで開く（失敗の理由は読み直しの側で出る）
+    reloadForBodyKit(partId, 'in-place-failed');
+    return;
+  } finally {
+    if (timer) clearTimeout(timer);
+    bodyKitSwitching = false;
+    bodyKitSelect.disabled = false;
+    partOptionControls?.querySelectorAll('select').forEach(item => { item.disabled = false; });
+    if (statusShown && status.textContent === t('status.body_kit_preparing')) setStatus('');
+    requestRender();
+  }
 }
 
 // 部品の選択（URL の part-selection）を、GLB の部品の候補に合わせて決める。以前はここで旧い部品の欄（#parts）も
@@ -7066,17 +9136,21 @@ function sectionAwareMaterial(
       lo4WheelArchCenters: { value: wheelArchCutoutUniformData().centers },
       lo4WheelArchHalfWidths: { value: wheelArchCutoutUniformData().halfWidths },
       lo4WheelArchEnabled: { value: wheelArchCutoutUniformData().enabled },
+      lo4OpenPartClosed: OPEN_PART_CLOSED_UNIFORM,
     },
     vertexShader: `
       ${directUv ? 'attribute vec2 uv3;' : ''}
+      ${OPEN_PART_VERTEX_DECLARATIONS}
       varying vec2 atlasUv;
       varying vec3 worldNormalValue;
       varying vec3 worldPositionValue;
       void main() {
         atlasUv = ${directUv ? 'vec2(uv3.x * 0.5, uv3.y)' : 'vec2(0.0)'};
         vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-        worldPositionValue = worldPosition.xyz;
-        worldNormalValue = normalize(mat3(modelMatrix) * normal);
+        // 開く部品：模様と光の計算は閉じた姿勢の座標で行う（2026-12-07。動かない部品は単位の行列）
+        mat4 lo4Closed = lo4OpenPartClosedMatrix();
+        worldPositionValue = (lo4Closed * worldPosition).xyz;
+        worldNormalValue = normalize(mat3(lo4Closed) * mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * worldPosition;
       }
     `,
@@ -7320,9 +9394,14 @@ function paintRecordColorForBinding(binding) {
 // なので、前の窓には当てない。色は通る光の色（黒＝いちばん濃い、明るい色ほど透ける）として、
 // 不透明度を、黒（今の見た目）から前の窓（透ける窓）の値へ、色の明るさに応じて寄せ、色を足す。
 // 記録の無いペイントは今までどおり（記録が無いときのゲームの窓の濃さは未確認）。
-function windowTintedGlassProfile(profile, projectionSides) {
+// 窓の原本の色（2026-12-06）：窓の材質の PlayerColorSwitchBool（body_trim_colors.window_glass）が分かれば、それで
+// ペイントの記録を使う窓か決める（分からない窓は今までどおり、前の窓＝投影の面が前だけの材質を除く）。記録を使わない窓・
+// 記録の無いペイントの窓は、原本の GlassColorColorParam（windowOriginalGlassProfile）で描く。
+function windowTintedGlassProfile(profile, projectionSides, original = null) {
   const tint = paintRecordColorForBinding(WINDOW_GLASS_PAINT_BINDING);
-  if (!tint || Number(projectionSides) === WINDSHIELD_GLASS_SIDES) return profile;
+  const usesPlayerColor = typeof original?.player_color_switch === 'boolean'
+    ? original.player_color_switch : Number(projectionSides) !== WINDSHIELD_GLASS_SIDES;
+  if (!tint || !usesPlayerColor) return windowOriginalGlassProfile(profile, original);
   const color = new THREE.Color(tint);
   const luminance = Math.max(0, Math.min(1, 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b));
   const clear = Math.sqrt(luminance);
@@ -7335,16 +9414,94 @@ function windowTintedGlassProfile(profile, projectionSides) {
     fallback: toward(profile.fallback), baseColor: base.getHex(), windowTint: tint};
 }
 
+// 原本の窓の色（通る光の色、GlassColorColorParam）を、窓の不透明度と色の表に入れる（2026-12-06）。
+// 原本の窓の材質の色は、横 glass_window_side #a5b9b9（線形の明るさ 0.46）・後ろ glass_window_rear #a0a0a0（0.35）・
+// 前 glass_windshield #d0e8e7（0.76）。光を通す割合（明るさ）は、今の表の値と合う：後ろ 1−0.35＝0.65（表の後ろ 0.62）、
+// 前 1−0.76＝0.24（表の前 0.20）。そこで、表の値（場面ごとに決めた値）を、いちばん濃い純正の窓（後ろ、0.35）を
+// 基準に、吸う割合（1−明るさ）の比だけ前の窓の値へ寄せる（後ろの色は今のまま、横は比 0.83 で少し透ける）。
+// 色合いは、窓の地の色に「原本の色÷明るさ」を掛ける（明るさは変えず、横・前の窓は少し青緑になる）。
+// 原本の色が無い窓は今までどおり。
+const WINDOW_DARKEST_STOCK_GLASS_LUMINANCE = 0.3515;
+function windowOriginalGlassProfile(profile, original) {
+  const hex = String(original?.glass_rgba_hex || '');
+  if (!/^#[0-9a-f]{8}$/i.test(hex)) return profile;
+  const color = new THREE.Color(hex.slice(0, 7));
+  const luminance = Math.max(0, Math.min(1, 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b));
+  if (luminance <= 0.001) return profile;
+  const absorb = Math.max(0, Math.min(1, (1 - luminance) / (1 - WINDOW_DARKEST_STOCK_GLASS_LUMINANCE)));
+  const toward = value => profile.front + (value - profile.front) * absorb;
+  const base = new THREE.Color(profile.baseColor);
+  base.r = Math.min(1, base.r * color.r / luminance);
+  base.g = Math.min(1, base.g * color.g / luminance);
+  base.b = Math.min(1, base.b * color.b / luminance);
+  return {...profile, rear: toward(profile.rear), top: toward(profile.top), side: toward(profile.side),
+    fallback: toward(profile.fallback), baseColor: base.getHex(), windowOriginalTint: hex.slice(0, 7).toLowerCase()};
+}
+
+// 部品（窓）の原本の窓の色の記録（body_trim_colors.window_glass）。無ければ null。
+function windowGlassOriginalForMesh(mesh) {
+  const records = renderContract?.body_trim_colors?.window_glass;
+  if (!records || typeof records !== 'object') return null;
+  const sha = String(mesh?.userData?.lo4fh6_original_material_sha256
+    || mesh?.geometry?.userData?.lo4fh6_original_material_sha256 || '').toLowerCase();
+  const record = /^[0-9a-f]{64}$/.test(sha) ? records[sha] : null;
+  if (record && /^#[0-9a-f]{8}$/i.test(String(record.glass_rgba_hex || ''))) return record;
+  return windowGlassOriginalFromTrimRecord(mesh);
+}
+
+// 窓の表（window_glass）に無い窓の、部品の色の記録（body_trim_colors.groups）にある原本の窓の色（2026-12-09）。
+// 窓の表は GLB の役割が glass の部品だけから作るので、原本が窓のシェーダーでも役割が trim の部品（#235 で窓として
+// 描く 1397 の屋根の窓 glassT_a 等）や、表の名前の条件に当たらない窓（同じ車の glassR_a の 2 つ目の置き場所）は、
+// 窓の色の記録を持たず、いちばん濃い既定の窓（不透明度 0.96）で描いていた。部品の色の記録は同じ原本（MatI →
+// MaterialBin → ShaderBin の GlassColorColorParam）から読んだ色を持つ。使う人の色の切り替え（PlayerColorSwitchBool）は
+// この記録に無いので null（今までどおり、投影の面が前だけの窓を除いて記録を使う）。
+function windowGlassOriginalFromTrimRecord(mesh) {
+  const record = sourceTrimRecordForMesh(mesh);
+  const hex = String(record?.glass_rgba_hex || '');
+  if (record?.surface !== 'glass' || !WINDOW_SHADER_FAMILY.test(String(record.shader_family || ''))
+      || !/^#[0-9a-f]{8}$/i.test(hex)) return null;
+  return {shader_family: record.shader_family, material_path: record.material_path || null,
+    glass_rgba_hex: hex, glass_color_linear: record.glass_color_linear || null, player_color_switch: null,
+    source: 'body_trim_groups'};
+}
+
 // 窓の材質 1 つに、窓の色を入れた表の値を入れる（作った直後と、場面の切り替えのとき）。
 function applyWindowTintToGlassMaterial(material, baseProfile = glassOpacityProfileForEnvironment(environmentMode)) {
-  const profile = windowTintedGlassProfile(baseProfile, material?.userData?.lo4GlassProjectionSides);
+  const profile = windowTintedGlassProfile(baseProfile, material?.userData?.lo4GlassProjectionSides,
+    material?.userData?.lo4WindowGlassOriginal || null);
   const uniforms = material?.userData?.lo4Uniforms;
   if (uniforms?.lo4GlassAlphaProfile) {
     uniforms.lo4GlassAlphaProfile.value.set(profile.front, profile.rear, profile.top, profile.side);
   }
   if (uniforms?.lo4GlassDefaultAlpha) uniforms.lo4GlassDefaultAlpha.value = profile.fallback;
   if (material?.color) material.color.setHex(profile.baseColor);
-  if (material?.userData) material.userData.lo4WindowTint = profile.windowTint || null;
+  if (material?.userData) {
+    material.userData.lo4WindowTint = profile.windowTint || null;
+    material.userData.lo4WindowOriginalTint = profile.windowTint ? null : (profile.windowOriginalTint || null);
+  }
+}
+
+// 窓の材質の調べの口（2026-12-09。撮影の道具が窓ごとの色・不透明度・原本の窓の記録・模様の層を読む）
+function windowGlassProbe(root) {
+  const rows = [];
+  root?.traverse?.(mesh => {
+    if (!mesh?.isMesh || !glassMaterials.includes(mesh.material)) return;
+    const uniforms = mesh.material.userData?.lo4Uniforms;
+    rows.push({
+      name: mesh.name,
+      source: String(mesh.userData?.lo4fh6_source_mesh_name || mesh.userData?.lo4_source_mesh_name || ''),
+      trim: mesh.userData?.lo4WindowGlassTrim || null,
+      original: mesh.material.userData?.lo4WindowGlassOriginal || null,
+      tint: mesh.material.userData?.lo4WindowTint || null,
+      originalTint: mesh.material.userData?.lo4WindowOriginalTint || null,
+      color: mesh.material.color ? `#${mesh.material.color.getHexString()}` : null,
+      alpha: uniforms?.lo4GlassAlphaProfile?.value?.toArray?.() || null,
+      fallback: uniforms?.lo4GlassDefaultAlpha?.value ?? null,
+      overlay: mesh.userData?.lo4fh6_livery_overlay_added === true,
+      visible: mesh.visible,
+    });
+  });
+  return rows;
 }
 
 // トウフック（TowHook の記録）の色で描く部品か。結び付けの値が TowHook の部品だけ。色が無ければ null。
@@ -7475,7 +9632,10 @@ function sectionAwarePbrMaterial(
     : null;
   // 工場出荷色の 2 つの層（拡散と映り込み、basePaintFactoryMetalLayer）。車体の地の塗装だけ（部品ごとの仕上げには
   // 持ち込まない）。値が無い古い目録・使う人の色の系統は今までどおり（0）。
-  const factoryLayer = assetRouting && kind === 'body' && !sourceBoundPaint && !partPaint
+  // メーカー指定色の項目の材質の部品（partPaint.manufacturer_slot。2026-12-07）は、その工場出荷色の 2 つの層で描く。
+  const factoryLayer = assetRouting && kind === 'body' && partPaint?.manufacturer_slot
+    ? basePaintFactoryMetalLayer(partPaint)
+    : assetRouting && kind === 'body' && !sourceBoundPaint && !partPaint
     && !(sourceFinishDiffersFromBasePaint(sourceFinish, basePaint) && !sourceFinishIsManufacturerBasePaint(sourceFinish, basePaint))
     ? basePaintFactoryMetalLayer(basePaint) : null;
   uniforms.lo4FactoryEnabled = { value: factoryLayer ? 1.0 : 0.0 };
@@ -7500,6 +9660,10 @@ function sectionAwarePbrMaterial(
   uniforms.lo4FlakeFlopEnabled = { value: flakeLayer?.flopColor ? 1.0 : 0.0 };
   uniforms.lo4FlakeFlopColor = { value: flakeLayer?.flopColor ? flakeLayer.flopColor : new THREE.Color(0, 0, 0) };
   uniforms.lo4FlakeFlopPower = { value: flakeLayer?.flopColor ? flakeLayer.flopPower : 2.0 };
+  // ラメの粒の向きで直接の光を映す量・係数・強さ（flakeAnisoGlitter。描かない材質は量 0）
+  uniforms.lo4FlakeAnisoAmount = { value: flakeLayer ? flakeLayer.anisoAmount : 0.0 };
+  uniforms.lo4FlakeAnisoGate = { value: flakeLayer ? flakeLayer.anisoGate : 0.0 };
+  uniforms.lo4FlakeAnisoGain = { value: flakeLayer ? flakeLayer.anisoGain : 0.0 };
   const assetBaseRoughness = Number.isFinite(Number(responseProbe.roughness))
     ? Number(responseProbe.roughness)
     : (Number.isFinite(Number(viewerCandidate.roughness)) ? Number(viewerCandidate.roughness) : 0.23);
@@ -7524,7 +9688,8 @@ function sectionAwarePbrMaterial(
   const assetBaseExposureEnvScale = assetLocalizedAutomotiveResponse && assetAutomotiveBaselineEnvMapIntensity > 0.000001
     ? Math.max(0.5, Math.min(1.5, assetEnvMapIntensity / assetAutomotiveBaselineEnvMapIntensity))
     : 1.0;
-  const assetClearcoat = Number.isFinite(Number(viewerCandidate.clearcoat)) ? Number(viewerCandidate.clearcoat) : 1.0;
+  const assetClearcoat = basePaintHasNoClearcoatLayer(basePaint, profile) ? 0.0
+    : (Number.isFinite(Number(viewerCandidate.clearcoat)) ? Number(viewerCandidate.clearcoat) : 1.0);
   const assetClearcoatRoughness = Number.isFinite(Number(viewerCandidate.clearcoat_roughness)) ? Number(viewerCandidate.clearcoat_roughness) : 0.0;
   const assetFlakeResponseStrength = Number.isFinite(Number(viewerCandidate.flake_response_strength))
     ? Math.max(0.0, Math.min(1.0, Number(viewerCandidate.flake_response_strength))) : 0.0;
@@ -7601,6 +9766,15 @@ function sectionAwarePbrMaterial(
       clearcoatRoughness: isGlass ? 0.08 : ((reflectionBoost || reflectionOnly) ? 0.0 : (assetRouting ? assetClearcoatRoughness : 0.11)),
     } : {}),
   }));
+  // カーボンの糸の向きの光り方（carbonWeaveAnisotropyForPaint の説明。2026-12-07）
+  const weave = physical && detailNormalSlot && profile === 'asset_routing' && kind === 'body'
+    ? carbonWeaveAnisotropyForPaint(basePaint, sourceBoundPaint || partPaint ? finishLook : null) : null;
+  if (weave) {
+    // マスクは three.js の光り方の向きの画像の口（anisotropyMap）で渡す（UV・繰り返しは画像の channel・repeat）。
+    // 中身の読み方は installPaintCarbonWeave で差し替える。
+    material.anisotropy = weave.strength;
+    material.anisotropyMap = weave.texture;
+  }
   const shaderConstant = value => Number(Number(value).toFixed(6));
   uniforms.lo4ConstBaseRoughness = { value: shaderConstant(assetBaseRoughness) };
   uniforms.lo4ConstBaseMetalness = { value: shaderConstant(assetBaseMetalness) };
@@ -7620,6 +9794,8 @@ function sectionAwarePbrMaterial(
   uniforms.lo4FinishRoughnessShift = { value: finishLook.roughnessShift };
   // 色の入力の無い模様の仕上げは、模様の画像の色そのもの（記録・車体の色を掛けない）
   if (finishLook.selfColored) material.color.setHex(0xffffff);
+  // 開く部品の「開いた姿勢 → 閉じた姿勢」の行列（すべての材質で同じ物を共有する。2026-12-07）
+  uniforms.lo4OpenPartClosed = OPEN_PART_CLOSED_UNIFORM;
   material.userData.lo4Uniforms = uniforms;
   material.userData.lo4BaseClearcoatScaleHomeSoft = baseClearcoatScaleHomeSoft;
   material.userData.lo4MaterialMode = `${profile}-section-aware-v2`;
@@ -7630,22 +9806,30 @@ function sectionAwarePbrMaterial(
   // uniform は材質ごとに持つ。鍵には、シェーダーの文の形を変えるもの（反射の強さのブロックを入れるか）だけを入れる。
   // 2026-11-20：粒と照明のブロックは uniform にしたので鍵から外した。細かい凹凸の塊と法線のテクスチャは、資源の割り当て
   // でガラスでないときに常に入れ、有無は uniform で渡す（v10）。
-  material.customProgramCacheKey = () => `lo4fh6-${profile}-v10:${kind}:${directUv ? 1 : 0}:${glassMode}:${detailNormalSlot ? 1 : 0}`;
+  // カーボンの糸の向きの光り方（weave。2026-12-07）は three.js の anisotropy でシェーダーの形が変わるので鍵に入れる。
+  material.customProgramCacheKey = () => `lo4fh6-${profile}-v10:${kind}:${directUv ? 1 : 0}:${glassMode}:${detailNormalSlot ? 1 : 0}${weave ? ':weave' : ''}`;
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
       `#include <common>
       ${directUv ? 'attribute vec2 uv3;' : ''}
+      ${OPEN_PART_VERTEX_DECLARATIONS}
       varying vec2 lo4AtlasUv;
       varying vec3 lo4WorldNormal;
-      varying vec3 lo4WorldPosition;`
+      varying vec3 lo4WorldPosition;
+      varying vec3 lo4PaintNormal;
+      varying vec3 lo4PaintPosition;`
     ).replace(
       '#include <worldpos_vertex>',
       `#include <worldpos_vertex>
       lo4AtlasUv = ${directUv ? 'vec2(uv3.x * 0.5, uv3.y)' : 'vec2(0.0)'};
       lo4WorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;
-      lo4WorldNormal = normalize(mat3(modelMatrix) * normal);`
+      lo4WorldNormal = normalize(mat3(modelMatrix) * normal);
+      // 開く部品：模様・ラメ・切り欠きは閉じた姿勢の座標で引く（2026-12-07。動かない部品は単位の行列）
+      mat4 lo4Closed = lo4OpenPartClosedMatrix();
+      lo4PaintPosition = (lo4Closed * vec4(lo4WorldPosition, 1.0)).xyz;
+      lo4PaintNormal = normalize(mat3(lo4Closed) * lo4WorldNormal);`
     );
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
@@ -7707,6 +9891,9 @@ function sectionAwarePbrMaterial(
       uniform float lo4FlakeFlopEnabled;
       uniform vec3 lo4FlakeFlopColor;
       uniform float lo4FlakeFlopPower;
+      uniform float lo4FlakeAnisoAmount;
+      uniform float lo4FlakeAnisoGate;
+      uniform float lo4FlakeAnisoGain;
       // ラメの色（見る角度で 2 色目へ移る材質は、地の色と同じ重みで移す。原本の式）。
       vec3 lo4FlakeColorAt(float ndotv) {
         if (lo4FlakeFlopEnabled < 0.5) return lo4FlakeColor;
@@ -7725,6 +9912,8 @@ function sectionAwarePbrMaterial(
       varying vec2 lo4AtlasUv;
       varying vec3 lo4WorldNormal;
       varying vec3 lo4WorldPosition;
+      varying vec3 lo4PaintNormal;
+      varying vec3 lo4PaintPosition;
       float lo4LiveryCoverage = 0.0;
       float lo4HasSelectedSlot = 0.0;
 
@@ -7859,18 +10048,22 @@ function sectionAwarePbrMaterial(
       for (int lo4Wheel = 0; lo4Wheel < 4; ++lo4Wheel) {
         if (lo4Wheel >= lo4WheelArchEnabled) break;
         vec4 arch = lo4WheelArchCenters[lo4Wheel];
-        vec3 delta = lo4WorldPosition - arch.xyz;
+        vec3 delta = lo4PaintPosition - arch.xyz;
         if (length(delta.yz) < arch.w && abs(delta.x) < lo4WheelArchHalfWidths[lo4Wheel]) discard;
       }` : ''}
       float lo4SelectedSlot = -1.0;
-      vec4 lo4Decal = lo4SampleLivery(normalize(lo4WorldNormal), lo4WorldPosition, lo4SelectedSlot);
+      vec4 lo4Decal = lo4SampleLivery(normalize(lo4PaintNormal), lo4PaintPosition, lo4SelectedSlot);
       ${isGlass ? `if (!gl_FrontFacing || ${disableGlassLivery ? 'true' : 'false'}) lo4Decal.a = 0.0;` : ''}
       lo4LiveryCoverage = clamp(lo4Decal.a, 0.0, 1.0);
       lo4HasSelectedSlot = lo4SelectedSlot >= 0.0 ? 1.0 : 0.0;
       ${assetRouting && kind === 'body' ? '// 2 色の仕上げ：見る角度が浅いほど 2 色目へ（ステッカーの下）。\n      float lo4FlopNdotV = abs(dot(normalize(lo4WorldNormal), normalize(cameraPosition - lo4WorldPosition)));\n      if (lo4FlopEnabled > 0.5) { diffuseColor.rgb = mix(diffuseColor.rgb, lo4FlopColor, clamp(lo4FlopStrength * (1.0 - pow(smoothstep(0.0, 1.0, lo4FlopNdotV), lo4FlopPower)), 0.0, 1.0)); }\n      // ラメの細かい粒の平均の色を地の色に混ぜる（ステッカーの下）。ラメの色も角度で 2 色目へ移る。粒を使わない材質は飛ばす。\n      if (lo4FlakeEnabled > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, lo4FlakeColorAt(lo4FlopNdotV), lo4FlakeTint);' : ''}
       diffuseColor.rgb = mix(diffuseColor.rgb, lo4Decal.rgb, lo4Decal.a);
       ${reflectionOnly && !isGlass ? 'diffuseColor.rgb = vec3(0.0);' : ''}
-      ${isGlass ? `// 窓の縁（見る角度が浅い所）ほど不透明に寄せる（割合 0.35。ペイントによらない定数。2026-11-29）
+      ${isGlass ? `// 窓の模様の色（2026-12-09）：原本の窓のシェーダー（car_window の画素の段）は、模様の色（覆う割合で割った色）を
+      // 窓の面の色へ、覆う割合の 6.667 倍（0.15 で全部）で混ぜ、不透明度は別に覆う割合を足す。半透明の層も層の色のまま
+      // 見え、窓の暗い色と混ざって暗くならない（今までは覆う割合でそのまま混ぜていた）。
+      diffuseColor.rgb = mix(diffuseColor.rgb, lo4Decal.rgb, clamp(lo4Decal.a * ${WINDOW_LIVERY_COLOR_GAIN_GLSL}, 0.0, 1.0));
+      // 窓の縁（見る角度が浅い所）ほど不透明に寄せる（割合 0.35。ペイントによらない定数。2026-11-29）
       float lo4GlassEdge = pow(1.0 - abs(dot(normalize(lo4WorldNormal), normalize(cameraPosition - lo4WorldPosition))), 2.0);
       diffuseColor.a = mix(mix(lo4GlassBaseAlpha(lo4SelectedSlot), 1.0, lo4GlassEdge * 0.35), 1.0, lo4Decal.a);` : ''}`
     );
@@ -7916,6 +10109,20 @@ function sectionAwarePbrMaterial(
           material.roughness = mix(material.roughness, min(1.0, lo4FactoryFlakeRoughness + geometryRoughness),
             lo4FactoryWeight * lo4FactoryC);
         }`
+      );
+    }
+    if (isGlass) {
+      // 模様の無い窓の面は、光で拡散して明るくならない（2026-12-09）。原本の窓のシェーダー（car_window）は、
+      // 模様の無い所の不透明度がほぼ 0（0.005 と汚れの分）で、窓は通る光の色（GlassColor）と映り込みで見え、地の色を
+      // 光で照らす量は模様の覆う割合に比例する。今までは窓の地の色（明るい窓の色の記録では明るい色）を光で照らして
+      // いたので、2003 Celica（295、窓の記録 #35b2a5）の屋根の窓 glassT・後ろの窓が明るい青緑の板に見え、ゲームの
+      // 黒に近い窓（利用者の画像。屋根の窓の明るさ 15/255、車体 150/255）と違っていた。直接・間接の拡散を模様の覆う
+      // 割合で掛ける（模様の所は今までどおり照らす）。映り込み（鏡面）と不透明度は今までどおり。
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        reflectedLight.directDiffuse *= lo4LiveryCoverage;
+        reflectedLight.indirectDiffuse *= lo4LiveryCoverage;`
       );
     }
     if (assetRouting && !isGlass) {
@@ -7993,7 +10200,7 @@ function sectionAwarePbrMaterial(
           `#ifdef USE_ENVMAP
           if (lo4FlakeEnabled > 0.5) {
             // ラメの粒：升ごとに粒かどうかと向きを決め、粒の向きで環境の映り込みを足す。
-            vec3 lo4FlakeCell = lo4WorldPosition * lo4FlakeDensity;
+            vec3 lo4FlakeCell = lo4PaintPosition * lo4FlakeDensity;
             vec3 lo4FlakeId = floor(lo4FlakeCell);
             float lo4FlakeFootprint = length(fwidth(lo4FlakeCell));
             float lo4FlakeDetail = 1.0 - smoothstep(0.6, 1.6, lo4FlakeFootprint);
@@ -8009,6 +10216,39 @@ function sectionAwarePbrMaterial(
             // 光る粒は塗装が見えている割合だけ（ペイントで覆われた所は光らない。2026-11-19、Car 2542・3735・3051 の黒い車体）。
             float lo4FlakeExposure = 1.0 - lo4HasSelectedSlot * lo4LiveryCoverage;
             reflectedLight.indirectSpecular += lo4FlakeColorAt(abs(dot(geometryNormal, geometryViewDir))) * lo4FlakeRadiance * lo4FlakeStrength * lo4FlakeExposure;
+            // ラメの粒の向きで直接の光を映す（flakeAnisoGlitter の説明。2026-12-06）。粒の傾きを量で割った s だけ、
+            // 映り込みの法線を粒の向きへ曲げ、場面の直接の光（平行光）の GGX の映り込みを粒の所に足す。
+            #if NUM_DIR_LIGHTS > 0
+            float lo4AnisoWeight = lo4FlakeHere * lo4FlakeDetail * lo4FlakeExposure * lo4FlakeAnisoGain;
+            if (lo4FlakeAnisoAmount > 0.0 && lo4AnisoWeight > 0.0) {
+              vec3 lo4AnisoN = geometryNormal;
+              vec3 lo4AnisoT = lo4FlakeNormal - lo4AnisoN * dot(lo4AnisoN, lo4FlakeNormal);
+              float lo4AnisoTLength = length(lo4AnisoT);
+              float lo4AnisoS = clamp((1.0 - clamp(dot(lo4FlakeNormal, lo4AnisoN), 0.0, 1.0)) / lo4FlakeAnisoAmount, 0.0, 1.0)
+                * lo4FlakeAnisoGate;
+              vec3 lo4AnisoBent = lo4AnisoTLength > 1e-5
+                ? normalize(lo4AnisoT / lo4AnisoTLength * lo4AnisoS + lo4AnisoN * sqrt(max(0.0, 1.0 - lo4AnisoS * lo4AnisoS)))
+                : lo4AnisoN;
+              float lo4AnisoAlpha = max(0.02, lo4FlakeRoughness * lo4FlakeRoughness);
+              float lo4AnisoAlpha2 = lo4AnisoAlpha * lo4AnisoAlpha;
+              vec3 lo4AnisoLight = vec3(0.0);
+              vec3 lo4AnisoL;
+              vec3 lo4AnisoH;
+              float lo4AnisoNH;
+              float lo4AnisoDen;
+              #pragma unroll_loop_start
+              for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+                lo4AnisoL = directionalLights[ i ].direction;
+                lo4AnisoH = normalize(lo4AnisoL + geometryViewDir);
+                lo4AnisoNH = clamp(dot(lo4AnisoBent, lo4AnisoH), 0.0, 1.0);
+                lo4AnisoDen = lo4AnisoNH * lo4AnisoNH * (lo4AnisoAlpha2 - 1.0) + 1.0;
+                lo4AnisoLight += directionalLights[ i ].color * clamp(dot(lo4AnisoBent, lo4AnisoL), 0.0, 1.0)
+                  * lo4AnisoAlpha2 / (PI * lo4AnisoDen * lo4AnisoDen) * 0.25;
+              }
+              #pragma unroll_loop_end
+              reflectedLight.directSpecular += lo4FlakeColorAt(abs(dot(geometryNormal, geometryViewDir))) * lo4AnisoLight * lo4AnisoWeight;
+            }
+            #endif
           }
           #endif
           #include <aomap_fragment>`
@@ -8037,9 +10277,46 @@ function sectionAwarePbrMaterial(
           : 'metalnessFactor = mix(0.0, max(lo4AssetBaseMetalness, 0.35), lo4MetalnessBaseExposure);'}`
       );
     }
+    if (weave) installPaintCarbonWeave(shader);
     material.userData.lo4CompiledShader = shader;
   };
   return material;
+}
+
+// 車体の塗装の道のカーボン（地の塗装・部品ごとの仕上げ・メーカー指定色の項目の材質）の、糸の向きの光り方（2026-12-07）。
+// 原本の car_carbonfiber(_user) は AnisoStrength（0.8）で、織り目のマスク（WeaveMask_Texture）の白い升と黒い升で
+// 光り方の向きを 90 度回す（部品の道の installCarbonWeave と同じ決まり）。マスクは部品の道の carbon_weave と同じ
+// UV の 2 本目・材質の U/V_Tiling（既定 50）で引く（地の塗装は base_paint_material.detail_mask_probe の画像を
+// weave_uv_channel・weave_repeat にした物、部品は仕上げの表の weave）。凹凸の画像（1 本目・32）と同じ UV にすると、
+// 1 本目の UV の密度が部品で違い、1069 の前のフェンダーで升が 60 画素ほどの大きな市松になった（2026-12-07 の撮影）。
+// 遠くでは弱める：升（マスクの 1 繰り返しに 4×4）が画素より小さくなると、向きの切り替えが折り返して粗い市松の塊になる
+// （#222 で凹凸の傾きから向きを決めたときに 1069 で出た）。そこで (1) ミップで平均したマスクの濃淡（|2m−1|、升が
+// つぶれると 0）と、(2) 1 画素あたりの繰り返しの数（UV の微分）で強さを 0 へ下げる。ステッカーの所は強さ 0。
+function carbonWeaveAnisotropyForPaint(paint, partLook) {
+  const family = String(paint?.shader_family || '').toLowerCase();
+  if (!['car_carbonfiber', 'car_carbonfiber_user'].includes(family)) return null;
+  const strength = partLook ? Number(partLook.weaveStrength)
+    : Number(paint?.viewer_candidate?.anisotropy_strength ?? paint?.game_material_parameters?.anisotropy_strength);
+  const texture = partLook ? partLook.weave : (baseDetailMaskProbeTextures.get('weave') || null);
+  if (!texture || !Number.isFinite(strength) || strength <= 0.0) return null;
+  return {texture, strength: Math.min(1.0, strength)};
+}
+
+// 升の大きさで弱める範囲（1 画素あたりのマスクの繰り返しの数）。升は 1 繰り返しに 4 つなので、0.03 で 1 升 約 8 画素、
+// 0.07 で 1 升 約 3.6 画素（1392 のウイングで 1 升 6 画素ほどの所がぎざぎざに見えたので、0.06〜0.15 から狭めた）。
+const PAINT_WEAVE_FADE_START = 0.03;
+const PAINT_WEAVE_FADE_END = 0.07;
+function installPaintCarbonWeave(shader) {
+  // three.js の光り方の向きの画像の読み方（rg＝向き、b＝強さ）を、マスクの R で向きを 90 度回す読み方に差し替える
+  const anchor = 'vec2 anisotropyV = anisotropyMat * normalize( 2.0 * anisotropyPolar.rg - vec2( 1.0 ) ) * anisotropyPolar.b;';
+  if (!THREE.ShaderChunk.lights_physical_fragment.includes(anchor)) throw new Error('カーボンの光り方の向きの文が見つかりません');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <lights_physical_fragment>', THREE.ShaderChunk.lights_physical_fragment.replace(anchor, `
+    float lo4WeaveMask = anisotropyPolar.r;
+    vec2 lo4WeaveSpan = max( abs( dFdx( vAnisotropyMapUv ) ), abs( dFdy( vAnisotropyMapUv ) ) );
+    float lo4WeaveDetail = ( 1.0 - smoothstep( ${PAINT_WEAVE_FADE_START.toFixed(3)}, ${PAINT_WEAVE_FADE_END.toFixed(3)}, max( lo4WeaveSpan.x, lo4WeaveSpan.y ) ) )
+      * abs( 2.0 * lo4WeaveMask - 1.0 ) * lo4HasSelectedSlot * ( 1.0 - lo4LiveryCoverage );
+    vec2 anisotropyV = mix( anisotropyVector, vec2( - anisotropyVector.y, anisotropyVector.x ), step( 0.5, lo4WeaveMask ) ) * lo4WeaveDetail;`));
 }
 
 function basicSectionAwareMaterial(
@@ -8434,6 +10711,7 @@ function inspectionFloorY(assembly, fallback) {
 function frameModel(bounds, preferredDirection = null, preferredUp = null) {
   // 車種共通の左前方サムネイル向き。6方向の手動選択は方向引数を優先。
   const isDefaultThumbnailCamera = preferredDirection === null;
+  bounds = displayedVehicleBounds(bounds);  // 車体をひっくり返しているときは回した後の箱（2026-12-07）
   const direction = preferredDirection?.clone()
     || thumbnailCameraDirection((x, y, z) => new THREE.Vector3(x, y, z));
   const framed = frameVisibleCar(camera, bounds, direction, {up: preferredUp});
@@ -8441,6 +10719,8 @@ function frameModel(bounds, preferredDirection = null, preferredUp = null) {
   controls.minDistance = framed.extent * 0.45;
   controls.maxDistance = framed.extent * 20;
   controls.update();
+  // ガレージの壁を出しているとき、車全体が入るこの距離までは壁の外でも許す（keepCameraInGarage）
+  garageFramedDistance = camera.position.distanceTo(controls.target);
   homeCamera = camera.position.clone();
   homeTarget = controls.target.clone();
   if (isDefaultThumbnailCamera) {
@@ -9418,10 +11698,14 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
     : glassMode === 'flat'
       ? sectionAwareMaterial
       : bodyMaterialFactory;
-  const liveryMaterial = (kind, allowedSides, projectionSides, directUv, wheelArchProfile = null, sourceFinish = null) => {
+  const liveryMaterial = (kind, allowedSides, projectionSides, directUv, wheelArchProfile = null, sourceFinish = null,
+    windowGlassOriginal = null) => {
     const wheelArchKey = kind === 'body' ? String(wheelArchProfile?.key || 'default') : 'none';
     const finishKey = sourceFinish ? ':original-finish:' + sourceFinish.originalMaterialBindingHash : '';
-    const key = `${variantMode}:${kind}:${allowedSides}:${projectionSides}:${directUv ? 1 : 0}:${glassMode}:${wheelArchKey}${finishKey}`;
+    // 窓の原本の色（windowGlassOriginalForMesh。2026-12-06）は窓の材質ごとに分ける
+    const windowKey = kind === 'glass' && windowGlassOriginal
+      ? `:window:${windowGlassOriginal.glass_rgba_hex}:${windowGlassOriginal.player_color_switch}` : '';
+    const key = `${variantMode}:${kind}:${allowedSides}:${projectionSides}:${directUv ? 1 : 0}:${glassMode}:${wheelArchKey}${finishKey}${windowKey}`;
     if (!materialCache.has(key)) {
       const materialFactory = kind === 'glass' ? glassMaterialFactory : bodyMaterialFactory;
       // Base Paintの色は診断用材質応答モードから独立している。
@@ -9470,6 +11754,7 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
       if (kind === 'glass') material.side = THREE.DoubleSide;
       if (kind === 'glass' && material?.userData) {
         material.userData.lo4GlassProjectionSides = projectionSides;
+        material.userData.lo4WindowGlassOriginal = windowGlassOriginal;
         applyWindowTintToGlassMaterial(material);
       }
       materialCache.set(key, material);
@@ -9481,8 +11766,14 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
   // 原本の材質のまま描く部品の上に重ねる、ペイントのステッカーの層だけの材質（2026-11-27）。車体のペイントと同じ
   // 作り（覆い・投影・色の調整）で、色はステッカーの色、透明度はステッカーの覆う割合にし、覆わない所は捨てる。
   // 下地の色・ラメ等は混ぜない。資源の割り当て（PBR の材質）のときだけ作る。シェーダーは 1 つ足す（鍵は固定）。
-  const liveryOverlayMaterial = (allowedSides, projectionSides) => {
-    const key = `${variantMode}:livery-overlay:${allowedSides}:${projectionSides}`;
+  // 切り抜き（2026-12-09）：下の部品の材質が切り抜き（網の穴の開いた板等。alphaMap と alphaTest）なら、その画像と
+  // 値を渡し、画像の値が値より小さい所（穴）を捨てる（下の材質と同じ穴。層の覆う割合は変えない）。値は uniform で渡す。
+  const liveryOverlayMaterial = (allowedSides, projectionSides, baseMaterial = null) => {
+    const cutoutMap = baseMaterial?.alphaMap || null;
+    const cutoff = Number(baseMaterial?.alphaTest);
+    const cutout = cutoutMap && cutoff > 0 && cutoff < 1;
+    const key = `${variantMode}:livery-overlay:${allowedSides}:${projectionSides}`
+      + (cutout ? `:cutout:${cutoutMap.uuid}:${cutoff}` : '');
     if (!materialCache.has(key)) {
       const material = bodyMaterialFactory(paintTexture, [mask0, mask1, mask2], 0x000000, 'body', allowedSides,
         projectionSides, projectionBounds, true, true, null);
@@ -9490,6 +11781,11 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
         material?.dispose?.();
         materialCache.set(key, null);
         return null;
+      }
+      if (cutout) {
+        material.alphaMap = cutoutMap;
+        material.userData.lo4Uniforms.lo4OverlayCutoff = {value: cutoff};
+        material.userData.lo4OverlayCutout = cutoff;
       }
       const previous = material.onBeforeCompile;
       material.onBeforeCompile = (shader, renderer) => {
@@ -9501,9 +11797,18 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
       // 原本の材質の部品の上に重ねる層：ステッカーの色と覆う割合だけを出す（覆わない所は描かない）
       diffuseColor = vec4(lo4Decal.rgb, lo4Decal.a);
       if (diffuseColor.a < 0.004) discard;`);
+        if (cutout) {
+          const chunk = '#include <alphamap_fragment>';
+          if (!shader.fragmentShader.includes(chunk)) throw new Error('切り抜きの層の材質の文が見つかりません');
+          shader.uniforms.lo4OverlayCutoff = material.userData.lo4Uniforms.lo4OverlayCutoff;
+          shader.fragmentShader = `uniform float lo4OverlayCutoff;
+${shader.fragmentShader.replace(chunk,
+            `// 下の材質の切り抜き（穴）を抜く。層の覆う割合は変えない
+      if (texture2D(alphaMap, vAlphaMapUv).g < lo4OverlayCutoff) discard;`)}`;
+        }
       };
       const previousKey = material.customProgramCacheKey;
-      material.customProgramCacheKey = () => `${previousKey()}:livery-overlay`;
+      material.customProgramCacheKey = () => `${previousKey()}:livery-overlay${cutout ? ':cutout' : ''}`;
       // 下の部品と同じ面なので手前へずらす
       material.polygonOffset = true;
       material.polygonOffsetFactor = -1;
@@ -9691,6 +11996,21 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
       // 塗装に上げたカーボン等の部品は、結び付いた塗る場所の記録の仕上げで描く（車体の地の色で塗らない）。
       const groupFinish = sourceFinish
         || (variantMode === 'asset_routing' ? recoveredPaintGroupFinish(child) : null);
+      // メーカー指定色の項目の材質が色でない塗る場所（2026-12-07。Stripes の livery_sticker・nodraw 等）：原本の
+      // livery_sticker（シェーダー car_livery、画像の割当なし）はペイントのステッカーだけを載せ、nodraw（car_nodraw）は
+      // 描かない。以前は先頭の項目（車体）の色で塗っていた。ステッカーの層を作れない（UV が無い等）ときは描かない。
+      const slotKind = groupFinish?.manufacturer_slot_material_kind;
+      const slotOverlay = slotKind === 'livery' && directUv
+        ? liveryOverlayMaterial(meshAllowedSides(child, category), meshProjectionSides(child)) : null;
+      if (slotKind === 'livery' || slotKind === 'nodraw') {
+        if (slotOverlay) {
+          child.material = slotOverlay;
+          child.castShadow = false;
+        } else {
+          child.visible = false;
+        }
+        child.userData.manufacturerSlotMaterialKind = slotKind;
+      } else {
       child.material = liveryMaterial(
         'body',
         meshAllowedSides(child, category),
@@ -9699,6 +12019,7 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
         wheelArchProfile,
         groupFinish
       );
+      }
       child.userData.lo4_wheel_arch_suppression_profile = wheelArchProfile.key;
       wheelArchSuppressionProfiles[wheelArchProfile.key] = (wheelArchSuppressionProfiles[wheelArchProfile.key] || 0) + 1;
       paintCount += 1;
@@ -9708,10 +12029,15 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
         'glass',
         meshAllowedSides(child, category),
         meshProjectionSides(child),
-        directUv
+        directUv,
+        null,
+        null,
+        windowGlassOriginalForMesh(child)
       );
       child.renderOrder = 2;
       glassCount += 1;
+      // 窓として描く trim の部品で、模様の UV が車体の範囲にある物には、車体の面の模様の層を重ねる（2026-12-08）
+      if (windowTrimDrawsBodyLivery(child)) liveryOverlayTargets.push(child);
     } else if (category === 'hidden') {
       child.visible = false;
     } else if (child.userData?.lo4fh6_factory_livery_sticker_shown) {
@@ -9933,19 +12259,25 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
   // 形（geometry）は共有する。表示・非表示は親に従う（子の印は持たせない）。影は落とさない。
   let liveryOverlayCount = 0;
   for (const target of liveryOverlayTargets) {
-    const material = liveryOverlayMaterial(meshAllowedSides(target, 'paint'), meshProjectionSides(target));
+    const material = liveryOverlayMaterial(meshAllowedSides(target, 'paint'), meshProjectionSides(target),
+      target.material);
     if (!material) continue;
     const overlay = new THREE.Mesh(target.geometry, material);
     overlay.name = `${target.name || 'part'} livery overlay`;
     overlay.userData = {lo4fh6_livery_overlay: true};
     overlay.castShadow = false;
     overlay.receiveShadow = target.receiveShadow;
-    overlay.renderOrder = 1;
+    // 窓として描く部品（windowTrimDrawsBodyLivery）の模様の層は、窓（renderOrder 2・半透明）の後に描く（2026-12-09）。
+    // 前に描くと、窓の暗い面（不透明度 0.88〜0.96）が模様の上に重なり、1397 Agera のエンジンの覆いの窓で、車体と同じ
+    // クリーム色の模様が暗い板に見えていた。原本の窓のシェーダー（car_window）は、模様の色を窓の面の色に混ぜ、
+    // 模様の覆う割合で不透明にする（模様は窓の面そのもの）。ゲームの画像でも覆いの窓は車体と同じ色に見える。
+    overlay.renderOrder = target.userData?.lo4WindowGlassTrim === 'glass' ? WINDOW_TRIM_LIVERY_RENDER_ORDER : 1;
     overlay.frustumCulled = target.frustumCulled;
     target.add(overlay);
     target.userData.lo4fh6_livery_overlay_added = true;
     liveryOverlayCount += 1;
   }
+  window.__lo4fh6WindowGlassProbe = () => windowGlassProbe(root);
   // 標準原本Normalを採用した車両では、同じ最終シーン内のTireを
   // 過去の診断用ラバーへ部分的に戻して「表示成功」としない。
   // FEOWだけの旧受入経路、未対応Tire単体の診断表示はここでは変更しない。
@@ -11182,7 +13514,9 @@ const PAINT_SWAP_VARIABLE_PARAMS = new Set(['part-selection', 'lo4fh6-load', 'bo
 function paintSwapViewSettings() {
   return JSON.stringify([materialMode, glassMode, environmentMode, reflectionAngle, reflectionStrengthExplicit,
     reflectionStrength, renderQuality, aaMode, compareMode, compareSplit, differenceGain, displayPreset,
-    wheelsVisible, Boolean(controls.autoRotate)]);
+    wheelsVisible]);
+  // 自動回転の入・切は比べない（2026-12-09）。入・切は Viewer の設定に保存されて読み直しても同じになり、差し替えは
+  // 回したまま視点を持ち越す。以前は回し始めた後の差し替えを断って読み直し、視点・開け閉めが初めに戻っていた
 }
 let paintSwapInitialViewSettings = null;
 
@@ -11270,6 +13604,8 @@ function persistentPageResources() {
     flatDetailNormalTexture]) {
     if (texture?.isTexture) found.textures.add(texture);
   }
+  // 灯の光の輪の画像（2026-12-09。光の輪の無い車へ替えても捨てない）
+  if (carLampGlowTexture?.isTexture) found.textures.add(carLampGlowTexture);
   // 光り方の画像の部品の平らな法線の見え方（2026-11-29。画像の実体は flatDetailNormal と共有なので捨てない）
   for (const texture of partRmaoFlatNormals.values()) found.textures.add(texture);
   // 同じ車の差し替えで写しを作る元の場面（形・画像・材質。2026-11-20）。
@@ -11504,6 +13840,21 @@ async function swapPaint(nextUrl) {
   if (!sameMesh && ['paint', 'first', 'parts'].includes(String(nextProgressive.stage || ''))) {
     captureProgressiveFreezeFrame();
   }
+  // 同じ車（同じ車体の GLB か、同じ車の番号）の差し替えでは、視点（位置・向き・寄り）と車体のひっくり返しを持ち越す
+  // （2026-12-09。ペイント無しの欄で色・リム等を替えるたびに初めの位置へ戻っていた）。運転席の視点は、読み込みの後の
+  // refreshDriverViewAfterModelChange が同じ向きで置き直す。自動回転・開け閉めは差し替えで変えない
+  const nextCarId = Number(manifest?.livery?.target_car_id) || 0;
+  const sameCar = sameMesh || (nextCarId > 0 && nextCarId === currentCarId());
+  const keptCameraPose = sameCar ? {
+    position: camera.position.clone(), quaternion: camera.quaternion.clone(), up: camera.up.clone(),
+    target: controls.target.clone(),
+  } : null;
+  // 前に残した読み直しの控えは捨てる（差し替えに失敗して読み直すときは、下で今の視点を残し直す）
+  try {
+    window.sessionStorage.removeItem('lo4fh6-viewer-reload-state-v1');
+  } catch (_error) {
+    // sessionStorage が使えなくても差し替えは続ける
+  }
   paintSwapInProgress = true;
   carSwapInProgress = !sameMesh;
   reportPaintSwap({accepted: true, same_mesh: sameMesh});
@@ -11513,6 +13864,11 @@ async function swapPaint(nextUrl) {
     lastMeshBuffer = null;
     currentLocalMeshId = '';
     dropCarTextureCaches();
+    // 車体のひっくり返しは、別の車では元の向きに戻す（開き直したときと同じ。2026-12-07）
+    if (!sameCar) {
+      vehicleFlipped = false;
+      if (flipVehicleCheckbox) flipVehicleCheckbox.checked = false;
+    }
   }
   // 車ごとに同じテクスチャ（覆い・飾りの画像と見え方）は持ち越す（読み込みと GPU への送りを省く。2026-11-20）。
   // 別の車でも、覆いは中身（SHA）が同じ物だけ使い回し、違う物は最初の 1 枚の後に捨てる。
@@ -11559,7 +13915,7 @@ async function swapPaint(nextUrl) {
   }
   if (sameMesh) {
     viewerEvent('paint-swap-started', '', {meshBytes: lastMeshBuffer.byteLength});
-    paintSwapPreloaded = {manifest, meshBuffer: lastMeshBuffer};
+    paintSwapPreloaded = {manifest, meshBuffer: lastMeshBuffer, cameraPose: keptCameraPose};
   } else {
     // 別の車：目録だけ持ち越し、GLB はサーバーから読む。途中の段（paint）なら、ペイントの画像を先に作って車体の形を待つ
     viewerEvent('car-swap-started', '', {progressiveStage: String(nextProgressive.stage || 'complete')});
@@ -11568,12 +13924,22 @@ async function swapPaint(nextUrl) {
     // 応答の識別が目録の local_mesh_id と同じときだけ使う（違えば今までどおり頼み直す）。途中の段（paint）は GLB が無い。
     const earlyMesh = nextProgressive.stage !== 'paint' && manifest?.inspection_runtime?.local_mesh === true
       ? fetchSwapMeshInWorker('./api/local-mesh') : null;
-    paintSwapPreloaded = {manifest, carSwap: true, early: earlyMesh ? {mesh: earlyMesh} : null};
+    paintSwapPreloaded = {manifest, carSwap: true, early: earlyMesh ? {mesh: earlyMesh} : null,
+      cameraPose: keptCameraPose};
   }
+  // 同じ車の差し替えを読み直しで終えるときは、持ち越す視点を読み直しの控えに残す
+  const reloadKeepingView = () => {
+    if (keptCameraPose) {
+      camera.position.copy(keptCameraPose.position);
+      controls.target.copy(keptCameraPose.target);
+      saveViewerReloadState();
+    }
+    window.location.replace(target.href);
+  };
   // 最初の 1 枚が読み込みの時間切れまでに描けなければ、新しい URL でページを読み直す（最初の読み込みと同じ安全策）。
   window.clearTimeout(paintSwapTimer);
   paintSwapTimer = window.setTimeout(() => {
-    if (paintSwapInProgress) window.location.replace(target.href);
+    if (paintSwapInProgress) reloadKeepingView();
   }, viewerLoadTimeoutMs);
   try {
     await loadPackage();
@@ -11586,7 +13952,7 @@ async function swapPaint(nextUrl) {
     window.clearTimeout(paintSwapTimer);
     paintSwapInProgress = false;
     carSwapInProgress = false;
-    window.location.replace(target.href);
+    reloadKeepingView();
     return {accepted: true, reloaded: true};
   }
   return {accepted: true};
@@ -11757,6 +14123,7 @@ async function loadPackage() {
     }
     updateDemoTitle();
     updateVehicleInfo();
+    plainPaintMenu.update(manifest);
     const runtime = manifest.inspection_runtime || {};
     renderContract = runtime.render_contract || {};
     // 段階に分けた表示（2026-11-22）：first なら、ホイール・タイヤ・ブレーキと部品の色は後から足す
@@ -11781,6 +14148,9 @@ async function loadPackage() {
     bodyKitVariantCatalog = Array.isArray(runtime.body_kit_variants)
       ? runtime.body_kit_variants.filter(item => Number.isInteger(Number(item?.body_kit_part_id)))
       : [];
+    // その場でキットを替えるときに使う（2026-12-08）。読み込みのたびに、前の場面の重ね合わせは忘れる
+    bodyKitPartOptionsRuntime = runtime.part_options;
+    loadedBodyKitOverlays.clear();
     const legacyBodyKitOverlay = runtime.body_kit_overlay || {};
     const requestedVariant = Number.isInteger(requestedBodyKitPartId)
       ? bodyKitVariantCatalog.find(item => Number(item.body_kit_part_id) === requestedBodyKitPartId) || null
@@ -11811,6 +14181,7 @@ async function loadPackage() {
     syncBodyPartsUrl(requestedVariant !== null);
     bodyPartsCatalogReady = true;
     updatePartOptionControls();
+    updateWheelSizeControls();
     updateRenderInfo();
     updateFinishInfo();
     if (
@@ -11918,24 +14289,7 @@ async function loadPackage() {
           partAoStats.failed += 1;
         }).then(() => item);
       }),
-      bodyKitOverlay.mesh_available && bodyKitOverlay.endpoint
-        ? fetch(`./${bodyKitOverlay.endpoint}`, {signal: loadAbort.signal}).then(response => {
-            if (!response.ok) throw new Error(`Body-kit overlay load failed (${response.status}).`);
-            return response.arrayBuffer();
-          }).then(buffer => {
-            if (viewerDisposed) throw new Error('Viewer closed.');
-            return newGltfLoader().parseAsync(buffer, '').then(adaptFirstpartyChassisMetadata);
-          }).then(item => {
-            item.scene.name = `body-kit overlay ${bodyKitOverlay.body_kit_part_id || ''}`.trim();
-            item.scene.userData.lo4_body_kit_overlay = true;
-            trackObjectResources(item.scene);
-            // キットだけにある部品の色と灯の光り（2026-12-05）。読めなくてもキットは描く
-            const meta = String(bodyKitOverlay.endpoint).replace('api/local-body-kit-mesh/', 'api/local-body-kit-meta/');
-            return meta === bodyKitOverlay.endpoint ? item
-              : fetch(`./${meta}`, {signal: loadAbort.signal}).then(response => (response.ok ? response.json() : null))
-                .catch(() => null).then(info => { item.bodyKitMeta = info; return item; });
-          })
-        : Promise.resolve(null),
+      loadBodyKitOverlay(bodyKitOverlay, loadAbort.signal),
       loadPartOptionOverlays(activePartOptions, loadAbort.signal),
     ]);
     await bodyTrimTexturePreload;
@@ -12033,6 +14387,18 @@ async function loadPackage() {
           configureMaskTexture(probeTexture, channel);
           baseDetailMaskProbeTextures.set(channel, probeTexture);
         }
+        // 地の塗装のカーボンの糸の向きのマスク（carbonWeaveAnisotropyForPaint。2026-12-07）：原本の材質が WeaveMask_Texture に
+        // 割り当てた画像を、Python が求めた UV（weave_uv_channel）・繰り返し（weave_repeat）で使う。入れ替えで残す一覧には、
+        // この表ごと入る（currentPaintSceneResources）。
+        const weaveRepeat = Array.isArray(detailMaskProbe.weave_repeat) ? detailMaskProbe.weave_repeat.map(Number) : [];
+        if (detailMaskProbe.semantic_resolution === 'audited_weave_mask_binding'
+            && [0, 1].includes(Number(detailMaskProbe.weave_uv_channel))
+            && weaveRepeat.length >= 2 && weaveRepeat.every(value => value > 0)) {
+          const weaveTexture = configureMaskTexture(trackTexture(detailMask.clone()), Number(detailMaskProbe.weave_uv_channel));
+          weaveTexture.repeat.set(weaveRepeat[0], weaveRepeat[1]);
+          weaveTexture.needsUpdate = true;
+          baseDetailMaskProbeTextures.set('weave', weaveTexture);
+        }
       }
     }
     loadedDetailTextureKey = JSON.stringify([
@@ -12040,6 +14406,7 @@ async function loadPackage() {
     // 段階に分けた表示の次の段（staged）では、場面と部品の組を入れ替えるまで、今の組（大域の model など）を変えない
     const sceneModel = gltf.scene;
     if (!staged) model = sceneModel;
+    if (Number.isInteger(activeBodyKitPartId)) loadedBodyKitOverlays.set(activeBodyKitPartId, bodyKitGltf || null);
     if (bodyKitGltf?.scene) {
       sceneModel.add(bodyKitGltf.scene);
       viewerEvent('body-kit-overlay-added', String(bodyKitOverlay.body_kit_part_id || ''), {
@@ -12050,6 +14417,8 @@ async function loadPackage() {
     }
     applyPartOptionOverlays(sceneModel, partOptionOverlays);
     applyBodyKitWheelShift(sceneModel);
+    const placementOverrides = applyPlacementMaterialOverrides(sceneModel);
+    if (placementOverrides) viewerEvent('placement-material-overrides', '', {applied: placementOverrides});
     if (wheelSource === 'source-verified' && sourceNeutralResearch && !progressivePartsDeferred()) {
       // BodyKitを含む実描画シーンのGLBを数える。車種専用の期待件数は置かない。
       sourceWheelMaterialAudit.declared = sourceWheelDeclaredMaterialClaims(gltf);
@@ -12196,6 +14565,8 @@ async function loadPackage() {
     phase('scene', t('phase.scene'));
     modelReady = true;
     reportBodyPartsSelection();
+    // 運転席の視点：新しい部品で目の位置を求め直し、ボタンの使える・使えないを合わせる（2026-12-07）
+    refreshDriverViewAfterModelChange();
     if (skipFirstFrame) {
       skipProgressiveFirstFrame();
       return true;
@@ -12232,6 +14603,10 @@ function setActiveCameraView(viewName) {
   viewButtons.forEach(button => {
     button.classList.toggle('active', button.dataset.view === viewName);
   });
+  // 運転席の向きのボタン（viewName は driver-front 等）
+  driverViewButtons.forEach(button => {
+    button.classList.toggle('active', `driver-${button.dataset.driverView}` === viewName);
+  });
 }
 
 function clearCameraViewSelection() {
@@ -12242,6 +14617,7 @@ function frameCameraView(viewName) {
   if (!modelBounds) return;
   const direction = viewName === 'home' ? null : CAMERA_VIEW_DIRECTIONS[viewName];
   if (viewName !== 'home' && !direction) return;
+  leaveDriverView();
   const damping = controls.enableDamping;
   const rotating = controls.autoRotate;
   controls.enableDamping = false;
@@ -12264,8 +14640,159 @@ function resetView() {
   frameCameraView('home');
 }
 
+// ── 運転席からの視点（2026-12-07）────────────────────────────────────────────
+// 目の位置は driver-view.mjs が内装の部品（ハンドル・運転席のシート）の位置から求める。目の位置にカメラを置き、
+// 見る向きの少し先を回転の中心にする（ドラッグで見回す）。寄る・離れる・平行移動は止め、「拡大」で視野角を狭める。
+// 外の視点（斜め・前・後…）・ダブルクリック・自動回転で外の視点へ戻る。
+// 状態とボタンは、前の方（homeTarget の後）で宣言している
+
+function driverViewBox(box) {
+  return {min: box.min.toArray(), max: box.max.toArray()};
+}
+
+// 今描いている車から、ハンドル・シートの部品の箱を集めて目の位置を求める（選んだ部品・ボディキットで見える物だけ）
+function currentDriverViewEstimate() {
+  if (!model || !modelBounds) return {available: false, reason: 'not_ready'};
+  // 車体をひっくり返している間は出さない（2026-12-07、#228・#229 のまとめで決めた）。ひっくり返しは描く間だけカメラと周りに
+  // 行列を掛ける作りで、カメラの位置は回した後の座標で持つ。目の位置は回していない車の部品から求めるので、そのまま置くと
+  // 逆さの車の車内から外れる。合わせるには目の位置を回し、カメラの上の向きも逆さにする必要があるが、回転の操作
+  // （OrbitControls）は上を y に決めて作るので、Viewer 全体の操作に手が入る。下回りを見る機能と車内の視点を同時に
+  // 使う場面も無いので、押せなくして理由を出す（求めた目の位置の控えは汚さない）。
+  if (vehicleFlipped) return {available: false, reason: 'flipped'};
+  if (driverViewEstimate && driverViewEstimateModel === model && driverViewEstimateVersion === trackedResourceVersion) {
+    return driverViewEstimate;
+  }
+  model.updateMatrixWorld(true);
+  const steeringWheels = [];
+  const seats = [];
+  const names = [];
+  model.traverse(mesh => {
+    if (!mesh.isMesh || mesh.userData?.lo4_base_visible === false || !meshPartVisible(mesh)) return;
+    const kind = driverViewPartKind(mesh.userData?.lo4_source_entry, mesh.userData?.lo4_source_mesh_name || mesh.name);
+    if (!kind) return;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    if (!mesh.geometry.boundingBox) return;
+    const box = driverViewBox(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
+    (kind === 'steering_wheel' ? steeringWheels : seats).push(box);
+    if (names.length < 12) names.push(`${kind}:${String(mesh.userData?.lo4_source_entry || mesh.name || '').slice(-60)}`);
+  });
+  const vehicle = driverViewBox(cameraFrameBounds || modelBounds);
+  driverViewEstimate = {...driverEyePosition({steeringWheels, seats, vehicle}),
+    steeringWheelParts: steeringWheels.length, seatParts: seats.length, parts: names};
+  driverViewEstimateModel = model;
+  driverViewEstimateVersion = trackedResourceVersion;
+  window.__lo4fh6DriverViewAudit = driverViewEstimate;
+  return driverViewEstimate;
+}
+
+function driverViewUnavailableText(estimate) {
+  const reason = String(estimate?.reason || 'not_ready');
+  return t('view.driver_unavailable', {reason: t(`view.driver_reason.${reason}`)});
+}
+
+// 運転席のボタンを、今の車で使えるかに合わせる（使えないときは押せなくし、理由を題に出す）
+function updateDriverViewButtons() {
+  if (!driverViewButtons.length) return;
+  const estimate = modelReady ? currentDriverViewEstimate() : null;
+  const usable = Boolean(estimate?.available);
+  const title = estimate && !usable ? driverViewUnavailableText(estimate) : '';
+  for (const button of [...driverViewButtons, driverZoomButton].filter(Boolean)) {
+    button.disabled = !usable;
+    if (title) button.title = title;
+    else button.removeAttribute('title');
+  }
+  driverZoomButton?.setAttribute('aria-pressed', String(Boolean(driverViewState?.zoomed)));
+}
+
+function placeDriverViewCamera() {
+  const state = driverViewState;
+  if (!state) return;
+  // 向きごとの目の位置（後ろは左右のシートの間から、横は少し前へ乗り出して。driver-view.mjs の eyes）
+  const eye = new THREE.Vector3().fromArray(state.eyes[state.direction]);
+  const direction = new THREE.Vector3().fromArray(DRIVER_VIEW_DIRECTIONS[state.direction]);
+  camera.up.set(0, 1, 0);
+  camera.fov = driverViewFov(state.zoomed);
+  camera.near = DRIVER_VIEW_NEAR;
+  camera.updateProjectionMatrix();
+  camera.position.copy(eye);
+  controls.target.copy(eye).addScaledVector(direction, DRIVER_VIEW_TARGET_DISTANCE);
+  controls.minDistance = DRIVER_VIEW_TARGET_DISTANCE * 0.5;
+  controls.maxDistance = DRIVER_VIEW_TARGET_DISTANCE * 2;
+  controls.enableZoom = false;
+  controls.enablePan = false;
+  const damping = controls.enableDamping;
+  controls.enableDamping = false;
+  controls.update();
+  controls.enableDamping = damping;
+}
+
+function selectDriverView(direction, zoomed = driverViewState?.zoomed || false) {
+  if (!modelBounds || !DRIVER_VIEW_DIRECTIONS[direction]) return false;
+  const estimate = currentDriverViewEstimate();
+  if (!estimate.available) {
+    showImageSaveNotice(driverViewUnavailableText(estimate), true);
+    viewerEvent('driver-view-unavailable', '', {reason: estimate.reason});
+    return false;
+  }
+  if (controls.autoRotate) {
+    // 運転席では自動回転を止める（設定の入・切は変えない。次に開いたときは設定のまま）
+    controls.autoRotate = false;
+    rotateButton.setAttribute('aria-pressed', 'false');
+  }
+  driverViewState = {direction, zoomed: Boolean(zoomed), eyes: estimate.eyes};
+  placeDriverViewCamera();
+  setActiveCameraView(`driver-${direction}`);
+  updateDriverViewButtons();
+  pendingCameraViewFrame = `driver-${direction}`;
+  requestRender();
+  viewerEvent('camera-view', '', {view: `driver-${direction}`, zoomed: driverViewState.zoomed,
+    eye: estimate.eyes[direction], side: estimate.side, basis: estimate.basis});
+  return true;
+}
+
+// 外の視点へ戻すときの片付け（画角・寄る・平行移動を元に戻す。位置は呼ぶ側が決める）
+function leaveDriverView() {
+  if (!driverViewState) return false;
+  driverViewState = null;
+  camera.fov = EXTERIOR_CAMERA_FOV;
+  camera.updateProjectionMatrix();
+  controls.enableZoom = true;
+  controls.enablePan = true;
+  updateDriverViewButtons();
+  return true;
+}
+
+function selectDriverViewButton(event) {
+  void selectDriverView(String(event.currentTarget?.dataset?.driverView || 'front'));
+}
+
+function toggleDriverViewZoom() {
+  // 外の視点から押したときは、運転席の前を拡大して出す
+  if (!driverViewState) {
+    void selectDriverView('front', true);
+    return;
+  }
+  void selectDriverView(driverViewState.direction, !driverViewState.zoomed);
+}
+
+// 車・部品・ボディキットを替えた後（段に分けた表示の次の段を含む）：運転席にいれば、新しい部品で目の位置を求め直す
+function refreshDriverViewAfterModelChange() {
+  driverViewEstimate = null;
+  if (driverViewState) {
+    const state = driverViewState;
+    leaveDriverView();
+    // 外の視点の初めの位置（ダブルクリックで戻る所）を、外の画角で求め直してから運転席へ戻る
+    frameModel(cameraFrameBounds || modelBounds);
+    if (!selectDriverView(state.direction, state.zoomed)) frameCameraView('home');
+  }
+  updateDriverViewButtons();
+}
+// ────────────────────────────────────────────────────────────────────────────
+
 function toggleAutoRotate() {
   controls.autoRotate = !controls.autoRotate;
+  // 運転席で自動回転を入れたら、外の斜めの視点へ戻ってから回す（目の位置の周りでは回さない）
+  if (controls.autoRotate && driverViewState) frameCameraView('home');
   rotateButton.setAttribute('aria-pressed', String(controls.autoRotate));
   // 次に開いたときも同じ入・切にするよう、Viewer の設定に保存する（2026-11-28）
   saveViewerDisplaySetting('auto_rotate', controls.autoRotate);
@@ -12326,6 +14853,9 @@ function restoreViewerReloadState() {
   const state = pendingReloadState;
   pendingReloadState = null;
   if (!state) return 'all';
+  // 違う車の控え（読み直しの前の車の番号が分かっていて、今の車と違う）は使わない（2026-12-09）
+  const savedCar = Number(state.car_id) || 0;
+  if (savedCar > 0 && currentCarId() > 0 && savedCar !== currentCarId()) return 'all';
   const cameraValue = Array.isArray(state.camera) ? state.camera.map(Number) : [];
   const targetValue = Array.isArray(state.target) ? state.target.map(Number) : [];
   if (
@@ -12626,6 +15156,8 @@ function applyLanguage() {
   applyTranslations(document);
   updateBodyKitControl();
   updatePartOptionControls();
+  updateWheelSizeControls();
+  updateOpenPartsControls();
   syncCompareOutputs();
   updateCompareInfo();
   updateRenderInfo();
@@ -12636,6 +15168,8 @@ function applyLanguage() {
   refreshBuildLabel();
   updateModeLabel();
   refreshGpuPaintStatus();
+  updateDriverViewButtons();
+  plainPaintMenu.apply();
   requestRender();
 }
 
@@ -12668,6 +15202,9 @@ async function requestSixCarViews(format) {
   }
   rmCaptureBusy = true;
   for (const button of [captureJpegButton,capturePngButton,sixViewsJpegButton,sixViewsPngButton]) button.disabled = true;
+  // 運転席の視点のときは、外の画角に戻してから 6 方向を撮り、撮り終えたら運転席へ戻る（2026-12-07）
+  const driverViewToResume = driverViewState ? {...driverViewState} : null;
+  if (driverViewToResume) frameCameraView('home');
   const pose = {
     position: camera.position.clone(), up: camera.up.clone(), target: controls.target.clone(),
     quaternion: camera.quaternion.clone(), near: camera.near, far: camera.far, zoom: camera.zoom,
@@ -12706,7 +15243,8 @@ async function requestSixCarViews(format) {
     viewCanvas.width = width; viewCanvas.height = height;
     const viewCtx = viewCanvas.getContext('2d');
     if (!viewCtx) throw new Error('各方向の画像読込Canvasを作成できません');
-    const image = composeSixCarViews({width,height,
+    // 開く部品は閉じた姿勢で撮る（枠は閉じた車で決めている。撮り終えたら今の開け閉めに戻す。2026-12-07）
+    const image = withOpenPartsClosed(() => composeSixCarViews({width,height,
       createCanvas: () => document.createElement('canvas'),
       renderView: directionName => {
         const direction = CAMERA_VIEW_DIRECTIONS[directionName];
@@ -12734,7 +15272,7 @@ async function requestSixCarViews(format) {
       },
       // 各マスの見出しは画面の言葉に合わせる（日本語は今までどおり。2026-11-21）
       views:SIX_CAR_VIEWS.map(view => ({...view, label: t(`capture.view.${view.key}`)})),
-    });
+    }));
     restoreSixViewPose();
     if (demoMosaicBody.checked) renderDemoProtected(performance.now());
     else renderSelectedMode(performance.now());
@@ -12752,6 +15290,7 @@ async function requestSixCarViews(format) {
   } finally {
     // 途中で失敗したときも、元の通常Viewへ必ず戻す（戻し済みなら何もしない）。
     restoreSixViewPose();
+    if (driverViewToResume) selectDriverView(driverViewToResume.direction, driverViewToResume.zoomed);
     rmCaptureBusy = false;
     for (const button of [captureJpegButton,capturePngButton,sixViewsJpegButton,sixViewsPngButton]) button.disabled = false;
     requestRender();
@@ -12810,6 +15349,11 @@ differenceGainInput.addEventListener('change', changeDifferenceGain);
 glassModeSelect.addEventListener('change', changeGlassMode);
 environmentModeSelect.addEventListener('change', changeEnvironmentMode);
 hdrLookCheckbox?.addEventListener('change', changeHdrDisplayLook);
+lightColorSelect?.addEventListener('change', changeLightColor);
+if (lightColorSelect) lightColorSelect.value = lightColor;
+garageWallsCheckbox?.addEventListener('change', changeGarageWalls);
+flipVehicleCheckbox?.addEventListener('change', changeVehicleFlip);
+if (flipVehicleCheckbox) flipVehicleCheckbox.checked = vehicleFlipped;
 if (hdrLookCheckbox) {
   hdrLookCheckbox.checked = hdrDisplayLook;
   hdrLookCheckbox.disabled = !xboxDisplayGamutInstalled;
@@ -12824,6 +15368,8 @@ languageSelect.addEventListener('change', changeLanguage);
 bodyKitSelect.addEventListener('change', changeBodyKit);
 sectionFilterSelect?.addEventListener('change', changeSectionFilter);
 viewButtons.forEach(button => button.addEventListener('click', selectCameraView));
+driverViewButtons.forEach(button => button.addEventListener('click', selectDriverViewButton));
+driverZoomButton?.addEventListener('click', toggleDriverViewZoom);
 controls.addEventListener('start', clearCameraViewSelection);
 controls.addEventListener('change', requestRender);
 // 並べて比べる窓では、動かしている側の視点をもう一方へ送る。車の大きさが違っても同じ写り方になるよう、車の中心と
@@ -12967,9 +15513,18 @@ function renderFrame(timestamp) {
   const delta = lastFrameAt ? Math.min((timestamp - lastFrameAt) / 1000, .1) : 1 / 60;
   lastFrameAt = timestamp;
   const frameStart = performance.now();
-  resize();
+  // 画像の保存は本来の大きさで描く（大きさを変えている途中でも、ここで作り直す）
+  if (interactiveResizeActive && rmCaptureFormat) endInteractiveResize();
+  if (interactiveResizeActive) updateInteractiveResizeAspect();
+  else resize();
   const resizeFinish = performance.now();
   controls.update(delta);
+  keepCameraInGarage();
+  // 開く部品の開け閉め（2026-12-07）。動いている間は続けて描く
+  const openPartsMoving = updateOpenParts(timestamp);
+  // 大きさを変えている間は、場面が動いていなければ影の図を描き直さない（影の光は車に付いていて、カメラでは変わらない）。
+  // 止まった後の 1 枚で描き直す。
+  renderer.shadowMap.autoUpdate = !(interactiveResizeActive && firstFrameReady && !openPartsMoving);
   const controlsFinish = performance.now();
   const profilingFirstFrame = modelReady && !firstFrameReady;
   // r409：表示後に同一WebGLコンテキストで1回だけウォーム描画する。
@@ -12998,6 +15553,8 @@ function renderFrame(timestamp) {
     failViewer(error?.message || String(error));
     return;
   } finally {
+    // 影の図の描き直しを止めるのはこの 1 枚だけ（ほかの描画は今まで通り）
+    renderer.shadowMap.autoUpdate = true;
     if (renderPassProfile) Object.assign(timings, renderPassProfile.finish());
     if (glProfile) {
       const metrics = glProfile.finish();
@@ -13342,7 +15899,9 @@ function renderFrame(timestamp) {
     }
   }
   // 途中の段を隠している間は続けて描かない（次の段の下ごしらえは、描画とは別の合間で進む）
-  if (!progressiveCanvasHidden && (controls.autoRotate || effectiveCompareMode() === 'flicker')) requestRender();
+  if (!progressiveCanvasHidden && (controls.autoRotate || effectiveCompareMode() === 'flicker' || openPartsMoving)) {
+    requestRender();
+  }
 }
 
 function requestRender() {
@@ -13352,8 +15911,39 @@ function requestRender() {
   }
 }
 
-function handleResize() {
+// 大きさを変えている間の 1 枚：描画面はそのまま、カメラの縦横比だけを今の大きさに合わせる
+function updateInteractiveResizeAspect() {
+  const aspect = Math.max(1, viewport.clientWidth) / Math.max(1, viewport.clientHeight);
+  if (camera.aspect !== aspect) {
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+  }
+}
+
+function endInteractiveResize() {
+  window.clearTimeout(interactiveResizeTimer);
+  interactiveResizeTimer = 0;
+  interactiveResizeActive = false;
+}
+
+// 最後の大きさの変更から RESIZE_SETTLE_MS 経った：今の大きさで描画面と描画の目標を作り直して 1 回描く
+function settleInteractiveResize() {
+  endInteractiveResize();
+  if (viewerDisposed) return;
   resize();
+  requestRender();
+}
+
+function handleResize() {
+  // まだ 1 回も大きさを決めていないときは、すぐに作る
+  if (!renderWidth) {
+    resize();
+    requestRender();
+    return;
+  }
+  interactiveResizeActive = true;
+  window.clearTimeout(interactiveResizeTimer);
+  interactiveResizeTimer = window.setTimeout(settleInteractiveResize, RESIZE_SETTLE_MS);
   requestRender();
 }
 
@@ -13380,6 +15970,7 @@ function disposeViewer(releaseContext = true) {
   if (!viewerDisposed) {
     viewerDisposed = true;
     window.clearTimeout(loadTimeout);
+    endInteractiveResize();
     loadAbort.abort();
     settleCompleteStageWaiters(false);
     if (animationFrameId) cancelAnimationFrame(animationFrameId);
@@ -13414,6 +16005,8 @@ function disposeViewer(releaseContext = true) {
     bodyKitSelect.removeEventListener('change', changeBodyKit);
     sectionFilterSelect?.removeEventListener('change', changeSectionFilter);
     viewButtons.forEach(button => button.removeEventListener('click', selectCameraView));
+    driverViewButtons.forEach(button => button.removeEventListener('click', selectDriverViewButton));
+    driverZoomButton?.removeEventListener('click', toggleDriverViewZoom);
     controls.removeEventListener('start', clearCameraViewSelection);
     window.removeEventListener('dblclick', resetFromDoubleClick);
     window.removeEventListener('resize', handleResize);
@@ -13600,7 +16193,15 @@ window.addEventListener('beforeunload', disposeViewer);
 window.__lo4fh6DisposeViewer = disposeViewer;
 window.__lo4fh6ViewerDiagnostics = viewerDiagnostics;
 // 作ったシェーダーの一覧（材質の名前・鍵・使う材質の数）。開発の測り（シェーダーの種類を減らす調べ）に使う。
-window.__lo4fh6ProgramInventoryProbe = () => (renderer.info.programs || []).map(p => ({name: p.name, cacheKey: p.cacheKey, usedTimes: p.usedTimes}));
+// ガレージの壁・車体のひっくり返しの確かめ用（撮影の道具が読む。2026-12-07）
+window.__lo4fh6GarageFlipProbe = () => ({
+  garageShown: garageRoom.visible, garageOn: garageWallsOn, flipped: vehicleFlipped, inner: GARAGE_INNER,
+  lift: garageRoom.position.y, floorY: floor.position.y, framedDistance: garageFramedDistance,
+  camera: camera.position.toArray(), target: controls.target.toArray(), flipTop: vehicleFlipTop,
+  displayedBounds: modelBounds ? (b => [b.min.toArray(), b.max.toArray()])(displayedVehicleBounds(modelBounds)) : null,
+  groundAo: carGroundAo.visible, lightPool: carLightPool.visible,
+});
+window.__lo4fh6ProgramInventoryProbe =() => (renderer.info.programs || []).map(p => ({name: p.name, cacheKey: p.cacheKey, usedTimes: p.usedTimes}));
 window.__lo4fh6ViewerBooted = true;
 window.clearTimeout(window.__lo4fh6ViewerBootTimer);
 updateCompareControls();

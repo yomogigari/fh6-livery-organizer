@@ -126,6 +126,9 @@ CARBON_CLEARCOAT_ROUGHNESS_PARAMETER = "ClearCoatRoughness_floatVal"
 # ペイント（利用者のステッカー）を重ねる材質の印。原本の ShaderBin で既定が真なのは car_carbonfiber だけ
 # （car_automotive_paint は UserLiverySwitchBool）。ゲームでは、下地はカーボンのまま、その上にステッカーが描かれる。
 MASKED_LIVERY_PARAMETER = "MaskedLiveryBool"
+# 塗装の材質（car_automotive_paint）が利用者のペイントを載せるかの印（2026-12-08）。材質名が樹脂（plastic 等）でも、
+# シェーダーが塗装でこの印が真なら、ゲームはペイントを載せる。記録の user_livery に写す（印が無い材質は書かない）。
+USER_LIVERY_PARAMETER = "UserLiverySwitchBool"
 # ブレーキのディスク：car_brakerotor は UV を選ぶ引数を持たない。円盤の面（rotor_solid）の GLB の TEXCOORD_0 が
 # ちょうど 0〜1 で、参照製品も UV を選ぶ引数が無い材質は 1 本目で貼る。繰り返しは UV_Scaler_floatVal（既定 1）。
 BRAKE_ROTOR_FAMILY = "car_brakerotor"
@@ -670,8 +673,13 @@ def mirror_fields(values: dict) -> dict:
 
 
 def masked_livery_fields(values: dict) -> dict:
-    """ペイントのステッカーを重ねる材質（MaskedLiveryBool が真）なら {masked_livery: True}。違えば空。"""
-    return {"masked_livery": True} if values.get(MASKED_LIVERY_PARAMETER) is True else {}
+    """ペイントのステッカーを重ねる材質（MaskedLiveryBool が真）なら {masked_livery: True}。塗装の材質の印
+    （UserLiverySwitchBool）があれば {user_livery: 真偽} も足す（2026-12-08）。"""
+    fields = {"masked_livery": True} if values.get(MASKED_LIVERY_PARAMETER) is True else {}
+    user = values.get(USER_LIVERY_PARAMETER)
+    if isinstance(user, (bool, int, float)) and not isinstance(user, str):
+        fields["user_livery"] = bool(user)
+    return fields
 
 
 def carbon_weave_fields(values: dict, mask_entry: dict | None, normal_entry: dict | None = None) -> dict:

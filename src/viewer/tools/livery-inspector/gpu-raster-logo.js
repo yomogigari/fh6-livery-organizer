@@ -6,24 +6,28 @@ export function parseRasterDecalPack(buffer) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 16) throw new Error('raster decal pack header is truncated');
   const magic = String.fromCharCode(...bytes.subarray(0, 8));
-  if (magic !== RASTER_MAGIC || view.getUint32(8, true) !== 1) {
+  // 版 2（2026-12-10）：項目の頭（24 バイト）に、描く四角の幅・高さ（ペイントの層の座標、f32）がある。
+  if (magic !== RASTER_MAGIC || view.getUint32(8, true) !== 2) {
     throw new Error('raster decal pack format is unsupported');
   }
   const count = view.getUint32(12, true);
-  if (count > Math.trunc((bytes.length - 16) / 16)) throw new Error('raster decal directory is truncated');
+  if (count > Math.trunc((bytes.length - 16) / 24)) throw new Error('raster decal directory is truncated');
   const entries = new Map();
   let offset = 16;
   for (let i = 0; i < count; i += 1) {
-    if (offset + 16 > bytes.length) throw new Error('raster decal entry header is truncated');
+    if (offset + 24 > bytes.length) throw new Error('raster decal entry header is truncated');
     const id = view.getUint32(offset, true);
     const width = view.getUint32(offset + 4, true);
     const height = view.getUint32(offset + 8, true);
     const length = view.getUint32(offset + 12, true);
-    offset += 16;
-    if (!id || !width || !height || length !== width * height * 4 || offset + length > bytes.length || entries.has(id)) {
+    const quadWidth = view.getFloat32(offset + 16, true);
+    const quadHeight = view.getFloat32(offset + 20, true);
+    offset += 24;
+    if (!id || !width || !height || length !== width * height * 4 || offset + length > bytes.length || entries.has(id)
+        || !(quadWidth > 0 && quadWidth < 1e5) || !(quadHeight > 0 && quadHeight < 1e5)) {
       throw new Error('raster decal entry is invalid or duplicated');
     }
-    entries.set(id, {width, height, pixels: bytes.slice(offset, offset + length)});
+    entries.set(id, {width, height, quadWidth, quadHeight, pixels: bytes.slice(offset, offset + length)});
     offset += length;
   }
   if (offset !== bytes.length) throw new Error('raster decal pack contains trailing bytes');
@@ -32,11 +36,14 @@ export function parseRasterDecalPack(buffer) {
 
 export function createRasterPlacement(record, bounds, asset, toWorldPoint) {
   if (!asset || !Number.isInteger(asset.width) || !Number.isInteger(asset.height) ||
-      asset.width < 1 || asset.height < 1 || !asset.pixels || !toWorldPoint) {
+      asset.width < 1 || asset.height < 1 || !asset.pixels || !toWorldPoint ||
+      !(asset.quadWidth > 0) || !(asset.quadHeight > 0)) {
     throw new Error('raster decal image unavailable');
   }
   const [minX, minY, maxX, maxY] = bounds;
-  const w = asset.width, h = asset.height;
+  // 描く四角の大きさは、ゲームのロゴの形（decal<番号>.modelbin）を層の座標にした値（2026-12-10）。画像の画素の
+  // 数（256）で描くと、ゲームより 18% 大きかった（Car 2544 の FORZA HORIZON 6 の「6」がマーカーにかかった）。
+  const w = asset.quadWidth, h = asset.quadHeight;
   // 元SwatchBinの行0は上端。GPUの行0を下端にアップロードし、
   // 上辺をV=1へ割り当てることで原本の上下方向を保持する。
   const corners = [

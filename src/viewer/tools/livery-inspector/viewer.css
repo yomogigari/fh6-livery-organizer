@@ -25,6 +25,8 @@ html, body, #viewport {
 }
 
 #canvas:active { cursor: grabbing; }
+/* 開く部品の暗転（2026-12-08）。濃さは viewer.js が記録の fade_timing で毎回決める */
+.open-parts-fade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; }
 
 .top-hud {
   position: absolute;
@@ -410,12 +412,38 @@ button[aria-pressed="true"], button.active {
 .viewer-menu-fields .part-controls { padding: 0; border: 0; background: none; max-height: none; }
 /* 「車体・部品」に選べる物が無いときの知らせ（2026-12-01） */
 .viewer-menu-note { margin: 0; color: var(--lo4-text-muted); line-height: 1.5; }
+/* 開け閉め（2026-12-07）：見出しの下に「全部開ける・全部閉める」と部品ごとのボタンを折り返して並べる */
+.open-parts-controls { display: grid; gap: 5px; padding-top: 6px; border-top: 1px solid var(--lo4-line); }
+.open-parts-controls.hidden { display: none; }
+.open-parts-heading { color: var(--lo4-text-muted); }
+.open-parts-buttons { display: flex; flex-wrap: wrap; gap: 5px; }
+.open-parts-buttons button:disabled { opacity: .45; cursor: default; }
 .viewer-menu-note.hidden { display: none; }
 .viewer-menu-fields .setting-control > select { width: 210px; max-width: 60%; }
 .demo-privacy-body.viewer-menu-body { width: min(440px, 88vw); max-width: none; padding: 10px; }
 /* 照明の欄は、研究用の項目の枠を中に入れ子にしても横にはみ出さない幅にする（2026-11-28） */
 #viewer-lighting-settings .viewer-menu-fields { width: min(440px, 88vw); }
 #viewer-lighting-settings .viewer-menu-fields .viewer-menu-fields { width: auto; }
+/* 車体・部品の欄は、ゲームの言葉のボディキットの名前（「フロントバンパー（Forza Horizon 6）」等。2026-12-08）が
+   選んだ後も読めるように、欄と選択の幅を広げる */
+#viewer-body-parts .viewer-menu-fields { width: min(440px, 88vw); }
+#viewer-body-parts .viewer-menu-fields .setting-control > select { width: 280px; max-width: 68%; }
+/* 車体・部品の欄の 2 列（2026-12-08）：左＝ボディキットと部品の選択、右＝開け閉めと車体をひっくり返す。部品の多い車で
+   縦に長くなっていた。広い窓だけ 2 列にし、900px より狭い窓（並べる窓の片側・小さい窓）は 1 列のまま */
+#viewer-body-parts .body-parts-column { display: grid; gap: 6px; align-content: start; min-width: 0; }
+#viewer-body-parts .body-parts-column > .setting-control { justify-content: space-between; }
+#viewer-body-parts .body-parts-flip { padding-top: 6px; border-top: 1px solid var(--lo4-line); }
+@media (min-width: 900px) {
+  #viewer-body-parts .body-parts-menu { width: min(760px, calc(100vw - 40px)); grid-template-columns: minmax(0, 440fr) minmax(0, 300fr); column-gap: 14px; }
+  #viewer-body-parts .body-parts-vehicle { padding-left: 14px; border-left: 1px solid var(--lo4-line); }
+  #viewer-body-parts .body-parts-vehicle > .open-parts-controls { padding-top: 0; border-top: 0; }
+  #viewer-body-parts .body-parts-vehicle > .open-parts-controls.hidden + .viewer-menu-note.hidden + .body-parts-flip { padding-top: 0; border-top: 0; }
+}
+/* 並べる窓では 1 列、車体をひっくり返すは出さない（照明の欄にあったときと同じ。2 つの車の向きを合わせる作りのため） */
+.side-by-side #viewer-body-parts .body-parts-menu { width: min(440px, 88vw); grid-template-columns: none; }
+.side-by-side #viewer-body-parts .body-parts-vehicle { padding-left: 0; border-left: 0; }
+.side-by-side #viewer-body-parts .body-parts-vehicle > .open-parts-controls { padding-top: 6px; border-top: 1px solid var(--lo4-line); }
+.side-by-side #viewer-body-parts .body-parts-flip { display: none; }
 .lo4fh6-research-fields .diagnostic-controls { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; padding: 8px 0 0; border: 0; border-top: 1px solid var(--lo4-line); border-radius: 0; background: none; }
 .viewer-menu-heading { flex-basis: 100%; color: var(--lo4-text-muted); font-weight: 700; }
 .lo4fh6-status-panel .lo4fh6-status-actions { margin-top: 5px; }
@@ -434,5 +462,17 @@ button[aria-pressed="true"], button.active {
   .viewer-save-group { margin-left: 0; }
 }
 
+/* 運転席からの視点のボタンの組（2026-12-07）。外の視点のボタンと線で分ける */
+.driver-view-group { display: flex; align-items: center; gap: 5px; margin-left: 4px; padding-left: 9px; border-left: 1px solid var(--lo4-line); }
+.driver-view-label { color: var(--lo4-text-control); font: 600 var(--lo4-font-control)/1 "Segoe UI", Arial, sans-serif; white-space: nowrap; }
+.driver-view-group button:disabled { opacity: .45; cursor: default; }
+/* 並べて比べる窓では出さない（2 つの視点を車の大きさの割合で合わせる作りのため） */
+.side-by-side .driver-view-group { display: none; }
+
 /* 2 つのペイントを並べて比べる窓の片側（題名・視点のボタン・「車体・部品」だけを出す） */
 .side-by-side .hud-right, .side-by-side .viewer-menus > :not(#viewer-body-parts), .side-by-side .hint, .side-by-side .lo4fh6-status-panel, .side-by-side .lo4fh6-build-label { display:none; }
+
+/* ペイント無しの欄の色の見本（2026-12-08。plain-paint.mjs） */
+.plain-paint-color-pick { display: inline-flex; gap: 6px; align-items: center; }
+.plain-paint-swatch { display: inline-block; width: 18px; height: 18px; border-radius: 3px; border: 1px solid var(--lo4-line); }
+.plain-paint-swatch[hidden] { display: none; }

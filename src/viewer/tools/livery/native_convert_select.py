@@ -149,13 +149,14 @@ class NativeSelectPlanner:
         if bindings is None or table is None:
             return None
         try:
-            return [_HEAD.pack(b"LSEL", 1, flags, instance.draw_groups, instance.part_type_raw, len(instance.option_ids)),
+            return [_HEAD.pack(b"LSEL", 2, flags, instance.draw_groups, instance.part_type_raw, len(instance.option_ids)),
                     struct.pack(f"<{len(instance.option_ids)}q", *instance.option_ids), *texts, self._mask, bindings, table]
         except (struct.error, TypeError, ValueError, OverflowError):
             return None
 
     def instance(self, *, source_entry: str, filename: str, identity: str, instance, attachment_bound: bool,
-                 attachment_nonidentity: bool, wheel_binding: bool, materials: dict, meshes: list) -> tuple | None:
+                 attachment_nonidentity: bool, wheel_binding: bool, materials: dict, meshes: list,
+                 bone_names=()) -> tuple | None:
         """置き場所 1 つ分。meshes は (Mesh, Blob, NativeMeshGeometry) の一覧（描く順）。
 
         wheel_binding は、ホイール・ブレーキの識別（source_wheel_or_brake_identity）がある置き場所か（記録に原本の部品の
@@ -183,9 +184,13 @@ class NativeSelectPlanner:
                 else:
                     append(struct.pack(f"<{4 * len(groups)}h", *[value for group in groups for value in group]))
                 name = _text(blob.name or "")
-                if name is None:
+                # 骨の名前（その ModelBin の骨格の、mesh.bone の番号の骨。番号が外なら空。記録の
+                # lo4fh6_original_rigid_bone_name。2026-12-07）
+                bone_name = _text(bone_names[mesh.bone] if 0 <= mesh.bone < len(bone_names) else "")
+                if name is None or bone_name is None:
                     return None
                 append(name)
+                append(bone_name)
                 uv_mask = 0
                 for channel in geometry.uvs:
                     uv_mask |= 1 << channel

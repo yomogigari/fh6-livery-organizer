@@ -116,6 +116,10 @@ def remember_file(path: Path, data: bytes, *, sha256_hex: str | None = None) -> 
     identity = _identity(Path(path))
     if not _length_matches(Path(path), identity, len(data)):
         return
+    if identity[1][2] != len(data):
+        # 詰めた GLB（cache_gzip。2026-12-05）なら、詰める前の中身としても覚える（表示のサーバーなどが戻し直さない）
+        from . import cache_gzip
+        cache_gzip.remember_plain(path, data)
     with _LOCK:
         _FILES[identity[0]] = (identity[1], data)
         _FILES.move_to_end(identity[0])
@@ -218,6 +222,13 @@ def file_sha256_hex(path: Path, data: bytes | None = None) -> str:
             found = _FILE_SHA.get(identity[0])
         if found is not None and found[0] == identity[1]:
             return found[1]
+    if identity is not None and identity[1][2] != (len(data) if data is not None else -1):
+        # 詰めて置いた車体の GLB（cache_gzip。2026-12-05）は、見出しに書いた中身の SHA を使う（戻さない）
+        from . import cache_gzip
+        stored = cache_gzip.stored_sha256(target)
+        if stored is not None:
+            _put_file_sha(identity, stored)
+            return stored
     if data is None or (identity is not None and not _length_matches(target, identity, len(data))):
         data = peek_file(target) if identity is not None else None
         if data is None:

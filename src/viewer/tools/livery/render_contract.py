@@ -1,6 +1,7 @@
 from __future__ import annotations
 from .png_settings import PNG_COMPRESS_LEVEL
 
+import copy as _copy
 import hashlib
 import io
 import json
@@ -49,7 +50,27 @@ RENDER_CONTRACT_FORMAT = "lo4fh6_section_render_contract_v3"
 # 56: 工場出荷色（car_automotive_paint）を、目録の材質の値（paint_color・flake_color・material_flake_coverage・
 #     material_flake_roughness）で拡散と映り込みの 2 つの層にして描く（Viewer の basePaintFactoryMetalLayer）。
 # 57: 車体の形の GLB のホイールの部品・車輪と一緒に動かす部品も、位置合わせの後に頂点を詰める（車体の形式の版 27）。
-RENDER_CONTRACT_REVISION = 57
+# 58: メーカー指定色の塗装の部品は、工場出荷色のうち、その塗る場所のスロットを持つ項目の色・材質を使う（Body_SecondaryColor
+#     等。ホイールの Wheel1 も）。車体の形の GLB の部品の陰にブレーキの共有の画像を足した（車体の形式の版 29。2026-12-06）。
+# 59: 塗装の材質の値に、ラメの粒の向きで直接の光を映す切り替えと量（aniso_glitter・aniso_amount）を足す（2026-12-06）。
+#     値の無い古い目録ではページがラメの直接の光を描かないので、作り直す。
+#     （まとめ feature/integrate-20261206：#221 と #222 が別々に 58 にしていたので、両方の変更を含む版として 59 に
+#     上げ直した。#220 のホイールの大きさの記録 wheel_size もこの版から目録に入る。2026-12-06）
+# 60: メーカー指定色の塗装の部品に、項目の材質の仕上げ（仕上げの表の "maker:材質名" の行）と、色でない材質
+#     （livery_sticker はステッカーだけ・nodraw は描かない）の印を付ける。カーボンの仕上げの行に織り目の法線と糸の向きの
+#     マスク（weave）を足す（2026-12-07。feature/maker-finish-20261207）。並行の担当と番号がぶつかったら、まとめで上げ直す。
+# 61: 車体の地の塗装がカーボン仕上げ（記録に独自の色）のとき、描画の色を部品・ミラーのカーボンと同じ織り目の 2 色の
+#     平均にする（記録の色は descriptor_primary_color_rgba_hex に残す。2026-12-08。feature/no-livery-view-20261208）。
+#     並行の担当と番号がぶつかったら、まとめで上げ直す。
+# 62: 灯火の記録（car_lights）に、点いている前照灯・尾灯の光の輪（LightPresets.bin の glow の値。glows。主・外の輪の明るさと角度）を足す（2026-12-09。
+#     feature/light-color-20261209）。値の無い古い目録ではページが光の輪を出さないので、作り直す。
+#     並行の担当と番号がぶつかったら、まとめで上げ直す。
+# 63: 灯火の記録（car_lights.lights）に、灯の投影の画像の種類（projection：halogen・led）を足す（2026-12-10。
+#     feature/light-color-20261209）。ページは車ごとの床の光の色合いとレンズの光りに使う。
+# 64: メーカー指定色の記録に結び付いた carPaint の仲間（carpaint_secondary 等）の部品も、その塗る場所の工場出荷色の項目で
+#     補う（部品ごとの仕上げ source_paint_binding_diagnostics の carpaint_groups。2026-12-10。fix/factory-secondary-20261210）。
+#     古い目録では 2 色目の部品が車体の色のままなので、作り直す。並行の担当と番号がぶつかったら、まとめで上げ直す。
+RENDER_CONTRACT_REVISION = 64
 MASK_PAGE_COUNT = 3
 MASK_CHANNELS = 4
 PROJECTION_MASK_CACHE_FORMAT = "lo4fh6_projection_mask_cache_v2"
@@ -701,6 +722,34 @@ def _gpu_paint_adapter_metadata(
 
 CAR_ATLAS_PARTS_MEMORY_KIND = "render-contract-car-atlas-parts-v1"
 CAR_ATLAS_PARTS_MEMORY_LIMIT = 4
+# 車体の形に依らない部分（覆い・組み立て・面ごとの判定・配置）を覚える種類と台数（2026-12-06）。
+# 初めて開く車では、同じ車の目録を 3 回作る（第 0 段は車体の形なし、形の段は位置合わせの前の GLB、最後は位置合わせの
+# 済んだ GLB）。車体の形が回ごとに違うので、上の車ごとの部分の覚え（鍵に車体の GLB を含む）には当たらず、形に依らない
+# 部分まで 3 回求めていた（py-spy で 1 台 約 0.12 秒）。覚えるのは今の車の 1 台分だけ（位置合わせに使う面ごとの覆い
+# 2048×1024 の 11 枚、約 22 MB を含む）。
+CAR_ATLAS_BASE_MEMORY_KIND = "render-contract-car-atlas-base-v1"
+CAR_ATLAS_BASE_MEMORY_LIMIT = 1
+
+
+def _car_atlas_base_key(asset: VehicleAsset, scale: int, shared_mask_cache_root: str | Path | None) -> tuple | None:
+    """車体の形に依らない部分を覚える鍵：共有の覆いのキャッシュの全部のファイル・車の ZIP の識別と引数。
+
+    共有の覆いのキャッシュを使わないとき・識別を読めないとき（キャッシュがまだ無いときを含む）は None。
+    """
+    if shared_mask_cache_root is None:
+        return None
+    try:
+        cache_dir = _projection_mask_cache_directory(Path(shared_mask_cache_root).resolve(), asset)
+        files = []
+        for name in sorted(os.listdir(cache_dir)):
+            stat = os.stat(cache_dir / name)
+            files.append((name, stat.st_size, stat.st_mtime_ns, stat.st_ino))
+        archive = os.stat(asset.archive_path)
+        key = (str(cache_dir), tuple(files), asset, (archive.st_size, archive.st_mtime_ns, archive.st_ino), int(scale))
+        hash(key)
+    except (OSError, TypeError, ValueError, AttributeError):
+        return None
+    return key
 
 
 def _car_atlas_parts_key(
@@ -714,23 +763,28 @@ def _car_atlas_parts_key(
 
     共有の覆いのキャッシュを使わないとき・識別を読めないときは None（覚えずに毎回求める）。
     """
-    if shared_mask_cache_root is None:
+    base = _car_atlas_base_key(asset, scale, shared_mask_cache_root)
+    if base is None:
         return None
+    cache_dir, files, asset_key, archive, scale_key = base
+    use_projection_meshes = mesh_identity is not None and (
+        mesh_validation is None or mesh_validation.get("projected_livery_meshes", 1) > 0)
+    key = (cache_dir, files, asset_key, archive, mesh_identity, bool(use_projection_meshes), scale_key)
     try:
-        cache_dir = _projection_mask_cache_directory(Path(shared_mask_cache_root).resolve(), asset)
-        files = []
-        for name in sorted(os.listdir(cache_dir)):
-            stat = os.stat(cache_dir / name)
-            files.append((name, stat.st_size, stat.st_mtime_ns, stat.st_ino))
-        archive = os.stat(asset.archive_path)
-        use_projection_meshes = mesh_identity is not None and (
-            mesh_validation is None or mesh_validation.get("projected_livery_meshes", 1) > 0)
-        key = (str(cache_dir), tuple(files), asset, (archive.st_size, archive.st_mtime_ns, archive.st_ino),
-               mesh_identity, bool(use_projection_meshes), int(scale))
         hash(key)
-    except (OSError, TypeError, ValueError, AttributeError):
+    except TypeError:
         return None
     return key
+
+
+def _replay_progress(sections, cancel_event, progress) -> None:
+    """覚えた結果を使うときも、中止の確かめと進み具合の知らせを、求めたときと同じ順に行う。"""
+    replayed = set(sections)
+    for section in SECTION_TO_SLOT:
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("GPU paint contract preparation was cancelled")
+        if section in replayed and progress:
+            progress(f"Preparing GPU {section.lower()} projection")
 
 
 def _car_atlas_parts(
@@ -766,12 +820,7 @@ def _car_atlas_parts(
         CAR_ATLAS_PARTS_MEMORY_KIND, [], key, compute, copy="deep", limit=CAR_ATLAS_PARTS_MEMORY_LIMIT,
         keep=lambda value: bool(value[1]))
     if not computed:
-        replayed = set(parts["progress_sections"])
-        for section in SECTION_TO_SLOT:
-            if cancel_event is not None and cancel_event.is_set():
-                raise InterruptedError("GPU paint contract preparation was cancelled")
-            if section in replayed and progress:
-                progress(f"Preparing GPU {section.lower()} projection")
+        _replay_progress(parts["progress_sections"], cancel_event, progress)
     return parts
 
 
@@ -785,11 +834,111 @@ def _compute_car_atlas_parts(
     cancel_event,
     progress,
 ) -> tuple[dict[str, Any], bool]:
-    """_car_atlas_parts の中身（以前の build_local_livery_atlases の途中をそのまま移した）。
+    """_car_atlas_parts の中身：車体の形に依らない部分（_car_atlas_base）に、車体の形への合わせ込みを足す。
 
-    返り値：(車ごとの部分, 覚えてよいか)。覚えてよいのは、共有の覆いのキャッシュから読めたときだけ
-    （初めて覆いを解いた回は、キャッシュの当たり・外れの印が次の回と違うため）。
+    返り値：(車ごとの部分, 覚えてよいか)。覚えてよいのは、共有の覆いのキャッシュから読めたとき（覚えた形に依らない
+    部分を使ったときを含む）だけ（初めて覆いを解いた回は、キャッシュの当たり・外れの印が次の回と違うため）。
     """
+    base, alignment_masks, from_cache = _car_atlas_base(
+        asset, output, scale, shared_mask_cache_root, cancel_event, progress)
+    projection_meshes = (
+        read_local_chassis_projection_meshes(local_mesh)
+        if local_mesh is not None
+        and (mesh_validation is None or mesh_validation.get("projected_livery_meshes", 1) > 0)
+        else []
+    )
+    records = base["records"]
+    aligned = (build_aligned_projection_bounds(
+        projection_meshes, records, alignment_masks, base["assembly"]
+    ) if projection_meshes else {})
+    if aligned:
+        # 合わせ込みの値は、以前と同じ並び（面の領域・ペイントの領域の前）に入れる（index.json の中身の並びを変えない）
+        placed_records = []
+        for record in records:
+            placement = aligned.get(record["slot_index"])
+            if placement is None:
+                placed_records.append(record)
+                continue
+            tail = {name: record.pop(name) for name in ("source_region", "paint_region")}
+            record["projection_minimum"] = placement["minimum"]
+            record["projection_maximum"] = placement["maximum"]
+            record["projection_alignment"] = placement["alignment"]
+            record.update(tail)
+            placed_records.append(record)
+        records = placed_records
+    parts = {
+        "assembly": base["assembly"],
+        "projection_bounds_source": (
+            "local-chassis-mask-alignment-v1" if projection_meshes
+            else "direct-uv-only" if local_mesh is not None else "viewer-legacy-bounds"
+        ),
+        "paint_size": base["paint_size"],
+        "filters": base["filters"],
+        "mask_names": base["mask_names"],
+        "mask_hashes": base["mask_hashes"],
+        "mask_cache": base["mask_cache"],
+        "records": records,
+        "progress_sections": base["progress_sections"],
+    }
+    return parts, from_cache
+
+
+def _car_atlas_base(
+    asset: VehicleAsset,
+    output: Path,
+    scale: int,
+    shared_mask_cache_root: str | Path | None,
+    cancel_event,
+    progress,
+) -> tuple[dict[str, Any], dict[int, np.ndarray], bool]:
+    """車体の形に依らない部分を、同じ車・同じ覆いのキャッシュの間は 1 回だけ求める（2026-12-06）。
+
+    返り値：(形に依らない部分の写し, 位置合わせに使う面ごとの覆い（読むだけ・共有）, 覆いのキャッシュから読めたか)。
+    初めて覆いを解いた回（キャッシュを書いた回）も、書いた後の鍵で、次にキャッシュから読んだときと同じ形
+    （キャッシュの当たり・解かずに済んだ印を立てた形）で覚える。その回の返り値は今までどおり当たり・外れを正しく示す。
+    """
+    key = _car_atlas_base_key(asset, scale, shared_mask_cache_root)
+    if key is not None:
+        hit = _lookup_car_atlas_base(key)
+        if hit is not None:
+            base, alignment_masks = hit
+            _replay_progress(base["progress_sections"], cancel_event, progress)
+            return base, alignment_masks, True
+    base, alignment_masks, from_cache = _compute_car_atlas_base(
+        asset, output, scale, shared_mask_cache_root, cancel_event, progress)
+    if shared_mask_cache_root is not None:
+        stored_key = key if from_cache else _car_atlas_base_key(asset, scale, shared_mask_cache_root)
+        if stored_key is not None:
+            remembered_base = _copy.deepcopy(base)
+            remembered_base["mask_cache"] = {**remembered_base["mask_cache"], "cache_hit": True, "decode_skipped": True}
+            for values in alignment_masks.values():
+                values.setflags(write=False)
+            remembered(CAR_ATLAS_BASE_MEMORY_KIND, [], stored_key,
+                       lambda: (remembered_base, alignment_masks), copy="none",
+                       limit=CAR_ATLAS_BASE_MEMORY_LIMIT)
+    return base, alignment_masks, from_cache
+
+
+def _lookup_car_atlas_base(key: tuple) -> tuple[dict[str, Any], dict[int, np.ndarray]] | None:
+    """覚えた形に依らない部分があれば (写し, 面ごとの覆い) を返す。無ければ None（覚えない・求めない）。"""
+    missing = object()
+    found = remembered(CAR_ATLAS_BASE_MEMORY_KIND, [], key, lambda: missing, copy="none",
+                       limit=CAR_ATLAS_BASE_MEMORY_LIMIT, keep=lambda value: value is not missing)
+    if found is missing:
+        return None
+    base, alignment_masks = found
+    return _copy.deepcopy(base), alignment_masks
+
+
+def _compute_car_atlas_base(
+    asset: VehicleAsset,
+    output: Path,
+    scale: int,
+    shared_mask_cache_root: str | Path | None,
+    cancel_event,
+    progress,
+) -> tuple[dict[str, Any], dict[int, np.ndarray], bool]:
+    """_car_atlas_base の中身（以前の _compute_car_atlas_parts のうち、車体の形に依らない所をそのまま移した）。"""
     shared_mask_reuse = (
         _remembered_projection_mask_cache(Path(shared_mask_cache_root), asset)
         if shared_mask_cache_root is not None else None
@@ -806,12 +955,6 @@ def _compute_car_atlas_parts(
         mask_decode_skipped = False
 
     assembly = read_vehicle_assembly_metadata(asset)
-    projection_meshes = (
-        read_local_chassis_projection_meshes(local_mesh)
-        if local_mesh is not None
-        and (mesh_validation is None or mesh_validation.get("projected_livery_meshes", 1) > 0)
-        else []
-    )
     tiles: list[dict[str, Any]] = []
     progress_sections: list[str] = []
     records: list[dict[str, Any]] = []
@@ -864,9 +1007,6 @@ def _compute_car_atlas_parts(
 
     if not tiles:
         raise LiveryRenderContractError("No original vehicle mask sections for GPU livery")
-    aligned = (build_aligned_projection_bounds(
-        projection_meshes, records, alignment_masks, assembly
-    ) if projection_meshes else {})
     atlas_width = max(
         PAINT_ATLAS_WIDTH * scale,
         max(item["size"][0] + PAINT_PADDING * 2 for item in tiles),
@@ -915,11 +1055,6 @@ def _compute_car_atlas_parts(
         mask_hashes = {name: file_sha256(output / name) for name in mask_names}
 
     for record in records:
-        placement = aligned.get(record["slot_index"])
-        if placement is not None:
-            record["projection_minimum"] = placement["minimum"]
-            record["projection_maximum"] = placement["maximum"]
-            record["projection_alignment"] = placement["alignment"]
         left, top, width, height = placements[record["section"]]
         sl, st, sr, sb = record.pop("source_bounds")
         record["source_region"] = [
@@ -931,12 +1066,8 @@ def _compute_car_atlas_parts(
             (left + width) / paint_size[0], (top + height) / paint_size[1],
         ]
     records.sort(key=lambda item: item["slot_index"])
-    parts = {
+    base = {
         "assembly": assembly,
-        "projection_bounds_source": (
-            "local-chassis-mask-alignment-v1" if projection_meshes
-            else "direct-uv-only" if local_mesh is not None else "viewer-legacy-bounds"
-        ),
         "paint_size": list(paint_size),
         "filters": [
             name for name in ("all", "top", "left", "right", "front", "back")
@@ -948,7 +1079,7 @@ def _compute_car_atlas_parts(
         "records": records,
         "progress_sections": progress_sections,
     }
-    return parts, shared_mask_reuse is not None
+    return base, alignment_masks, shared_mask_reuse is not None
 
 
 def build_local_livery_atlases(

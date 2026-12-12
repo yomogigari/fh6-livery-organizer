@@ -26,7 +26,6 @@ Tireで実績のあるFH6形式の読取（_read_parameters）で親MaterialBin�
 from __future__ import annotations
 
 import hashlib
-import json
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -41,16 +40,10 @@ from .material_runtime import (
 )
 
 ORIGIN = "original-wheel-mati-default"
-# 既定の色の解決（_resolve_default）は、ペイントに依らず、車両ZIP・ゲームの _library・この処理のコードだけで
-# 決まる。準備のたびに Materials.zip・Textures.zip を開いて解決していた（1 件あたり約 0.25 秒）ので、
-# 解決の結果を車ごとのキャッシュ（vehicle_analysis_cache と同じ形のファイル）に、引数の組
-# （ModelBin の項目・MatI の番号・MatI の SHA・材質名）ごとに置く。無い組だけ解決して足す。
-WHEEL_DEFAULT_CACHE_KIND = "wheel-default-paint"
-WHEEL_DEFAULT_CACHE_REVISION = "r1-20261119"
-_WHEEL_DEFAULT_CODE = ("wheel_default_paint.py", "material_runtime.py", "wheel_morph_internal.py",
-                       "source_tire_shader_binding.py", "body_trim_default_color.py", "fh6_swatch.py",
-                       # 自前の部品の読み取り（2026-11-22。DLL の SHA-256 は native_kernels.py に書いてある）
-                       "native_kernels.py", "native_swatch.py", "native_material.py")
+# 既定の色の解決（_resolve_default）は、ペイントに依らず、車両ZIP・ゲームの _library・この処理のコードだけで決まる。
+# 2026-11-19〜12-06 は解決の結果を車ごとのキャッシュ（vehicle-analysis/wheel-default-paint）に置いていたが、解決は
+# 自前の部品で速くなり（置いても外しても準備の時間が変わらない）、準備のたびに解決する形に戻した（2026-12-06、
+# キャッシュを外す ②）。残っている物は準備のキャッシュの掃除（vehicle_cache_limit）が消す。
 # ホイール塗装グループの割当が無い塗装材質（valve_stem等、経路判定unresolved）用のグループ名。
 # ペイントのどのグループの色を使うべきか根拠が無いため、その材質自身の原本MatIの既定色を使う。
 MATI_GROUP_PREFIX = "OriginalWheelMati:"
@@ -243,87 +236,8 @@ def _resolve_default(archive: zipfile.ZipFile, index: dict[str, str], entry: str
     }
 
 
-class _DefaultCache:
-    """車ごとの既定の色の解決の結果（引数の組 → 記録または None）。読めない・書けないときは使わない。"""
-
-    def __init__(self, cache_root: Path, content_root: Path, vehicle_archive: Path):
-        from .vehicle_analysis_cache import (
-            FORMAT, analysis_cache_key, file_identity, installed_library_identity, mark_used,
-            module_sources_sha256,
-        )
-        here = Path(__file__).resolve().parent
-        self._format = FORMAT
-        self.records: dict[str, dict | None] = {}
-        self.path: Path | None = None
-        self.changed = False
-        vehicle = file_identity(vehicle_archive)
-        if vehicle is None:
-            return
-        inputs = {
-            "vehicle_archive": vehicle,
-            "content_root": str(Path(content_root).resolve()),
-            "library": installed_library_identity(content_root),
-            "code": module_sources_sha256([here / name for name in _WHEEL_DEFAULT_CODE]),
-        }
-        self.key = analysis_cache_key(WHEEL_DEFAULT_CACHE_KIND, WHEEL_DEFAULT_CACHE_REVISION, inputs)
-        self.vehicle = Path(vehicle_archive).stem
-        self.path = Path(cache_root) / WHEEL_DEFAULT_CACHE_KIND / f"{self.key}.json"
-        try:
-            saved = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        result = saved.get("result") if isinstance(saved, dict) else None
-        if (isinstance(saved, dict) and saved.get("format") == FORMAT
-                and saved.get("kind") == WHEEL_DEFAULT_CACHE_KIND and saved.get("key") == self.key
-                and isinstance(result, dict) and isinstance(result.get("records"), dict)):
-            self.records = {str(k): v for k, v in result["records"].items() if v is None or isinstance(v, dict)}
-            mark_used(self.path)
-
-    @staticmethod
-    def slot(entry: str, material_id: int, key: str, label: str) -> str:
-        return json.dumps([entry, material_id, key, label], ensure_ascii=False)
-
-    def get(self, slot: str) -> tuple[bool, dict | None]:
-        if slot not in self.records:
-            return False, None
-        saved = self.records[slot]
-        return True, (None if saved is None else json.loads(json.dumps(saved, ensure_ascii=False)))
-
-    def put(self, slot: str, record: dict | None) -> None:
-        if self.path is None:
-            return
-        try:
-            self.records[slot] = None if record is None else json.loads(json.dumps(record, ensure_ascii=False))
-        except (TypeError, ValueError):
-            return
-        self.changed = True
-
-    def save(self) -> None:
-        if self.path is None or not self.changed:
-            return
-        import os
-        import time
-        folder = self.path.parent
-        temporary = folder / f".{self.key}.{os.getpid()}.tmp"
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            temporary.write_text(json.dumps({
-                "format": self._format, "kind": WHEEL_DEFAULT_CACHE_KIND, "key": self.key,
-                "metadata": {"vehicle": self.vehicle, "revision": WHEEL_DEFAULT_CACHE_REVISION},
-                "created": time.time(), "result": {"records": self.records},
-            }, ensure_ascii=False), encoding="utf-8")
-            os.replace(temporary, self.path)
-        except OSError:
-            pass
-        finally:
-            try:
-                temporary.unlink()
-            except OSError:
-                pass
-
-
 def add_original_wheel_default_paint(wheel_paint: dict, routing: dict, *, content_root: Path,
-                                     vehicle_archive: Path, cache_root: Path | None = None) -> dict:
+                                     vehicle_archive: Path) -> dict:
     """ペイントに有効な記録が無いホイール塗装メッシュへ、そのメッシュの原本MatIの既定色を加える。
 
     既定色はMatI単位（OriginalWheelMati:<MatI SHA>）で持つ。同じグループに既定色の異なる
@@ -332,7 +246,6 @@ def add_original_wheel_default_paint(wheel_paint: dict, routing: dict, *, conten
     グループにペイントの有効な記録が無いときだけ、この記録を使う。
     戻り値は同じ辞書（groupsへ追記）。補ったMatIと、補えなかった理由を記録する。
     呼出し元（VehicleAsset.archive_path）は文字列のこともあるため、Pathへ揃える。
-    cache_root を渡すと、MatI ごとの解決の結果を車ごとのキャッシュから使い、無い組だけ解決して足す。
     """
     content_root = Path(content_root)
     vehicle_archive = Path(vehicle_archive)
@@ -359,28 +272,12 @@ def add_original_wheel_default_paint(wheel_paint: dict, routing: dict, *, conten
                         (entry, material_id, str(row.get("material_name") or "")))
     added: list[str] = []
     if need and vehicle_archive.is_file():
-        cache = _DefaultCache(cache_root, content_root, vehicle_archive) if cache_root is not None else None
         resolved: dict[str, dict | None] = {}
-        missing: list[tuple[str, str, int, str, str]] = []
-        for key, (entry, material_id, label) in sorted(need.items()):
-            slot = _DefaultCache.slot(entry, material_id, key, label)
-            hit, record = cache.get(slot) if cache is not None else (False, None)
-            if hit:
-                resolved[key] = record
-            else:
-                missing.append((key, entry, material_id, label, slot))
-        if missing:
-            with zipfile.ZipFile(vehicle_archive) as archive:
-                index = {name.replace("\\", "/").casefold(): name for name in archive.namelist()}
-                for key, entry, material_id, label, slot in missing:
-                    record = _resolve_default(archive, index, entry, material_id,
-                                              key[len(MATI_GROUP_PREFIX):], label, content_root,
-                                              vehicle_archive)
-                    if cache is not None:
-                        cache.put(slot, record)
-                    resolved[key] = record
-            if cache is not None:
-                cache.save()
+        with zipfile.ZipFile(vehicle_archive) as archive:
+            index = {name.replace("\\", "/").casefold(): name for name in archive.namelist()}
+            for key, (entry, material_id, label) in sorted(need.items()):
+                resolved[key] = _resolve_default(archive, index, entry, material_id, key[len(MATI_GROUP_PREFIX):],
+                                                 label, content_root, vehicle_archive)
         for key in sorted(need):
             record = resolved[key]
             if record is None:

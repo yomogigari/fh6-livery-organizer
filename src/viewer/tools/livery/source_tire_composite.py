@@ -21,7 +21,6 @@ from collections import Counter, OrderedDict
 
 from .material_runtime import _open_zip, zip_crc_failure, zip_infos_ending_with
 from .png_settings import PNG_COMPRESS_LEVEL
-from .swatch_png_store import remembered_swatch_png
 from . import swatch_passthrough
 from .json_tree_copy import json_tree_deepcopy  # GLB の中身まるごとの複製（deepcopy と同じ結果で約 3 倍速い）
 from PIL import Image
@@ -269,8 +268,9 @@ def raw_swatches(textures_zip:Path, refs:set[str], *, passthrough:bool=False) ->
                 raw=z.read(info)
                 png,meta=_decoded_swatch_rgba(raw)
                 return png,dict(meta,sha256=digest(raw),bytes=len(raw))
-            # 標準タイヤの GLB を作る範囲では、前に作った PNG を共有の置き場から使い回す（swatch_png_store。2026-11-21）
-            result[ref]=remembered_swatch_png('tire-compound-rgba',info,compute)
+            # 同じプロセスでは _decoded_swatch_rgba が覚える。ディスクには置かない（2026-12-06。以前は swatch_png_store で
+            # Shared-Blobs・Swatch-PNG-Index に置いていた）
+            result[ref]=compute()
     return result
 
 

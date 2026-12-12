@@ -149,6 +149,7 @@ def main() -> int:
 _FIRST_CONVERT_MODULES = (
     "tools.livery.portable_mesh_converter", "tools.livery.independent_chassis.standard_converter",
     "tools.livery.chassis_store", "tools.livery.glb_delta", "tools.livery.viewer_glb_slim",
+    "tools.livery.glb_view_pack",
 )
 
 

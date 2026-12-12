@@ -250,7 +250,8 @@ def finish_swatches(finish_materials: object) -> list[dict]:
     if not isinstance(finishes, dict):
         return found
     for row in finishes.values():
-        for key in ("pattern", "rmao", "normal", "orange_peel"):
+        # weave：カーボンの糸の向きのマスク（2026-12-07）
+        for key in ("pattern", "rmao", "normal", "orange_peel", "weave"):
             entry = row.get(key) if isinstance(row, dict) else None
             desc = entry.get("swatch") if isinstance(entry, dict) else None
             if isinstance(desc, dict):

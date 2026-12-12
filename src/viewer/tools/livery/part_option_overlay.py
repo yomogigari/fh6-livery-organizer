@@ -14,6 +14,7 @@ from __future__ import annotations
 from contextlib import closing
 import json
 import os
+import re
 import sqlite3
 import struct
 from pathlib import Path
@@ -23,7 +24,8 @@ from .vehicle_analysis_cache import mark_used
 PART_OPTION_FAMILIES = ("FrontBumper", "RearBumper", "Hood", "SideSkirts", "RearWing")
 # 重ね合わせのGLBの版。作り方を変えたら上げる（車体のGLBの版 LOCAL_CHASSIS_FORMAT_REVISION も名前に入る）。
 # 2：車全体の LOD を 1 つの段階にそろえる（2026-11-22）。
-PART_OPTION_OVERLAY_REVISION = 2
+# 3（2026-12-05）：区画を EXT_meshopt_compression の形に詰めて gzip で置く（読む所は cache_gzip が同じ中身に戻す）。
+PART_OPTION_OVERLAY_REVISION = 3
 PART_OPTION_CACHE_DIR = "part-options"
 # 種類ごとの GameDB の選択肢の表（Id は原本Carbinの選択肢の番号と同じ）
 PART_OPTION_GAMEDB_TABLES = {
@@ -46,8 +48,12 @@ def glb_document(path: Path | str, spec: dict | None = None) -> dict:
     使えないときは全部を読む。取り出した値を読む処理は、全部を読んだときと同じ結果になる）。"""
     # gzip で置いた車体の GLB（cache_gzip。2026-11-29）は展開して読む。以前は置いたままのバイト列を読んでいたので、
     # gzip で置くようになってから「GLBではありません」で止まり、ブリッジが部品の選択肢を登録しなかった（2026-11-30 に直した）
-    from .cache_gzip import read as read_cached
-    raw = read_cached(path)
+    # 文書だけを読む（詰めて置いた物は、区画を戻さずに先頭だけを作る。2026-12-05）
+    from .cache_gzip import open_content
+    with open_content(path) as handle:
+        head = handle.read(20)
+        size = struct.unpack_from("<I", head, 12)[0] if len(head) == 20 else 0
+        raw = head + handle.read(size) if 0 < size <= 256 * 1024 * 1024 else head
     if len(raw) < 20 or raw[:4] != b"glTF":
         raise PartOptionOverlayError("GLBではありません")
     length, tag = struct.unpack_from("<I4s", raw, 12)
@@ -300,6 +306,93 @@ def body_kit_makers(database: Path | str, car_id: int, content_root: Path | str)
         return result
     return remembered("body-kit-makers", files, (os.path.normcase(os.path.abspath(content_root)), int(car_id)), read,
                       limit=RECENT_VEHICLES)
+
+
+def single_part_family(variant: dict) -> tuple[str, int] | None:
+    """ボディキットの計画が、車体（CarBody）を替えずに部品を 1 種類だけ替える物なら（種類, 部品の番号）。違えば None。
+
+    CarBody の無い車（例：4354 Jaguar XJS）のキットは、同じ番号の部品の組で、1 つだけの物はフロントバンパー等の交換部品
+    そのものである（GameDB の List_UpgradeCarBody には無く、List_UpgradeCarBodyFrontBumper 等にある）。
+    """
+    selection = variant.get("part_selection")
+    if not isinstance(selection, dict) or any(str(key).casefold() == "carbody" for key in selection):
+        return None
+    # 形の変わる種類で決める。形が標準と同じ部品だけの組（例：1478002 のフロントバンパー）は、選んだ種類で決める
+    changed = changed_families(variant) or {str(key) for key in selection}
+    if len(changed) != 1:
+        return None
+    family = next(iter(changed))
+    part_id = next((value for key, value in selection.items() if str(key).casefold() == family.casefold()), None)
+    return (family, part_id) if type(part_id) is int else None
+
+
+def body_kit_part_names(database: Path | str, car_id: int, content_root: Path | str,
+                        variants: list[dict]) -> dict[int, dict]:
+    """部品を 1 種類だけ替えるボディキット（body_kit_part_id）→ ゲームの言葉の名前（2026-12-08）。
+
+    返す値は {"part_type_name": {"ja","en"}, "part_manufacturer": {"ja","en"}（あれば）, "part_level": 段階（あれば）}。
+    - 部品の種類の名前：GameDB の UpgradeTypes（PartName → Name のキー）を、ゲームの文字列の表 UpgradeTypes で引く
+      （アップグレードの画面の「フロントバンパー」等）。
+    - 製造元・段階：GameDB の Data_UpgradePart（PartName → 部品の表の名前・製造元の有無）の表（List_UpgradeCarBodyFrontBumper
+      等）の、その部品の番号の行の ManufacturerId・Level。製造元の名前は List_PartManufacturer の文字列の表で引く。
+    ゲームの言葉が引けない物は入れない（呼び出し側は今までの名前を使う）。同じプロセスで同じファイルの結果は覚える。
+    """
+    from .game_string_table import LANGUAGE_ARCHIVES, STRING_TABLE_DIR, load_string_table, resolve_string_key
+    from .process_file_memo import RECENT_VEHICLES, remembered
+    wanted = {}
+    for variant in variants or []:
+        # 標準は「標準」と出すので引かない
+        if not isinstance(variant, dict) or variant.get("variant_hint") == "stock":
+            continue
+        found = single_part_family(variant)
+        if found is not None and type(variant.get("body_kit_part_id")) is int:
+            wanted[variant["body_kit_part_id"]] = found
+    if not wanted:
+        return {}
+    path = Path(database).resolve()
+    files = [path] + [Path(content_root) / STRING_TABLE_DIR / f"{name}.zip" for name in LANGUAGE_ARCHIVES.values()]
+
+    def read() -> dict[int, dict]:
+        rows: dict[int, tuple[str | None, object, object]] = {}
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as connection:
+            makers = dict(connection.execute("select Id, PartManufacturer from List_PartManufacturer"))
+            for kit_id, (family, part_id) in wanted.items():
+                types = {row[0] for row in connection.execute(
+                    "select Name from UpgradeTypes where PartName = ? collate nocase", (family,))}
+                parts = connection.execute("select TableName, HasManufacturerId from Data_UpgradePart "
+                                           "where PartName = ? collate nocase", (family,)).fetchall()
+                # 種類の名前・部品の表が 1 つに決まらない種類は引かない
+                type_key = next(iter(types)) if len(types) == 1 else None
+                level = maker = None
+                if len(parts) == 1 and re.fullmatch(r"List_Upgrade\w+", str(parts[0][0] or "")):
+                    found = connection.execute(f"select Level, ManufacturerId from {parts[0][0]} where Id = ?",
+                                               (part_id,)).fetchone()
+                    if found is not None:
+                        level = found[0]
+                        maker = found[1] if parts[0][1] else None
+                rows[kit_id] = (type_key, level, maker)
+        type_tables = {language: load_string_table(content_root, language, "UpgradeTypes")
+                       for language in LANGUAGE_ARCHIVES}
+        maker_tables = {language: load_string_table(content_root, language, "List_PartManufacturer")
+                        for language in LANGUAGE_ARCHIVES}
+        result: dict[int, dict] = {}
+        for kit_id, (type_key, level, maker) in rows.items():
+            names = {language: resolve_string_key(table, type_key) for language, table in type_tables.items()}
+            if not all(names.values()):
+                continue
+            entry: dict = {"part_type_name": names}
+            if type(level) is int:
+                entry["part_level"] = level
+            if type(maker) is int and maker not in _NO_MANUFACTURER_IDS:
+                maker_names = {language: resolve_string_key(table, makers.get(maker))
+                               for language, table in maker_tables.items()}
+                if all(maker_names.values()):
+                    entry["part_manufacturer"] = maker_names
+            result[kit_id] = entry
+        return result
+    key = (os.path.normcase(os.path.abspath(content_root)), int(car_id),
+           tuple(sorted((kit_id, family, part_id) for kit_id, (family, part_id) in wanted.items())))
+    return remembered("body-kit-part-names", files, key, read, limit=RECENT_VEHICLES)
 
 
 def part_option_overlay_path(cache_root: Path | str, *, model_code: str, archive_sha256: str,

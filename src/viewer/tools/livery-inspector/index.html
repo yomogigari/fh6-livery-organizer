@@ -63,6 +63,9 @@
 <body>
   <main id="viewport" aria-label="Interactive full livery inspection view">
     <canvas id="canvas"></canvas>
+    <!-- 開く部品の暗転（2026-12-08）。ゲームのガレージが画面を暗転させて切り替える部品（記録の open_action が fade）で、描画面の上を
+         黒くする。描く物は変えない（撮影の画像には写らない） -->
+    <div id="open-parts-fade" class="open-parts-fade" aria-hidden="true"></div>
     <div class="top-hud">
       <div class="hud hud-left">
         <strong id="title" data-i18n="status.loading_livery">リバリーを読み込み中</strong>
@@ -106,14 +109,39 @@
         <div class="viewer-menus">
           <details id="viewer-body-parts" class="viewer-menu">
             <summary data-i18n="toolbar.body_parts">車体・部品</summary>
-            <div class="viewer-menu-body viewer-menu-fields">
+            <!-- 2 列（2026-12-08）：左＝ボディキットと部品の選択、右＝開け閉めと車体をひっくり返す。狭い窓では 1 列（viewer.css） -->
+            <div class="viewer-menu-body viewer-menu-fields body-parts-menu">
+              <div class="body-parts-column body-parts-choices">
               <label id="body-kit-control" class="setting-control hidden" title="Switch among body-kit variants available in the local FH6 vehicle Manifest.">
                 <span data-i18n="toolbar.body_kit">ボディキット</span>
                 <select id="body-kit" aria-label="Body kit"></select>
               </label>
               <span id="part-option-controls" class="part-option-controls hidden" aria-label="Car part options"></span>
+              <!-- ホイールの大きさ（前後のリムの径・タイヤの幅。2026-12-06）。選べる値は GameDB の表から。選び直すと準備し直す -->
+              <span id="wheel-size-controls" class="part-option-controls hidden" aria-label="Wheel sizes"></span>
+              <p id="wheel-size-note" class="viewer-menu-note hidden" role="status"></p>
               <!-- 選べる物が無い車（2026-12-01）：ボディキットも部品も無いと中が空になり、壊れて見えたので知らせを出す -->
               <p id="body-parts-empty" class="viewer-menu-note" role="status" data-i18n="toolbar.body_parts_loading">車両を読み込んだ後に選べます。</p>
+              </div>
+              <div class="body-parts-column body-parts-vehicle">
+              <!-- 開け閉め（2026-12-07）。ドア・ボンネット・トランク・リトラクタブルのライトなどを、ゲームの動きの記録（準備の段の
+                   open_parts）で開け閉めする。ボタンは車ごとに viewer.js の updateOpenPartsControls が作る。開く部品が無い・記録が
+                   無い車では欄を出さずに理由を出す -->
+              <div id="open-parts-controls" class="open-parts-controls hidden" role="group" aria-label="開け閉め" data-i18n-aria-label="open_parts.group">
+                <span class="open-parts-heading" data-i18n="open_parts.heading">開け閉め</span>
+                <span class="open-parts-buttons">
+                  <button id="open-parts-open-all" type="button" data-i18n="open_parts.open_all">全部開ける</button>
+                  <button id="open-parts-close-all" type="button" data-i18n="open_parts.close_all">全部閉める</button>
+                </span>
+                <span id="open-parts-list" class="open-parts-buttons"></span>
+              </div>
+              <p id="open-parts-note" class="viewer-menu-note hidden" role="status"></p>
+              <!-- 車体をひっくり返す（2026-12-07。2026-12-08 に照明の欄から移した）。下回りを見るため、車を前後の軸で 180° 回し、
+                   屋根を床に着ける。覚えない。既定は切 -->
+              <label class="wheel-toggle body-parts-flip" data-i18n-title="lighting.flip_vehicle_title" title="下回りを見るため、車体を上下逆さにして屋根を床に着けます">
+                <input id="flip-vehicle" type="checkbox"> <span data-i18n="lighting.flip_vehicle">車体をひっくり返す</span>
+              </label>
+              </div>
             </div>
           </details>
           <details id="viewer-display-settings" class="viewer-menu">
@@ -169,9 +197,27 @@
                   <option value="reference" class="lo4fh6-research-only hidden" data-i18n="lighting.reference">反射リファレンス</option>
                 </select>
               </label>
+              <!-- 照明の色（2026-12-09）。照明の組の上に、場面の光の色合い（標準・朝・昼・夕方・夕暮れ・薄明・夜）を重ねる。設定 viewer_light_color に覚える。既定は標準 -->
+              <label class="setting-control" data-i18n-title="lighting.light_color_title" title="場面の光の色合いを替えます。標準は今までの色です">
+                <span data-i18n="lighting.light_color">照明の色</span>
+                <select id="light-color" aria-label="Light color">
+                  <option value="standard" data-i18n="lighting.light_color_standard">標準</option>
+                  <option value="morning" data-i18n="lighting.light_color_morning">朝</option>
+                  <option value="day" data-i18n="lighting.light_color_day">昼</option>
+                  <option value="afternoon" data-i18n="lighting.light_color_afternoon">夕方</option>
+                  <option value="dusk" data-i18n="lighting.light_color_dusk">夕暮れ</option>
+                  <option value="twilight" data-i18n="lighting.light_color_twilight">薄明</option>
+                  <option value="night" data-i18n="lighting.light_color_night">夜</option>
+                </select>
+              </label>
               <!-- HDR の見え方に寄せる（2026-11-29）。照明の組とは別の入・切で、どの照明でも使える。設定 viewer_hdr_look に覚える。既定は切 -->
               <label class="wheel-toggle" data-i18n-title="lighting.hdr_look_title" title="HDR の画面で Xbox と見比べるとき用。SDR の画面では色が濃く見えます">
                 <input id="hdr-look" type="checkbox"> <span data-i18n="lighting.hdr_look">HDR の見え方に寄せる</span>
+              </label>
+              <!-- ガレージの壁を表示（2026-12-07）。Xbox風 の映り込みの部屋（GARAGE_REFLECTION_WALLS）と同じ形・色の壁と天井を見せる。
+                   ほかの照明では出さない（欄は押せない）。設定 viewer_garage_walls に覚える。既定は切 -->
+              <label class="wheel-toggle" data-i18n-title="lighting.garage_walls_title" title="Xbox風 の照明で、車に映っているガレージの壁と天井を周りに表示します">
+                <input id="garage-walls" type="checkbox"> <span data-i18n="lighting.garage_walls">ガレージの壁を表示</span>
               </label>
               <div class="lo4fh6-research-only hidden viewer-menu-fields"><label id="reflection-angle-control" class="setting-control hidden" title="Rotate the reflection diagnostic rig around the car. This changes only the procedural reflection environment.">
                 <span data-i18n="toolbar.sweep">反射角度</span>
@@ -183,6 +229,26 @@
                 <input id="reflection-strength" type="range" min="0.5" max="2.5" step="0.05" value="1" aria-label="Reflection intensity multiplier">
                 <output id="reflection-strength-output" for="reflection-strength">1.00×</output>
               </label></div>
+            </div>
+          </details>
+          <!-- ペイント無し（2026-12-08）。設定画面の「ペイント無しで車を見る」で開いた車だけに出す（plain-paint.mjs）。
+               地の塗装の色・仕上げを選び直すと、同じ窓で描き直す -->
+          <details id="viewer-plain-paint" class="viewer-menu hidden">
+            <summary data-i18n="plain_paint.heading">ペイント無し</summary>
+            <div class="viewer-menu-body viewer-menu-fields">
+              <label class="setting-control"><span data-i18n="plain_paint.color">色</span>
+                <span class="plain-paint-color-pick"><span id="plain-paint-swatch" class="plain-paint-swatch" hidden></span>
+                <select id="plain-paint-color" data-i18n-aria-label="plain_paint.color" aria-label="色"></select></span></label>
+              <label class="setting-control"><span data-i18n="plain_paint.finish">仕上げ</span>
+                <select id="plain-paint-finish" data-i18n-aria-label="plain_paint.finish" aria-label="仕上げ"></select></label>
+              <!-- 2 色目（ボディ 2）・リム・ブレーキ（2026-12-09）。名前はゲームの言葉を plain-paint.mjs が入れる -->
+              <label class="setting-control hidden" id="plain-paint-secondary-field"><span id="plain-paint-secondary-label">ボディ 2</span>
+                <select id="plain-paint-secondary" aria-labelledby="plain-paint-secondary-label"></select></label>
+              <label class="setting-control hidden" id="plain-paint-wheel-field"><span id="plain-paint-wheel-label">リム</span>
+                <select id="plain-paint-wheel" aria-labelledby="plain-paint-wheel-label"></select></label>
+              <label class="setting-control hidden" id="plain-paint-caliper-field"><span id="plain-paint-caliper-label">ブレーキ</span>
+                <select id="plain-paint-caliper" aria-labelledby="plain-paint-caliper-label"></select></label>
+              <p id="plain-paint-note" class="viewer-menu-note" role="status"></p>
             </div>
           </details>
           <details class="demo-privacy-controls viewer-menu" id="demo-privacy-panel">
@@ -304,6 +370,15 @@
       <button type="button" data-view="left" data-i18n="view.left">左</button>
       <button type="button" data-view="right" data-i18n="view.right">右</button>
       <button type="button" data-view="top" data-i18n="view.top">上</button>
+      <!-- 運転席からの視点（2026-12-07）。目の位置は内装の部品から求める（driver-view.mjs）。求められない車では押せない -->
+      <span class="driver-view-group" role="group" data-i18n-aria-label="view.driver_group">
+        <span class="driver-view-label" data-i18n="view.driver">運転席</span>
+        <button type="button" data-driver-view="front" data-i18n="view.front" data-i18n-aria-label="view.driver_front" disabled>前</button>
+        <button type="button" data-driver-view="back" data-i18n="view.back" data-i18n-aria-label="view.driver_back" disabled>後</button>
+        <button type="button" data-driver-view="left" data-i18n="view.left" data-i18n-aria-label="view.driver_left" disabled>左</button>
+        <button type="button" data-driver-view="right" data-i18n="view.right" data-i18n-aria-label="view.driver_right" disabled>右</button>
+        <button id="driver-view-zoom" type="button" aria-pressed="false" data-i18n="view.driver_zoom" data-i18n-aria-label="view.driver_zoom_label" disabled>拡大</button>
+      </span>
     </div>
     <div id="status" class="status" role="status" data-i18n="status.preparing_renderer">ローカル3Dビューアを準備中…</div>
     <div class="hint" data-i18n="hint.controls">ドラッグ: 回転 · ホイール: 拡大縮小 · 右ドラッグ: 平行移動</div>

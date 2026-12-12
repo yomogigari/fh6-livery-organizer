@@ -16,7 +16,7 @@
 use std::string::String;
 use std::vec::Vec;
 
-use crate::convert_decode::{mesh_record, parse_bundle};
+use crate::convert_decode::{mesh_record, parse_bundle, skeleton_name_spans};
 use crate::convert_glb;
 use crate::convert_select::{self, Counts, MeshIn};
 use crate::json::{write_int, write_string};
@@ -91,6 +91,11 @@ struct Model {
     vertex_buffers: Vec<usize>,
     layouts: Vec<usize>,
     world: Vec<[f64; 16]>,
+    /// 骨の名前の、ModelBin の中の位置と長さ（骨の番号の順。2026-12-07）
+    bone_names: Vec<(usize, usize)>,
+    /// 記録の骨の名前に使う骨の番号を、塊の番号ごとに差し替える（根に載りスキンで動くメッシュの付け先の骨。
+    /// Python の source_deformation_stage.skin_attach_bone が決める。2026-12-08）
+    bone_alias: Vec<(usize, i32)>,
     /// 塊の番号ごとの覚え（外の None はまだ見ていない、中の None は読めない）
     mesh_memo: Vec<Option<Option<MeshHead>>>,
     stride_memo: Vec<Option<Option<u32>>>,
@@ -554,7 +559,17 @@ impl Session {
                     return None;
                 }
                 let head = model.mesh_memo[blob].as_ref()?.as_ref()?;
-                meshes.push(MeshIn { offset: model.blobs[blob].offset as u32, bone: head.bone as i32, lod: head.lod as u32,
+                let named_bone = model.bone_alias.iter().find(|&&(at, _)| at == blob).map(|&(_, bone)| bone)
+                    .unwrap_or(head.bone as i32);
+                let bone_name: &'a str = match model.bone_names.get(named_bone as usize) {
+                    Some(&(start, length)) if named_bone >= 0 => core::str::from_utf8(raw.get(start..start + length)?).ok()?,
+                    _ => "",
+                };
+                if !bone_name.is_ascii() {
+                    return None;
+                }
+                meshes.push(MeshIn { offset: model.blobs[blob].offset as u32, bone: head.bone as i32, bone_name,
+                                     lod: head.lod as u32,
                                      bucket: head.bucket as u32, order: head.order as u32, skin: head.skin as u32,
                                      morph: head.morph, groups: head.groups.clone(), name,
                                      missing_normal: shape.missing_normal, uv_mask: shape.uv_mask as u8,
@@ -775,6 +790,19 @@ pub unsafe extern "C" fn lo4_stock_model(session: *mut Session, raw: *const u8, 
             matrices.push(matrix);
         }
     }
+    // 骨の名前（Python の read_bones と同じ骨格の塊。骨格の塊が 1 つでない・読めない・骨の数が世界の行列と合わない
+    // ModelBin は扱わない：Python の処理が同じ確かめをする）
+    let skels: Vec<&BlobLite> = blobs.iter().filter(|blob| &blob.tag == b"Skel").collect();
+    if skels.len() != 1 || skels[0].major != 1 {
+        return -1;
+    }
+    let skel = skels[0];
+    let bone_names = match skeleton_name_spans(&raw[skel.offset..skel.offset + skel.length]) {
+        Some(spans) if spans.len() == bone_count => {
+            spans.into_iter().map(|(start, length)| (skel.offset + start, length)).collect::<Vec<_>>()
+        }
+        _ => return -1,
+    };
     let count = blobs.len();
     let mut mesh_memo = Vec::with_capacity(count);
     let mut layout_memo = Vec::with_capacity(count);
@@ -782,9 +810,31 @@ pub unsafe extern "C" fn lo4_stock_model(session: *mut Session, raw: *const u8, 
         mesh_memo.push(None);
         layout_memo.push(None);
     }
-    session.models.push(Model { raw_len: len, blobs, index_buffers, vertex_buffers, layouts, world: matrices, mesh_memo,
-                                stride_memo: vec![None; count], layout_memo });
+    session.models.push(Model { raw_len: len, blobs, index_buffers, vertex_buffers, layouts, world: matrices, bone_names,
+                                bone_alias: Vec::new(), mesh_memo, stride_memo: vec![None; count], layout_memo });
     session.models.len() as i64 - 1
+}
+
+/// 覚えた ModelBin の塊 blob の、記録の骨の名前に使う骨の番号を bone にする（2026-12-08）。戻り値は 0、扱えなければ -1。
+///
+/// # Safety
+/// session は lo4_stock_new が返した生きている場（null でもよい）。
+#[no_mangle]
+pub unsafe extern "C" fn lo4_stock_bone_alias(session: *mut Session, model: usize, blob: usize, bone: i32) -> i64 {
+    if session.is_null() {
+        return -1;
+    }
+    let session = &mut *session;
+    let model = match session.models.get_mut(model) {
+        Some(model) => model,
+        None => return -1,
+    };
+    if blob >= model.blobs.len() || bone < 0 || bone as usize >= model.bone_names.len() {
+        return -1;
+    }
+    model.bone_alias.retain(|&(at, _)| at != blob);
+    model.bone_alias.push((blob, bone));
+    0
 }
 
 /// 置き場所 1 つ分。head は convert_select.rs の入力（Mesh の数は 0）、matrix は置き場所の行列（16 個）、picks は

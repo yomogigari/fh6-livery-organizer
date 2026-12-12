@@ -27,8 +27,9 @@ PAGE_ROOT = VIEWER_SOURCE_ROOT / "tools" / "vinyl-group-viewer"
 SHARED_ROOT = VIEWER_SOURCE_ROOT / "tools" / "livery-inspector"
 # 3D の Viewer のページから借りるファイル（この名前だけを出す）。短いヘルプ（viewer-help.js）と、その文がある
 # 3D の画面の locales も借りる（2026-12-02。ヘルプの文は 3 つの画面で 1 か所）
+# 日付の形（date-format.mjs）も借りる（2026-12-09。日付・日時の表示は 3 つの画面で 1 か所）
 SHARED_FILES = ("gpu-livery-renderer.js", "gpu-raster-logo.js", "native-image-save.mjs", "lo4fh6-ui.css",
-                "viewer-help.js", "locales/ja.js", "locales/en.js")
+                "viewer-help.js", "locales/ja.js", "locales/en.js", "date-format.mjs")
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -40,7 +41,7 @@ CONTENT_TYPES = {
 REMEMBERED_INPUTS = 4
 # 一覧の配置（side＝左に縦の一覧、fh6＝下に横の一覧）と並べ替え。覚えるのは共通の設定の apps.viewer（入口が書く）
 VIEW_LAYOUTS = ("side", "fh6")
-VIEW_SORTS = ("date-desc", "date-asc", "fh6", "title", "creator", "shapes-desc", "shapes-asc")
+VIEW_SORTS = ("date-desc", "date-asc", "saved-desc", "saved-asc", "fh6", "title", "creator", "shapes-desc", "shapes-asc")
 DEFAULT_VIEW_SETTINGS = {"layout": "side", "sort": "fh6"}
 
 

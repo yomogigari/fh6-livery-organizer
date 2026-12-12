@@ -29,6 +29,9 @@ def _write_chassis_glb(path: Path, data: bytes | bytearray) -> bytes | bytearray
     """位置合わせの済んだ車体の GLB を、キャッシュに gzip で圧縮して書く（cache_gzip。2026-11-29）。書いた中身を返す。
     読む所（bytes_memo.read_file・validate_local_chassis_glb など）は展開した中身を使う。
 
+    圧縮の前に、区画を glTF の標準の拡張 EXT_meshopt_compression の形に詰める（glb_view_pack。2026-12-05）。読む所は
+    cache_gzip が詰める前と同じ中身に戻した物を読むので、返す中身（data）・SHA・長さは今までと同じ。
+
     書く前に、ホイールの部品・車輪と一緒に動かす部品のまだ小数の位置・法線・UV を詰める（glb_quantize の
     ホイールの段。2026-11-30）。位置合わせはこれより前に済んでいて、後の読み手（タイヤの段の wheel_centres など）は
     詰めた値を小数へ戻して読む。詰められない形はそのまま書く。"""
@@ -37,7 +40,10 @@ def _write_chassis_glb(path: Path, data: bytes | bytearray) -> bytes | bytearray
     packed = quantize_wheel_glb(data)
     if packed is not None:
         data = packed
-    cache_gzip.write(path, data)
+    # すぐ後の検査（validate_local_chassis_glb）を、書き出しと並べて先に始める（2026-12-05）
+    from .portable_mesh_converter import prevalidate_chassis
+    prevalidate_chassis(data)
+    cache_gzip.write(path, data, pack_glb=True)
     return data
 
 

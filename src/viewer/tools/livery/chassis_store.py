@@ -21,6 +21,9 @@
   （UTF-8 の JSON：format・glb_name・glb_size・glb_sha256・glb_mtime_ns・codec）、残りは lzma の生の流れ
   （FILTERS）。
 - 消した印の形（.evicted.json）：UTF-8 の JSON（format・glb_name・glb_size・glb_sha256・glb_mtime_ns）。
+- ホイールの大きさを選んで作ったタイヤの段の写し（wheel-tire/Tire-Stage-GLB）は、土台の車体の GLB を消した後、
+  同じ裏の糸で消す（source_tire_single_assembly.remove_unused_selected_sizes。PROTECT_SECONDS より前に使った物だけ。
+  2026-12-07）。既定の大きさの写しは今までどおり残す。
 """
 from __future__ import annotations
 
@@ -83,7 +86,10 @@ def _mark_used(path: Path) -> None:
 
 def _sha256_file(path: Path) -> str:
     """中身の SHA-256（gzip で置いた車体の GLB は展開した中身の値。bytes_memo.file_sha256_hex と同じ値。2026-11-29）。"""
-    from .cache_gzip import open_content
+    from .cache_gzip import open_content, stored_sha256
+    stored = stored_sha256(path)  # 詰めて置いた GLB は見出しの値（戻さない。2026-12-05）
+    if stored is not None:
+        return stored
     digest = hashlib.sha256()
     with open_content(path) as handle:
         for block in iter(lambda: handle.read(1 << 20), b""):
@@ -289,8 +295,23 @@ def evict(mesh_dir: Path, keep: Path | None = None, *, now_ns: int | None = None
     - 部品の選択肢の重ね合わせの GLB（KEEP_EXPANDED_OVERLAYS 個を残す）：圧縮した写しを作ってから消す。
     """
     now_ns = time.time_ns() if now_ns is None else now_ns
-    return _evict_chassis(mesh_dir, keep, now_ns) + _evict_compressed(mesh_dir, OVERLAY_PATTERN,
-                                                                       KEEP_EXPANDED_OVERLAYS, keep, now_ns)
+    removed = _evict_chassis(mesh_dir, keep, now_ns) + _evict_compressed(mesh_dir, OVERLAY_PATTERN,
+                                                                          KEEP_EXPANDED_OVERLAYS, keep, now_ns)
+    remove_selected_size_tire_stages(mesh_dir, now_ns=now_ns)
+    return removed
+
+
+def remove_selected_size_tire_stages(mesh_dir: Path, *, now_ns: int | None = None) -> list[str]:
+    """ホイールの大きさを選んで作ったタイヤの段の写しのうち、土台の車体の GLB がもう無い物を消す（2026-12-07）。
+    車のキャッシュの meshes の隣の wheel-tire を見る。消した写しの鍵の一覧を返す。"""
+    tire_root = Path(mesh_dir).parent / "wheel-tire"
+    if not tire_root.is_dir():
+        return []
+    try:
+        from .source_tire_single_assembly import remove_unused_selected_sizes
+        return remove_unused_selected_sizes(tire_root, mesh_dir, protect_seconds=PROTECT_SECONDS, now_ns=now_ns)
+    except OSError:
+        return []
 
 
 def _evict_chassis(mesh_dir: Path, keep: Path | None, now_ns: int) -> list[Path]:
@@ -326,6 +347,9 @@ def _evict_compressed(mesh_dir: Path, pattern: str, keep_count: int, keep: Path 
             before = _last_used_ns(path)
             if path.resolve() == keep_resolved or now_ns - before < PROTECT_SECONDS * 10**9:
                 continue
+            from .cache_gzip import is_compressed
+            if is_compressed(path):
+                continue  # 詰めて gzip で置いた重ね合わせ（2026-12-05）は小さいので、そのまま残す
             write_compressed(path)
             with _LOCK:
                 # 圧縮の間に使われていない（最後に使った日時が変わっていない）か、写しが今の GLB から作ったものかを

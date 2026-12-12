@@ -49,6 +49,8 @@ KEEP_SUFFIXES = frozenset({
     "base_visible", "source_wheel_name", "game_fit", "body_kit_overlay", "texcoord_affine", "position_affine",
     # 部品の陰の画像（2026-11-29）：node の ModelBin のファイル名で陰の画像を引く
     "original_modelbin_basename", "part_ao",
+    # 開く部品（2026-12-07）：node の骨の名前で、開く部品の記録（契約の open_parts の bone_part）を引く
+    "original_rigid_bone_name",
     "body_trim_original_color", "dxil_text_source_auto", "factory_livery_sticker_hidden", "factory_livery_sticker_shown",
     "feow_signed_auto_applied", "feow_standard_four_corner_eligible", "fitment_source", "format",
     "gpu_livery_production_runtime_v1", "gpu_paint_adapter_section_v1", "local_vehicle_assembly_v1",

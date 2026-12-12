@@ -59,11 +59,6 @@ class GlbDeltaSharedMissing(GlbDeltaBaseMismatch):
     """共有の区画が無い・壊れている。差分を作り直せばよい（作り直すと共有の区画も置き直す）。"""
 
 
-def shared_store_beside(materialized_store: Path) -> Path:
-    """組み立てた GLB の置き場（…/wheel-tire/Materialized-GLB）の隣の共有の置き場（…/wheel-tire/Shared-Blobs）。"""
-    return Path(materialized_store).parent / SHARED_DIR
-
-
 def _put_shared(store: Path, data: bytes) -> str:
     """共有の区画を置き場に置き（同じ中身があれば置かない）、名前の SHA-256 を返す。"""
     digest = hashlib.sha256(data).hexdigest()
@@ -384,7 +379,7 @@ def apply_delta(delta: bytes, base: bytes, shared_store: Path | None = None, *, 
 def write_delta_file(path: Path, target: bytes, base: bytes, shared_store: Path | None = None) -> dict:
     """差分のファイルを書く（一時の名前に書いてから置き換える）。目録を返す。
 
-    shared_store を渡すと、画像の区画を共有の置き場に置く（shared_store_beside で組み立ての置き場の隣を渡す）。
+    shared_store を渡すと、画像の区画を共有の置き場に置く。製品は 2026-12-06 から渡さない（画像は差分の中に持つ）。
     """
     delta = make_delta(target, base, shared_store)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -477,7 +472,8 @@ def materialize(delta_path: Path, base_path: Path, store: Path, expected_sha: st
     """差分のファイルと土台の GLB から GLB を組み立てて置き場に置き、場所を返す。
 
     置き場にすでに同じ GLB があれば組み立てない。土台が違う・SHA が違えば GlbDeltaError。
-    共有の区画は、置き場の隣の共有の置き場（shared_store_beside(store)）から読む。
+    製品は 2026-12-06 から共有の区画を使わない（差分の中に持つ）。以前の共有の区画を持つ差分は、共有の置き場が
+    無いので GlbDeltaSharedMissing（GlbDeltaBaseMismatch）になり、呼ぶ側が作り直す。
     """
     store.mkdir(parents=True, exist_ok=True)
     path = store / f"{expected_sha}.glb"
@@ -489,7 +485,7 @@ def materialize(delta_path: Path, base_path: Path, store: Path, expected_sha: st
     delta = delta_path.read_bytes()
     if read_manifest(delta).get("target_sha256") != expected_sha:
         raise GlbDeltaError("GLB の差分の出来上がりの SHA が記録と違う")
-    data = apply_delta(delta, bytes_memo.read_file(base_path), shared_store_beside(store))  # gzip の土台は展開した中身
+    data = apply_delta(delta, bytes_memo.read_file(base_path))  # gzip の土台は展開した中身
     return place_materialized(store, data, expected_sha, base_path)
 
 

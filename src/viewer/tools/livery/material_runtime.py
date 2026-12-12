@@ -2308,6 +2308,11 @@ def release_safe_viewer_candidate(
     clearcoat_normal_u2_tiling = _number(effective_focus, "ClearCoatNormalU2_Tiling_floatVal")
     clearcoat_normal_v2_tiling = _number(effective_focus, "ClearCoatNormalV2_Tiling_floatVal")
     anisotropy_strength = _number(effective_focus, "AnisoStrength_floatVal")
+    # ラメの粒の向きで直接の光を映す切り替えと量（2026-12-06）。原本のシェーダーは、粒の法線の傾き（1−N·粒）を
+    # 量で割った値（0〜1）だけ、直接の光の映り込みの法線を粒の向きへ曲げる。car_automotive_paint_user は
+    # AnisoGlitterBool が真のときだけ（量は 0.6 の決まった値）、car_glitter_paint_user は常に（量は AnisoAmount_floatVal）。
+    aniso_glitter = _bool(effective_focus, "AnisoGlitterBool")
+    aniso_amount = _number(effective_focus, "AnisoAmount_floatVal")
     uv_choice_on_ch1_off_ch2 = _bool(effective_focus, "UVChoice_OnCh1_OffCh2Bool")
     game_parameters = {
         key: value for key, value in {
@@ -2336,6 +2341,8 @@ def release_safe_viewer_candidate(
             "clearcoat_normal_u2_tiling": clearcoat_normal_u2_tiling,
             "clearcoat_normal_v2_tiling": clearcoat_normal_v2_tiling,
             "anisotropy_strength": anisotropy_strength,
+            "aniso_glitter": aniso_glitter,
+            "aniso_amount": aniso_amount,
             "uv_choice_on_ch1_off_ch2": uv_choice_on_ch1_off_ch2,
         }.items() if value is not None
     }

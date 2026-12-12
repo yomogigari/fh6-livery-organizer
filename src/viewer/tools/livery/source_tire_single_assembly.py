@@ -26,6 +26,10 @@ _edit_original_tire_compound・edit_feow_sidewall）で行うので、原本の�
   （1 台 約 14〜29 MB → 約 0.3〜0.5 MB）。GLB は、ページが求めたときに表示のサーバーがメモリーで組み立てる
   （ディスクには書かない）。車体の形の GLB が消えた・変わったとき（容量の上限・版の更新）は、lookup が外れて作り直す。
   差分にできない形（BIN の先頭が車体と違う）のときだけ、今までどおり丸ごと（<鍵>.glb）書く。
+- ホイールの大きさを選んだ（準備の wheel_sizes がある）ときの写しは、記録に選んだ値（wheel_sizes）と土台の車体の形の
+  GLB の名前（chassis）を書く（2026-12-07）。その車体の形の GLB を chassis_store が消した（最近使った数台から外れた）
+  後は、使わなくなった物として消す（remove_unused_selected_sizes。chassis_store の裏の掃除と、準備のキャッシュの掃除
+  vehicle_cache_limit が呼ぶ）。既定の大きさの写しは今までどおり（KEEP 組まで残し、土台が消えた差分は次に書くときに消す）。
 """
 from __future__ import annotations
 
@@ -44,7 +48,8 @@ REVISION = 2
 STORE_DIR = "Tire-Stage-GLB"
 # 置き場に残す写しの数（最近使った物から）。差分は 1 台 約 0.5 MB なので、丸ごと書いていたとき（4）より多く残す
 KEEP = 16
-# 段ごとの道が書いた置き場（この道で作れたら消す。Shared-Blobs・Swatch-PNG-Index は画像の共有の置き場で、この道も使う）
+# 段ごとの道が書いた置き場（この道で作れたら消す。画像の共有の置き場 Shared-Blobs・Swatch-PNG-Index は 2026-12-06 から
+# 使わず、準備のキャッシュの掃除（vehicle_cache_limit）が古い版の残骸として消す）
 LEGACY_DIRS = ("Materialized-GLB", "Viewer-GLB", "Original-Tire-Source-Signed-Standard",
                "Original-Tire-Source-Signed-Standard-Index", "FEOW-DXIL-Research-r2", "FEOW-Original-Two-Textures",
                "_original_tire_local_source")
@@ -139,15 +144,13 @@ def build(chassis_glb: Path, contract: dict, game_folder: Path, vehicle_archive:
     if not available():
         raise SingleAssemblyUnavailable("自前の部品が使えない")
     from .bytes_memo import read_file
-    from .glb_delta import SHARED_DIR
     from .json_tree_copy import json_tree_deepcopy
     from .source_tire_composite import _edit_original_tire_compound
     from .source_tire_local_runtime import (
         LocalTireSourceError, local_tire_edit, verify_local_original_wheel_material_proof,
     )
     from .source_tire_original_normal import (
-        SWATCH_PNG_INDEX_DIR, OriginalTireNormalError, _edit_original_tire_normal,
-        original_tire_normal_signed_eligible, swatch_png_store,
+        OriginalTireNormalError, _edit_original_tire_normal, original_tire_normal_signed_eligible,
     )
     library = Path(cars_dir) / "_library"
     materials_zip, textures_zip = library / "Materials.zip", library / "Textures.zip"
@@ -167,19 +170,18 @@ def build(chassis_glb: Path, contract: dict, game_folder: Path, vehicle_archive:
         if not original_tire_normal_signed_eligible(model_zip, cars_dir):
             raise OriginalTireNormalError("標準TireのLOD0/Normal原本署名が不適合。旧材質へ後退しません")
         before = {"materials": json_tree_deepcopy(doc.get("materials"))}
-        tire_root = Path(tire_cache_root)
-        with swatch_png_store(tire_root / SHARED_DIR, tire_root / SWATCH_PNG_INDEX_DIR):
-            binary, normal_info = _edit_original_tire_normal(
-                doc, bin_data, before, model_zip, materials_zip, library, textures_zip,
-                source_signed_normal_auto=True, tire_line_mask=not compound_signed)
+        # PNG にする画像（BC のまま渡せない物だけ）は同じプロセスで覚える。ディスクの共有の置き場には置かない（2026-12-06）
+        binary, normal_info = _edit_original_tire_normal(
+            doc, bin_data, before, model_zip, materials_zip, library, textures_zip,
+            source_signed_normal_auto=True, tire_line_mask=not compound_signed)
+        binary.extend(b"\0" * (-len(binary) % 4))
+        doc["buffers"][0]["byteLength"] = len(binary)
+        compound_info = None
+        if compound_signed:
+            compound_info = _edit_original_tire_compound(doc, binary, model_zip, materials_zip, library,
+                                                         textures_zip)
             binary.extend(b"\0" * (-len(binary) % 4))
             doc["buffers"][0]["byteLength"] = len(binary)
-            compound_info = None
-            if compound_signed:
-                compound_info = _edit_original_tire_compound(doc, binary, model_zip, materials_zip, library,
-                                                             textures_zip)
-                binary.extend(b"\0" * (-len(binary) % 4))
-                doc["buffers"][0]["byteLength"] = len(binary)
         if compound_info is not None:
             _verify_compound_materials(doc, normal_info, compound_info)
         # 3. 側面の文字（原本の署名が合うタイヤだけ）
@@ -251,10 +253,11 @@ def _verify_compound_materials(doc: dict, normal_info: dict, compound_info: dict
 
 
 def store(tire_cache_root: Path, key: str, glb: bytes, contract: dict, logs: list[str],
-          info: dict, *, base: Path | None = None) -> tuple[Path, bytes]:
+          info: dict, *, base: Path | None = None, wheel_sizes: str = "") -> tuple[Path, bytes]:
     """組み立てた GLB からページへ渡す写し（viewer_glb_slim.slim_glb）を作って置き場に書き、場所と中身を返す。
 
     base（車体の形の GLB）を渡すと、写しを base との差分（<鍵>.deltaglb）で書く。差分にできなければ丸ごと書く。
+    wheel_sizes（選んだホイールの大きさ。既定の大きさなら空）があれば、記録に選んだ値と base の名前を書く（2026-12-07）。
     """
     from . import delta_glb_file
     from .bytes_memo import remember_file, sha256_hex
@@ -286,6 +289,10 @@ def store(tire_cache_root: Path, key: str, glb: bytes, contract: dict, logs: lis
     manifest = {"format": FORMAT, "key": key, "file": target.name, "size": len(data), "sha256": digest,
                 "contract": dict(contract), "logs": list(logs), "info": info,
                 "slim": made is not None, "removed_extras_bytes": len(glb) - len(data)}
+    if wheel_sizes and base is not None:
+        # 選んだ大きさの写し：土台の車体の形の GLB が消えたら使わない物として消す（remove_unused_selected_sizes）
+        manifest["wheel_sizes"] = str(wheel_sizes)
+        manifest["chassis"] = Path(base).name
     if evidence_enabled() and evidence is not None:
         (folder / f"{key}.evidence.json").write_text(
             json.dumps(evidence, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -350,6 +357,65 @@ def _remove_group(paths: list[Path]) -> None:
                 victim.unlink()
 
 
+def _selected_size_chassis(manifest: object) -> str | None:
+    """選んだ大きさの写しの記録なら、土台の車体の形の GLB の名前。既定の大きさの写し・形の違う記録なら None。"""
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or not manifest.get("wheel_sizes"):
+        return None
+    chassis = manifest.get("chassis")
+    if not isinstance(chassis, str) or not chassis or Path(chassis).name != chassis:
+        return None
+    return chassis
+
+
+def selected_size_groups(tire_cache_root: Path) -> dict[str, tuple[list[Path], str]]:
+    """置き場の写しのうち、選んだ大きさの物：鍵 → (記録・写し・証拠のファイル, 土台の車体の形の GLB の名前)。"""
+    folder = store_for(tire_cache_root)
+    try:
+        files = [p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".partial")]
+    except OSError:
+        return {}
+    groups: dict[str, list[Path]] = {}
+    for path in files:
+        groups.setdefault(path.name.split(".", 1)[0], []).append(path)
+    found: dict[str, tuple[list[Path], str]] = {}
+    for stem, paths in groups.items():
+        try:
+            manifest = json.loads((folder / f"{stem}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        chassis = _selected_size_chassis(manifest)
+        if chassis is not None:
+            found[stem] = (sorted(paths), chassis)
+    return found
+
+
+def _idle_seconds(paths: list[Path], now_ns: int) -> float:
+    """最後に使ってからの秒数（最終アクセスと更新の時刻の新しい方。lookup が使うたびに最終アクセスを付ける）。"""
+    latest = 0
+    for path in paths:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        latest = max(latest, stat.st_atime_ns, stat.st_mtime_ns)
+    return max(0.0, (now_ns - latest) / 1e9) if latest else float("inf")
+
+
+def remove_unused_selected_sizes(tire_cache_root: Path, mesh_dir: Path, *, protect_seconds: float,
+                                 now_ns: int | None = None) -> list[str]:
+    """選んだ大きさの写しのうち、土台の車体の形の GLB が置き場（mesh_dir）に無く、protect_seconds より前に使った物を
+    消す（2026-12-07）。消した鍵の一覧を返す。既定の大きさの写しには触らない。"""
+    import time
+    now_ns = time.time_ns() if now_ns is None else now_ns
+    removed: list[str] = []
+    for stem, (paths, chassis) in selected_size_groups(tire_cache_root).items():
+        if (Path(mesh_dir) / chassis).is_file() or _idle_seconds(paths, now_ns) < protect_seconds:
+            continue
+        _remove_group(paths)
+        removed.append(stem)
+    return removed
+
+
 # このプロセスで段ごとの道を使ったか（使ったなら、その道が書いた GLB を表示に使っているかもしれないので消さない）
 _STAGED_PATH_USED = threading.Event()
 
@@ -379,4 +445,5 @@ def remove_legacy_stores(tire_cache_root: Path) -> None:
 
 __all__ = ["COMPOUND_LOG", "COMPOUND_REQUIRED", "FEOW_LOG", "FEOW_REQUIRED", "FORMAT", "KEEP", "LEGACY_DIRS",
            "NORMAL_LOG", "NORMAL_REQUIRED", "REVISION", "STORE_DIR", "SingleAssemblyUnavailable", "build", "lookup",
-           "note_staged_path_used", "remove_legacy_stores", "stage_key", "store", "store_for"]
+           "note_staged_path_used", "remove_legacy_stores", "remove_unused_selected_sizes", "selected_size_groups",
+           "stage_key", "store", "store_for"]

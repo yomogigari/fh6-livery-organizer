@@ -89,13 +89,11 @@ def warm_tire_stage_inputs(*, game_folder: Path, assembly: dict, tire_cache_root
     step("normal-eligible", lambda: original_tire_normal_signed_eligible(archive, cars_dir))
     compound = step("compound-eligible", lambda: original_tire_compound_signed_eligible(archive, library))
 
-    from .glb_delta import SHARED_DIR
-    from .swatch_png_store import INDEX_DIR, swatch_png_store
-    store = (Path(tire_cache_root) / SHARED_DIR, Path(tire_cache_root) / INDEX_DIR)
-    with swatch_png_store(*store):
-        step("normal-swatches", lambda: _warm_normal_swatches(archive, library))
-        if compound:
-            step("compound-swatches", lambda: _warm_compound_swatches(archive, library))
+    # PNG にした画像は同じプロセスの覚え（_NORMAL_SWATCH_ENTRIES・_DECODED_SWATCHES）に入る。ディスクの共有の置き場
+    # （Shared-Blobs・Swatch-PNG-Index）には置かない（2026-12-06、キャッシュを外す ③）
+    step("normal-swatches", lambda: _warm_normal_swatches(archive, library))
+    if compound:
+        step("compound-swatches", lambda: _warm_compound_swatches(archive, library))
     if feow and isinstance(report, dict):
         step("feow-text-images", lambda: _warm_feow_text_images(archive, report, cars_dir, Path(tire_cache_root)))
     return {"seconds": round(time.perf_counter() - started, 3), "done": done, "skipped": skipped}

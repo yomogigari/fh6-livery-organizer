@@ -44,6 +44,28 @@ DEFAULT_PLATE_TEXT = "LO4FH6"
 BLANK_UV = (0.002, 0.002)
 
 
+# 地の板の法線の画像（plate_jpn_base_nrml）の形式は符号付きの BC5（SwatchBin の形式の番号 6）。値は 0.22〜0.81 で、
+# 平らな所が 0.53。原本のシェーダー（retro_licenseplate_base の CarLightScenario の DXIL）は、画像の形式によらず
+# 取った値の xy に 2 を掛けて 1 を引き（平らな所が 0.06）、G を反転して Z を作り直す（Normal_UVTiling の既定 1×1）。
+# 字の板（plate_jpn_atlas_nrml）は符号なしの BC5 で、今までの読み方がその式と同じになる。2026-12-06。
+SIGNED_NORMAL_ENCODING = 6
+
+
+def shader_normal_from_signed(image):
+    """符号付きの BC5 を今までどおり復号した法線の RGB（R・G＝(値×0.5＋0.5)×255）を、シェーダーの読み方
+    （xy＝2×値−1）の法線の RGB にする。R・G は 2×R−255（0〜255 に収める）、B は新しい xy から作り直す正の Z。"""
+    import numpy as np
+    from PIL import Image
+    rgb = np.asarray(image.convert("RGB"), dtype=np.int32)
+    xy = np.clip(2 * rgb[..., :2] - 255, 0, 255)
+    vector = xy.astype(np.float64) / 127.5 - 1.0
+    z = np.sqrt(np.clip(1.0 - vector[..., 0] ** 2 - vector[..., 1] ** 2, 0.0, 1.0))
+    out = np.empty(rgb.shape[:2] + (3,), dtype=np.uint8)
+    out[..., :2] = xy.astype(np.uint8)
+    out[..., 2] = np.round((z * 0.5 + 0.5) * 255.0).astype(np.uint8)
+    return Image.fromarray(out)
+
+
 def parameter_hash_hex(crc_hex: str) -> str:
     """名前の表の CRC（little-endian の数の 8 桁）を、原本のバイトの並びの 16 進にする。"""
     return bytes.fromhex(crc_hex)[::-1].hex()

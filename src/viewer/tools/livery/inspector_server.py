@@ -10,6 +10,7 @@ import re
 import secrets
 import threading
 import time
+import zlib
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -91,6 +92,8 @@ def git_checkout_identity(static_root: Path) -> dict | None:
 
 # 段階に分けた表示で、ページが次の段を 1 回の問い合わせで待つ最長の秒（来なければページがもう一度求める）。
 PROGRESSIVE_WAIT_SECONDS = 20.0
+# 開く部品の記録を後から渡すとき、1 回の求めで待つ秒（来なければページはもう一度求める。2026-12-12）
+OPEN_PARTS_WAIT_SECONDS = 15.0
 
 
 class _InspectorHTTPServer(ThreadingHTTPServer):
@@ -141,6 +144,59 @@ def _parse_headers(fp, _class=_http_client.HTTPMessage):
 if _http_client.parse_headers is _ORIGINAL_PARSE_HEADERS:
     _http_client.parse_headers = _parse_headers
 
+def _plain_paint_for_page(value: object) -> dict:
+    """ペイント無しの今の色・仕上げと選べる物（plain_paint.plain_paint_info の形）を、ページへ渡す値だけに絞る（2026-12-08）。
+
+    形の合わない物は空（ページは「ペイント無し」の欄を出さない）。文字は短く切る。
+    """
+    if not isinstance(value, dict):
+        return {}
+
+    def text(item: object, limit: int = 80) -> str:
+        return item.strip()[:limit] if isinstance(item, str) else ""
+
+    colors = []
+    for row in value.get("colors") or []:
+        if isinstance(row, dict) and text(row.get("key"), 16):
+            color = {"key": text(row.get("key"), 16)}
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", text(row.get("hex"), 7)):
+                color["hex"] = text(row.get("hex"), 7).lower()
+            if type(row.get("selector")) is int:
+                color["selector"] = row["selector"]
+            # 工場出荷色の 2 色目（ボディ 2）の見本の色（2026-12-09）
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", text(row.get("second_hex"), 7)):
+                color["second_hex"] = text(row.get("second_hex"), 7).lower()
+            colors.append(color)
+    colors = colors[:40]
+    finishes = []
+    for row in value.get("finishes") or []:
+        if isinstance(row, dict) and text(row.get("key"), 16) and type(row.get("id")) is int:
+            finishes.append({"key": text(row.get("key"), 16), "id": row["id"],
+                             "ja": text(row.get("ja")), "en": text(row.get("en"))})
+    color, finish, car_id = text(value.get("color"), 16), text(value.get("finish"), 16), value.get("car_id")
+    if (type(car_id) is not int or color not in {row["key"] for row in colors}
+            or finish not in {row["key"] for row in finishes[:8]}):
+        return {}
+    result = {"car_id": car_id, "color": color, "finish": finish, "colors": colors, "finishes": finishes[:8]}
+    # 2 色目・リム・ブレーキ（2026-12-09）。欄の名前・色の行・今の値が全部そろったときだけ渡す
+    part_rows = [{"key": text(row.get("key"), 16), "ja": text(row.get("ja")), "en": text(row.get("en"))}
+                 for row in value.get("part_rows") or [] if isinstance(row, dict) and text(row.get("key"), 16)][:4]
+    part_colors = []
+    for row in value.get("part_colors") or []:
+        if isinstance(row, dict) and text(row.get("key"), 16):
+            item = {"key": text(row.get("key"), 16)}
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", text(row.get("hex"), 7)):
+                item["hex"] = text(row.get("hex"), 7).lower()
+            part_colors.append(item)
+    part_colors = part_colors[:8]
+    parts = value.get("parts") if isinstance(value.get("parts"), dict) else {}
+    keys = {row["key"] for row in part_colors}
+    current = {row["key"]: text(parts.get(row["key"]), 16) for row in part_rows}
+    if part_rows and all(item in keys for item in current.values()):
+        result.update({"parts": current, "part_rows": part_rows, "part_colors": part_colors})
+    return result
+
+
 class LiveryInspectorServer:
     """埋込みLivery Inspector専用のトークン保護付きlocalhostサーバー。"""
 
@@ -162,6 +218,8 @@ class LiveryInspectorServer:
         self._manifest: dict = {}
         # 保存する画像（現在視点・6方向）の下の帯に書く、ペイントの情報（Organizer から届いた物。2026-11-21）
         self._capture_caption: dict = {}
+        # ペイント無しで開いた車の今の色・仕上げと選べる物（2026-12-08。ページは /api/manifest の plain_paint で受け取る）
+        self._plain_paint: dict = {}
         self._viewer_preferences: dict = {}
         self._gpu_livery_runtime: dict = {}
         self._stock_body_only: dict = {}
@@ -201,6 +259,8 @@ class LiveryInspectorServer:
         self.content_hold_expired = False
         # 先に開いたページ（URL に部品の選択が無い）へ、目録で渡す部品の選択（part-selection と同じ形。2026-11-28）
         self._requested_part_selection: dict[str, int] = {}
+        # 開く部品の記録の準備中の印（記録の名前 → 受け口だけが使う場所を含む印。2026-12-12）
+        self._open_parts_pending: dict[str, dict] = {}
         self._token = secrets.token_urlsafe(18)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -252,6 +312,7 @@ class LiveryInspectorServer:
             key: source[key].strip()[:200] if isinstance(source.get(key), str) else ""
             for key in ("title", "creator_name", "upload_date", "vehicle_name")
         }
+        self._plain_paint = _plain_paint_for_page(source.get("plain_paint"))
 
     def set_viewer_preferences(self, preferences: dict | None) -> None:
         """Viewer の画面の好み（自動回転の速さの倍率、ライトの入・切）を受け取る（2026-11-22・23）。
@@ -272,12 +333,15 @@ class LiveryInspectorServer:
         if source.get("lighting") in ("standard", "xbox", "studio"):
             self._viewer_preferences["lighting"] = source["lighting"]
         # 自動回転の入・切とデモ用保護（2026-11-28）。真偽と、モザイクの強さは決まった数だけを渡す
-        # 照明の欄の「HDR の見え方に寄せる」（2026-11-29）も真偽だけを渡す
-        for key in ("auto_rotate", "demo_hide_title", "demo_hide_source", "demo_mosaic", "hdr_look"):
+        # 照明の欄の「HDR の見え方に寄せる」（2026-11-29）・「ガレージの壁を表示」（2026-12-07）も真偽だけを渡す
+        for key in ("auto_rotate", "demo_hide_title", "demo_hide_source", "demo_mosaic", "hdr_look", "garage_walls"):
             if isinstance(source.get(key), bool):
                 self._viewer_preferences[key] = source[key]
         if source.get("language") in ("ja", "en"):
             self._viewer_preferences["language"] = source["language"]
+        # 照明の欄の「照明の色」（2026-12-09）は決まった名前だけを渡す
+        if source.get("light_color") in ("standard", "morning", "day", "afternoon", "dusk", "twilight", "night"):
+            self._viewer_preferences["light_color"] = source["light_color"]
         strength = source.get("demo_mosaic_strength")
         if type(strength) is int and strength in (12, 24, 40):
             self._viewer_preferences["demo_mosaic_strength"] = strength
@@ -286,10 +350,11 @@ class LiveryInspectorServer:
     PROGRESSIVE_STATE_FIELDS = (
         "_package", "_manifest", "_local_mesh", "_local_mesh_bytes", "_local_body_kit_mesh", "_local_body_kit",
         "_local_body_kit_variants", "_local_body_kit_variant_meshes", "_local_body_kit_deferred",
-        "_local_body_kit_convert", "_local_render", "_capture_caption", "_viewer_preferences",
+        "_local_body_kit_convert", "_local_render", "_capture_caption", "_plain_paint", "_viewer_preferences",
         "_gpu_livery_runtime", "_stock_body_only", "_private_wheel_research", "_private_wheel_png",
         "_part_options", "_body_trim_source", "_body_trim_bc7_refs", "_body_trim_bc7_locations",
         "_body_trim_bc7_cache", "_body_trim_labels", "_body_trim_swatches", "_swatch_registry",
+        "_open_parts_pending",
     )
 
     # 段の名前：paint（ペイントの合成に要る物だけ。車体の形はまだ）、first（車体の形と塗装。ホイール・タイヤ・部品の色は
@@ -384,6 +449,27 @@ class LiveryInspectorServer:
                     break
                 self._progressive_condition.wait(min(remaining, 0.5))
             payload = dict(self._progressive)
+        self._send(request, json.dumps(payload).encode("utf-8"), "application/json")
+
+    def _open_parts_request(self, request: BaseHTTPRequestHandler) -> None:
+        """api/open-parts?record=<名前>：後から作る開く部品の記録を、できるまで最大 OPEN_PARTS_WAIT_SECONDS 秒待って返す。
+
+        返す形：{"record": 名前, "ready": 真偽, "open_parts": 記録（ready のときだけ）, "unknown": 真偽}。
+        まだなら ready が偽で、ページはもう一度求める。知らない名前（このサーバーで印を受け取っていない）は unknown。
+        """
+        from .open_parts import resolve_pending, wait_pending
+        name = str((parse_qs(urlsplit(request.path).query).get("record") or [""])[0])
+        job = wait_pending(name, OPEN_PARTS_WAIT_SECONDS) if name else None
+        if job is None and name in self._open_parts_pending:
+            # 作り終えた記録を持つ数を超えて捨てた後などは、印から求め直す（置き場にあれば読むだけ）
+            resolved = resolve_pending(self._open_parts_pending[name])
+            job = ({"record": resolved, "seconds": None} if not isinstance(resolved, dict) or not resolved.get("pending")
+                   else wait_pending(name, OPEN_PARTS_WAIT_SECONDS))
+        payload: dict = {"record": name, "ready": False, "unknown": job is None}
+        if job is not None and job.get("record") is not None:
+            payload.update(ready=True, open_parts=job["record"], seconds=job.get("seconds"))
+            if self.request_diagnostic:
+                self.request_diagnostic(f"open_parts_deferred_sent seconds={job.get('seconds')}")
         self._send(request, json.dumps(payload).encode("utf-8"), "application/json")
 
     def set_package(self, package: Path | str) -> dict:
@@ -519,6 +605,20 @@ class LiveryInspectorServer:
             except OSError as exc:
                 raise FullLiveryPackageError("車体の形の GLB が無い・変わったため、車の GLB を組み立てられません。"
                                              "開き直してください") from exc
+        return self._glb_file_payload(path)
+
+    @staticmethod
+    def _glb_file_payload(path: Path) -> bytes:
+        """ページへ渡す GLB のファイルの中身。区画を詰めて置いた GLB（glb_view_pack。2026-12-05）は、詰める前の中身を
+        渡す（ページは詰めた区画を戻さない。車体の GLB は SHA-256 も照合する）。同じプロセスで作った・読んだ中身が
+        あれば、ファイルから戻し直さない（cache_gzip の覚え）。ほかは置いたままのバイト列（gzip なら _send_glb が
+        圧縮したまま渡す）。"""
+        from . import cache_gzip
+        try:
+            if cache_gzip.is_packed_file(path):
+                return cache_gzip.read(path)
+        except (OSError, zlib.error) as exc:
+            raise FullLiveryPackageError("GLB を読めません。開き直してください") from exc
         return path.read_bytes()
 
     def _local_mesh_read(self) -> bytes:
@@ -1158,6 +1258,8 @@ class LiveryInspectorServer:
                 "assembly",
                 "assembly_variants",
                 "assembly_truth",
+                # ホイールの大きさの欄（選べる値と、準備で使った値。2026-12-06）
+                "wheel_size",
                 "paint_size",
                 "mask_size",
                 # 以下はviewer.jsとbuildProductionGpuPaintAtlasの必須入力。
@@ -1205,12 +1307,25 @@ class LiveryInspectorServer:
                 # 灯火の光と接地の陰（car_lights。2026-11-29）。HTTP側で欠落すると、Viewerは今までどおり材質の発光と
                 # 影の地図・接地の影だけで描く。
                 "car_lights",
+                # 開く部品（ドア・ボンネット・トランク）の記録（open_parts。2026-12-07、データの段）。ページの段が
+                # 開ける・閉めるに使う。HTTP側で欠落すると、ページは開く部品を知らない（今までどおり）。
+                "open_parts",
                 # 覆いの画像の中身の SHA。同じ車の差し替えで、前のペイントと同じ覆いを読み直さずに使い回すため
                 # （viewer.js の paintSwapMaskTexture。2026-11-20）。
                 "file_sha256",
             )
             if key in contract
         }
+        # 開く部品の記録の準備中の印（2026-12-12）：置き場か作り終えた記録があれば差し替え、無ければ作り始める。
+        # ページへは場所を除いた印を渡し、ページは api/open-parts で記録を受け取る
+        if "open_parts" in metadata:
+            from .open_parts import is_pending, public_pending, resolve_pending
+            resolved = resolve_pending(metadata["open_parts"])
+            if is_pending(resolved):
+                self._open_parts_pending[str(resolved.get("record") or "")] = resolved
+                metadata["open_parts"] = public_pending(resolved)
+            else:
+                metadata["open_parts"] = resolved
         detail_normal = base / "base-detail-normal.png"
         detail_mask = base / "base-detail-mask.png"
         # 車体の非塗装部品の原本ベースカラーTexture（body_trim_default_color が書き出したPNG）。
@@ -1266,17 +1381,20 @@ class LiveryInspectorServer:
                     or decal_meta.get("pack_bytes") != len(raster_decal_pack)):
                 raise FullLiveryPackageError("Raster Logo原本のGPU入力バイトが未接続または不一致です")
             magic, version, packed_count = struct.unpack_from("<8sII", raster_decal_pack)
-            if magic != b"LO4GRD01" or version != 1 or packed_count != raster_count:
+            # 版 2（2026-12-10）：項目の頭に、描く四角の幅・高さ（層の座標、f32）を足した 24 バイト
+            if magic != b"LO4GRD01" or version != 2 or packed_count != raster_count:
                 raise FullLiveryPackageError("Raster Logo原本のGPUパック署名・件数が不正です")
             offset = 16
             seen_ids: set[int] = set()
             for _ in range(raster_count):
-                if offset + 16 > len(raster_decal_pack):
+                if offset + 24 > len(raster_decal_pack):
                     raise FullLiveryPackageError("Raster Logo原本のGPUパックが途中で切れています")
-                raster_id, width, height, size = struct.unpack_from("<IIII", raster_decal_pack, offset)
-                offset += 16
+                raster_id, width, height, size, quad_width, quad_height = struct.unpack_from(
+                    "<IIIIff", raster_decal_pack, offset)
+                offset += 24
                 if (raster_id == 0 or raster_id in seen_ids or width == 0 or height == 0
                         or size != width * height * 4
+                        or not (0.0 < quad_width < 1.0e5 and 0.0 < quad_height < 1.0e5)
                         or offset + size > len(raster_decal_pack)):
                     raise FullLiveryPackageError("Raster Logo原本のGPU画像ID・寸法・容量が不正です")
                 seen_ids.add(raster_id)
@@ -1362,6 +1480,8 @@ class LiveryInspectorServer:
                 self.request_diagnostic("manifest_request_received")
             runtime_manifest = dict(self._manifest)
             runtime_manifest["capture_caption"] = dict(self._capture_caption)
+            if self._plain_paint:
+                runtime_manifest["plain_paint"] = json.loads(json.dumps(self._plain_paint))
             runtime_manifest["viewer_preferences"] = dict(self._viewer_preferences)
             runtime_manifest["inspection_runtime"] = {
                 "local_mesh": self._local_mesh is not None,
@@ -1414,6 +1534,9 @@ class LiveryInspectorServer:
         if relative == "api/progressive":
             self._progressive_request(request)
             return
+        if relative == "api/open-parts":
+            self._open_parts_request(request)
+            return
         if relative == "api/original-wheel-symbol/rgba":
             if self._private_wheel_png is None:
                 self._error(request, HTTPStatus.NOT_FOUND, "Wheel原本研究入力は未登録です")
@@ -1437,12 +1560,12 @@ class LiveryInspectorServer:
             if self._local_body_kit_mesh is None:
                 self._error(request, HTTPStatus.NOT_FOUND, "No matching local body-kit overlay is ready.")
                 return
-            self._send_glb(request, self._local_body_kit_mesh.read_bytes())
+            self._send_glb(request, self._glb_file_payload(self._local_body_kit_mesh))
             return
         if relative.startswith("api/local-part-option-mesh/"):
             prepared = self._part_option_request(request, relative, "api/local-part-option-mesh/")
             if prepared is not None:
-                self._send_glb(request, prepared[2].read_bytes())
+                self._send_glb(request, self._glb_file_payload(prepared[2]))
             return
         if relative.startswith("api/local-part-option-meta/"):
             # 重ね合わせの部品の材質の色（部品の色付け）。Textureは車体と同じ共有のフォルダーに置く。
@@ -1502,7 +1625,7 @@ class LiveryInspectorServer:
             if mesh is None:
                 self._error(request, HTTPStatus.NOT_FOUND, "No matching local body-kit variant mesh is ready.")
                 return
-            self._send_glb(request, mesh.read_bytes())
+            self._send_glb(request, self._glb_file_payload(mesh))
             return
         if relative == "api/local-render/base-detail-normal":
             detail = self._local_render.get("detail_normal")
@@ -1744,7 +1867,10 @@ class LiveryInspectorServer:
         extra = dict(headers or {})
         if cache_gzip.is_compressed_bytes(data):
             extra["Vary"] = "Accept-Encoding"
-            if self._accepts_gzip(request):
+            if cache_gzip.is_packed_bytes(data):
+                # 区画を詰めた GLB（2026-12-05）は、ページで戻さないので、詰める前の中身に戻して渡す
+                data = cache_gzip.decompress(data)
+            elif self._accepts_gzip(request):
                 extra["Content-Encoding"] = "gzip"
             else:
                 data = cache_gzip.decompress(data)

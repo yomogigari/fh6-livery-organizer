@@ -1,6 +1,7 @@
 // 情報の欄の追加（2026-12-02）：図形の内訳と重さの目安・似ているバイナルグループ・使っていそうなペイント。
 // 一覧の札（似ている候補・ペイントの数）と絞り込みに使う数もここで持つ。データはサーバーの api/similar・api/usage。
-import {t} from './i18n.js';
+import {getLanguage, t} from './i18n.js';
+import {formatDisplayDateText} from './shared/date-format.mjs';
 import {OnCarPanel} from './on-car.js';
 
 const USAGE_POLL_MS = 700;
@@ -237,7 +238,8 @@ export class GroupExtras {
       if (group?.has_thumbnail) thumb.src = this.thumbUrl(item.id);
       const text = element('span', 'vg-extra-text');
       text.append(element('span', 'vg-extra-title', group?.title || t('list.untitled')),
-        element('span', 'vg-extra-meta', [group?.creator, group?.date].filter(Boolean).join(' ・ ')));
+        element('span', 'vg-extra-meta', [group?.creator, group?.date && formatDisplayDateText(group.date, getLanguage())]
+          .filter(Boolean).join(' ・ ')));
       button.append(thumb, text, element('span', 'vg-extra-ratio', t('extra.similar_ratio', {percent: percent(item.ratio)})));
       button.addEventListener('click', () => this.openGroup(item.id));
       list.append(button);

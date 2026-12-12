@@ -179,6 +179,7 @@ def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> d
     carpaint_materials = {}
     manufacturer_palette_groups = {}
     manufacturer_carpaint_counts = {}
+    manufacturer_family_counts = {}
     for mesh in meshes:
         extras = mesh.get('extras') if isinstance(mesh, dict) else None
         if not isinstance(extras, dict):
@@ -250,6 +251,11 @@ def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> d
             count['mesh_manufacturer_selector_reference_preserved'] += 1
             if is_carpaint:
                 manufacturer_carpaint_counts[group_key] = manufacturer_carpaint_counts.get(group_key, 0) + 1
+            elif is_carpaint_family:
+                # carPaint の仲間（carpaint_secondary 等）も、結び付いた塗る場所の工場出荷色の項目で塗る（2026-12-10）。
+                # 以前は完全一致の carPaint だけを補いの対象に数え、仲間の部品は車体の色のままだった（3359 の工場出荷色 3
+                # の 2 色目の黒い carPaint_secondary、4162 のミラーの台座・ドアの下）。完全一致の数（未対応の数え）には入れない。
+                manufacturer_family_counts[group_key] = manufacturer_family_counts.get(group_key, 0) + 1
             continue
         if code == 0 and (
                 record.get('primary_color_enabled') is True
@@ -319,6 +325,7 @@ def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> d
             'carpaint_groups': dict(sorted(carpaint_groups.items())),
             'manufacturer_palette_groups_unresolved': dict(sorted(manufacturer_palette_groups.items())),
             'manufacturer_palette_carpaint_mesh_counts': dict(sorted(manufacturer_carpaint_counts.items())),
+            'manufacturer_palette_carpaint_family_mesh_counts': dict(sorted(manufacturer_family_counts.items())),
             'manufacturer_palette_rgb_substituted': False,
             'original_glb_modified': False,
             'shader_or_finish_equations_approximated': False,
@@ -326,23 +333,39 @@ def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> d
             'windows_xbox_approved': False}
 
 
+def manufacturer_material_key(material_name: str) -> str:
+    """メーカー指定色の項目の材質の、仕上げの表（finish_materials.finishes）での鍵（数字の仕上げの番号と重ならない）。"""
+    return 'maker:' + str(material_name).casefold()
+
+
 def resolve_manufacturer_carpaint_groups(report: dict, palette_color) -> dict:
     """メーカー指定色の記録に結び付いた塗装部品（carPaint）を、車種の工場出荷色で補う。
 
-    palette_color(選択番号) は {'rgba_hex': '#RRGGBBAA', 'material_name': 名前} か None を返す。
+    palette_color(選択番号, 結び付けの値) は {'rgba_hex': '#RRGGBBAA', 'material_name': 名前} か None を返す。
+    結び付けの値（塗る場所の名前のハッシュ）は、工場出荷色の項目のうち、その塗る場所のスロットを持つ物を選ぶのに使う
+    （2026-12-06。Body_SecondaryColor 等の 2 色目・3 色目は先頭の項目（車体）と違う色・材質）。
     解決できた集まりは carpaint_groups に加え（manufacturer_selector_raw 付き）、その部品を
     対応済みに数え直す。全部品が対応済みになれば carpaint_binding_complete_for_research を真にする。
+    carPaint の仲間（carpaint_secondary 等）だけが結び付いた集まり（manufacturer_palette_carpaint_family_mesh_counts）も
+    同じ行で補う（2026-12-10。ページは仲間の部品にも結び付いた集まりの仕上げを使う）。仲間の部品の数は
+    carpaint_family_mesh_manufacturer_palette_resolved に数え、完全一致の carPaint の対応の数えには入れない。
     """
     result = dict(report)
     groups = dict(result.get('carpaint_groups') or {})
     counts = dict(result.get('counts') or {})
     resolved_meshes = 0
-    for key, mesh_count in sorted((result.get('manufacturer_palette_carpaint_mesh_counts') or {}).items()):
+    resolved_family_meshes = 0
+    strict_counts = result.get('manufacturer_palette_carpaint_mesh_counts') or {}
+    family_counts = result.get('manufacturer_palette_carpaint_family_mesh_counts') or {}
+    for key in sorted(set(strict_counts) | set(family_counts)):
+        mesh_count = strict_counts.get(key, 0)
+        family_count = family_counts.get(key, 0)
         candidate = (result.get('manufacturer_palette_groups_unresolved') or {}).get(key) or {}
         selector = candidate.get('manufacturer_selector_raw')
-        if type(selector) is not int or type(mesh_count) is not int or mesh_count <= 0:
+        if (type(selector) is not int or type(mesh_count) is not int or type(family_count) is not int
+                or mesh_count < 0 or family_count < 0 or mesh_count + family_count <= 0):
             continue
-        color = palette_color(selector)
+        color = palette_color(selector, key)
         if not isinstance(color, dict) or not _COLOR.fullmatch(str(color.get('rgba_hex') or '')) \
                 or not isinstance(color.get('material_name'), str) or not color['material_name']:
             continue
@@ -351,11 +374,24 @@ def resolve_manufacturer_carpaint_groups(report: dict, palette_color) -> dict:
                'secondary_color_rgba_hex': None, 'research_only': True,
                'game_shader_gpu_verified': False, 'manufacturer_selector_raw': selector,
                'color_source': 'vehicle-manufacturer-palette'}
+        # 項目の材質（2026-12-07）：仕上げ（カーボン・艶消し等）は仕上げの表の manufacturer_material_key の行で描き、
+        # 色でない材質（livery_sticker・nodraw）は manufacturer_slot_material_kind でステッカーだけ・描かないにする。
+        path = color.get('material_path')
+        kind = color.get('slot_material_kind')
+        if isinstance(path, str) and path:
+            row['finish_material_path'] = path
+            if kind in ('livery', 'nodraw'):
+                row['manufacturer_slot_material_kind'] = kind
+            else:
+                row['manufacturer_material_key'] = manufacturer_material_key(color['material_name'])
         if key in groups and groups[key] != row:
             raise OriginalPaintMeshBindingError('conflicting original carPaint group assignment')
         groups[key] = row
         resolved_meshes += mesh_count
+        resolved_family_meshes += family_count
     counts['carpaint_mesh_manufacturer_palette_resolved'] = resolved_meshes
+    if resolved_family_meshes:
+        counts['carpaint_family_mesh_manufacturer_palette_resolved'] = resolved_family_meshes
     counts['carpaint_mesh_original_finish_bound'] = counts.get('carpaint_mesh_original_finish_bound', 0) + resolved_meshes
     counts['carpaint_distinct_original_binding_groups'] = len(groups)
     counts['carpaint_mesh_unresolved_for_research'] = (
@@ -364,7 +400,7 @@ def resolve_manufacturer_carpaint_groups(report: dict, palette_color) -> dict:
     result['counts'] = dict(sorted(counts.items()))
     result['carpaint_groups'] = dict(sorted(groups.items()))
     result['carpaint_binding_complete_for_research'] = bool(groups) and counts['carpaint_mesh_unresolved_for_research'] == 0
-    result['manufacturer_palette_rgb_substituted'] = resolved_meshes > 0
+    result['manufacturer_palette_rgb_substituted'] = resolved_meshes + resolved_family_meshes > 0
     return result
 
 

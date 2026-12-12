@@ -126,3 +126,41 @@ def decode_original_morph(raw: bytes,mesh: Mesh,blobs: list[Blob])->MorphBinding
                         values[:,:targets,:3].copy(),values[:,targets:,:3].copy(),
                         slots[:,:targets].astype('i4'),slots[:,targets:].astype('i4'),
                        bool(mesh.is_morph_damage))
+
+
+def skin_attach_bone(raw: bytes, mesh: Mesh, blobs: list[Blob], bones) -> int | None:
+    """骨格の根（親の無い骨）に載り、スキンで動くメッシュの、付け先の骨の番号（2026-12-08）。
+
+    詳しい段階のウイング・ミラーなどは、メッシュの骨が根（<root>）で、頂点はスキンでその部品だけの骨（boneWing_001・
+    boneMirrorL_001 など）に付く。その骨は部品の骨格で車の骨（boneTrunk・root_boneMirrorL）の子。重みの一番大きい骨から
+    親へたどり、このメッシュの重みに出てこない最初の骨を付け先とする（ゲームでトランク・ドアと一緒に動く骨）。
+    スキンが無い・根でない・読めないメッシュは None（今までどおりメッシュの骨を使う）。"""
+    if mesh.skin_count <= 0 or not 0 <= mesh.bone < len(bones) or bones[mesh.bone].parent >= 0:
+        return None
+    try:
+        skin = decode_original_skin(raw, mesh, blobs, bone_count=len(bones))
+    except DecodeError:
+        return None
+    if skin is None or not skin.vertex_count:
+        return None
+    totals = np.bincount(skin.bone_indices.reshape(-1), weights=skin.weights.reshape(-1).astype(np.float64),
+                         minlength=len(bones))
+    used = set(int(index) for index in np.nonzero(totals > 0)[0])
+    if not used:
+        return None
+    index = int(np.argmax(totals))
+    seen = 0
+    while index in used:
+        index = bones[index].parent
+        seen += 1
+        if index < 0 or seen > len(bones):
+            return None
+    return index
+
+
+def mesh_bone_name(raw: bytes, mesh: Mesh, blobs: list[Blob], bones) -> str:
+    """GLB の lo4fh6_original_rigid_bone_name に書く骨の名前。根に載りスキンで動くメッシュは付け先の骨
+    （skin_attach_bone）、ほかはメッシュの骨。番号が外なら空（2026-12-08）。"""
+    attach = skin_attach_bone(raw, mesh, blobs, bones)
+    index = attach if attach is not None else mesh.bone
+    return bones[index].name if 0 <= index < len(bones) else ''

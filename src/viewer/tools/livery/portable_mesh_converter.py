@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from . import bytes_memo
+from . import bytes_memo, cache_gzip
 from .glb_quantize import (NORMAL_COMPONENTS, POSITION_COMPONENTS, TEXCOORD_COMPONENTS, accepted_component,
                            dequantize_accessor, dequantize_dtype)
 from .vehicle_assets import VehicleAsset, inspection_carbin_entry, inspection_model_entries
@@ -44,13 +44,35 @@ MAX_CONVERTER_RESIDENT_BYTES = 2 * 1024 * 1024 * 1024
 # 同じ中身の組をまとめる（tools/livery/glb_texcoord_prune.py）。
 # 27（2026-11-30）：ホイールの部品・車輪と一緒に動かす部品（Brakes・controlarm の骨）の小数のまま残していた位置・
 # 法線・UV を、ホイールの位置合わせの後の書き出しで詰める（glb_quantize.quantize_wheel_glb）。
-LOCAL_CHASSIS_FORMAT_REVISION = 27
+# 28（2026-12-05）：キャッシュに置くとき、区画を glTF の標準の拡張 EXT_meshopt_compression の形に詰めてから gzip で
+# 置く（tools/livery/glb_view_pack.py。中身は 27 と同じ GLB）。
+# 29（2026-12-06）：部品の陰の記録（場面の extras の lo4fh6_part_ao）に、ブレーキの共有の陰の画像（cars/_library/Textures.zip
+# の ao_rotors・ao_calipers）を足した。ローター・キャリパーの TEXCOORD_2 も残る。古い GLB には記録が無いので上げた。
+# 30（2026-12-07）：部品の陰の記録に、下回り・ナンバー・ロールケージ・ホイール等の共有の陰の画像（cars/_library/Textures.zip の
+# 陰のフォルダーすべて）を足し、値の幅が狭い陰の画像の倍率の上限を広げた（source_stock_glb の PART_AO_SCALE_WIDE_LIMIT）。
+# その部品の TEXCOORD_2 も残る。古い GLB は記録・倍率が違うので上げた（並行の担当とぶつかったら、まとめで番号を上げ直す）。
+# 31（2026-12-07）：メッシュの記録に骨の名前（lo4fh6_original_rigid_bone_name。部品の ModelBin の骨格の、
+# lo4fh6_original_rigid_bone_id の番号の骨）を足した。ページが開く部品の記録（tools/livery/open_parts.py）の骨と結ぶ。
+# 番号は部品の ModelBin ごとの骨格の番号で、ModelBin を読まないと名前に直せないので、変換のときに書く。古い GLB には
+# 名前が無いので上げた。
+# 32（2026-12-08）：根（<root>）に載りスキンで動くメッシュ（詳しい段階のウイング・ミラーなど）の骨の名前を、スキンの重みの
+# 骨から親へたどった付け先の骨（boneTrunk・boneDoorLF など。source_deformation_stage.skin_attach_bone）にした。4354 の
+# トランクのウイングがトランクと一緒に隠れる。古い GLB は <root> のままなので上げた。
+# 33（2026-12-10）：部品の結び付けの値（lo4fh6_material_binding_hash）を、Carbin の材質の上書きの名前全体の一致を先に
+# 引く（source_static_preview_selection.original_material_binding_hash・Rust の binding_hash）。Car 4162 のドアの外板
+# carpaint|doorlf_a が、同じ語の CarPaint|mirrorbasel_a の Mirror に結び付いていた（全 705 車種で 126 車種・178 組）。
+# 古い GLB は結び付けが違うので上げた（並行の担当とぶつかったら、まとめで番号を上げ直す）。
+LOCAL_CHASSIS_FORMAT_REVISION = 33
 # ボディーキットの重ね合わせの GLB（…-bodykit-<番号>.overlay-firstparty-v<版>.glb）の版。同じ変換で作るので、
 # 車体の変換（許可面など）を変えて LOCAL_CHASSIS_FORMAT_REVISION を上げたら、これも上げる（名前の鍵はゲームの
 # ファイルの SHA だけで、上げないと古い変換の結果を使い続ける）。2026-11-20 にトランクの許可面の直しで 2 → 3。
 # 2026-11-22 に車全体の LOD を 1 つの段階にそろえて 3 → 4。2026-11-28 に頂点の法線・UV を詰めて 4 → 5。
 # 同じ日に頂点の位置も詰めて 5 → 6。
-BODY_KIT_OVERLAY_FORMAT_REVISION = 7
+# 2026-12-05 に、区画を EXT_meshopt_compression の形に詰めて gzip で置くようにして 7 → 8。
+# 2026-12-07 に、メッシュの記録に骨の名前を足して 8 → 9（LOCAL_CHASSIS_FORMAT_REVISION の 31 と同じ理由）。
+# 2026-12-08 に、スキンで動くメッシュの骨の名前を付け先の骨にして 9 → 10（同じく 32 と同じ理由）。
+# 2026-12-10 に、部品の結び付けの値を上書きの名前全体の一致を先に引くようにして 10 → 11（同じく 33 と同じ理由）。
+BODY_KIT_OVERLAY_FORMAT_REVISION = 11
 GLB_JSON_CHUNK = 0x4E4F534A
 GLB_BINARY_CHUNK = 0x004E4942
 ROLE_NAMES = {"paint", "glass", "hidden", "dark", "trim"}
@@ -563,6 +585,52 @@ def validate_local_chassis_glb(path: Path | str, *, require_product_accepted: bo
     return result
 
 
+# 書き出しと並べて先に始めた検査（prevalidate_chassis）：id(中身) → (中身, Future)。1 件だけ（2026-12-05）
+_PREVALIDATED: dict[int, tuple[bytes, object]] = {}
+_PREVALIDATED_LOCK = threading.Lock()
+_PREVALIDATE_POOL = None
+
+
+def prevalidate_chassis(data) -> None:
+    """これから書く車体の GLB（data）の検査（require_product_accepted なし・範囲の指定なし）を、自前の部品で別の糸で
+    始める（2026-12-05）。書き出し（詰める・gzip・書く）と並べ、書いた後の validate_local_chassis_glb が同じ中身の
+    オブジェクト（is）を読んだときに、その結果を使う。検査はバイト列だけで決まるので、結果は同じ。部品が無い・
+    bytes でないときは何もしない（今までどおり書いた後に検査する）。"""
+    global _PREVALIDATE_POOL
+    if type(data) is not bytes or len(data) > MAX_LOCAL_CHASSIS_BYTES:
+        return
+    try:
+        from . import native_kernels
+        from .native_glb import validate_chassis
+    except ImportError:
+        return
+    if native_kernels.library() is None:
+        return
+    from concurrent.futures import ThreadPoolExecutor
+    with _PREVALIDATED_LOCK:
+        if _PREVALIDATE_POOL is None:
+            _PREVALIDATE_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lo4fh6-prevalidate")
+        future = _PREVALIDATE_POOL.submit(validate_chassis, data, require_product_accepted=False,
+                                          required_firstparty_scope=None)
+        _PREVALIDATED.clear()
+        _PREVALIDATED[id(data)] = (data, future)
+
+
+def _take_prevalidated(data, require_product_accepted: bool, required_firstparty_scope: str | None):
+    """prevalidate_chassis で始めた検査の結果（同じ中身のオブジェクト・同じ条件のときだけ。無ければ None）。"""
+    if require_product_accepted or required_firstparty_scope is not None:
+        return None
+    with _PREVALIDATED_LOCK:
+        found = _PREVALIDATED.get(id(data))
+        if found is None or found[0] is not data:
+            return None
+        _PREVALIDATED.clear()
+    try:
+        return found[1].result()
+    except Exception:  # noqa: BLE001  先の検査が失敗したら、今までどおり検査し直す
+        return None
+
+
 def _native_chassis_validation(glb_path: Path, *, require_product_accepted: bool,
                                required_firstparty_scope: str | None) -> dict[str, int] | None:
     """自前の部品（native_glb、部品の版 6）で同じ検査をする。通らない・部品が無い・扱わない形は None。
@@ -583,6 +651,9 @@ def _native_chassis_validation(glb_path: Path, *, require_product_accepted: bool
             data = bytes_memo.read_file(glb_path)
     except OSError:
         return None
+    early = _take_prevalidated(data, require_product_accepted, required_firstparty_scope)
+    if early is not None:
+        return early
     return validate_chassis(data, require_product_accepted=require_product_accepted,
                             required_firstparty_scope=required_firstparty_scope)
 
@@ -1124,6 +1195,8 @@ def convert_vehicle_model_to_glb(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     # 名前は変換の入口が求める .glb で終え、車体の GLB の見回し（chassis_store の *.local-chassis-v*.glb）に当たらない形
     candidate = output_path.parent / f".{uuid.uuid4().hex}.chassis-candidate.glb"
+    pack_overlay = loose_entries is not None or bool(part_overlay_only)
+    plain: bytes | None = None
     try:
         request = {
             "archive": str(source_archive),
@@ -1200,6 +1273,11 @@ def convert_vehicle_model_to_glb(
             raise PortableMeshConverterError("Original FH6 source archive changed before product promotion.")
         if output_path.exists() or output_path.is_symlink():
             raise PortableMeshConverterError("Refusing to overwrite an existing chassis GLB.")
+        if pack_overlay:
+            # ボディキット・部品の選択肢の重ね合わせは、検査の済んだ中身を区画を詰めて gzip に書き換えてから公開する
+            # （2026-12-05。読む所は cache_gzip が同じ中身に戻す。車体の形は位置合わせの後に詰める）
+            plain = bytes_memo.read_file(candidate)
+            cache_gzip.write(candidate, plain, pack_glb=True)
         # 存在しない場合だけ原子的に作成する。
         # os.replaceでは存在確認後に別のGUI／Organizer要求が生成したファイルを
         # 上書きし得る。同じファイルシステム内でHard Linkを作れば、
@@ -1222,6 +1300,8 @@ def convert_vehicle_model_to_glb(
         take_written_output(candidate)
         # 候補の中身の覚えは、公開した出来上がり（同じ中身の固いリンク）に付け替える（公開していなければ捨てる）
         bytes_memo.moved(candidate, output_path)
+    if plain is not None:
+        bytes_memo.remember_file(output_path, plain)
     # 出来上がりの場所の検査の結果として覚える（同じバイトなので候補の結果と同じ。準備がすぐ後に同じ検査をする）
     _remember_validated_chassis(output_path, candidate_validation, require_product_accepted=True,
                                 required_firstparty_scope=required_scope)

@@ -355,6 +355,10 @@ def clean_original_static_triangle_indices(indices):
     return result
 
 
+# 英字だけを小文字にする表（Rust の eq_ignore_ascii_case と同じ比べ方にする）
+_ASCII_LOWER=str.maketrans('ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')
+
+
 def _binding_token(raw: str) -> str:
     normalized=raw.replace('\\','/').rsplit('/',1)[-1].split('|',1)[0]
     if normalized.casefold().endswith('.materialbin'):
@@ -385,14 +389,26 @@ def original_material_binding_hash(material_name: str,
                                         original_model_bindings: tuple[tuple[str,int], ...]) -> int:
     """元の Carbin の材質の上書き → 参照製品の GLB の結び付けのハッシュ。
 
-    正規化した材質の語ごとに、最初の元の結び付けを使う。参照製品は、
+    まず、材質の名前全体（「|」の後ろの部品の名前も含む）が上書きの名前と一致する最初の物を使う
+    （英字の大文字・小文字は区別しない。2026-12-10）。Carbin は同じ材質の部品ごとの上書き
+    （carpaint|doorlf_a→Body と CarPaint|mirrorbasel_a→Mirror 等）を別々に持つ。以前は語（「|」の前）だけで
+    引いたので、同じ語の先の上書きにまとめられ、Car 4162 のドアの外板が Mirror に結び付いていた。
+    全体の一致が無ければ、正規化した材質の語ごとに、最初の元の結び付けを使う。参照製品は、
     まず語をそのまま引き、無ければ、両方の語が 6 文字以上のとき、
     大文字・小文字を区別しない部分一致の最初の物を使う。元の材質の
     上書きのハッシュは符号無しの 64 ビット。結び付けが無いときはちょうど 0。
     これで、元のペイントのパネルと窓の面の分け方を保つ。
+    自前の部品（Rust の convert_select.rs の binding_hash）も同じ順で引く。
     """
     if not isinstance(material_name,str) or not isinstance(original_model_bindings,tuple):
         raise SourceStaticSelectionError('original Carbin material bindings are invalid')
+    if material_name:
+        wanted=material_name.translate(_ASCII_LOWER)
+        for pair in original_model_bindings:
+            if (isinstance(pair,tuple) and len(pair)==2 and isinstance(pair[0],str)
+                    and pair[0].translate(_ASCII_LOWER)==wanted
+                    and type(pair[1]) is int and 0<=pair[1]<=0xffffffffffffffff):
+                return pair[1]
     try:
         bindings=_original_binding_table(original_model_bindings)
     except TypeError:

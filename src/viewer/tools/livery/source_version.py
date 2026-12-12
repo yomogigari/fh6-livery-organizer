@@ -115,3 +115,113 @@ def source_revision(viewer_root: Path | str) -> dict | None:
     if head is not None:
         return {"source_type": "git-checkout", "commit": head[0], "committed": "", "branch": head[1]}
     return None
+
+
+# ---- コミットの日時（2026-12-09）。設定画面の窓の題名に出す。git は起動せず、.git の中の物を読むだけ ----
+_COMMITTER_RE = re.compile(rb"^committer .* (\d+) ([+-])(\d{2})(\d{2})$", re.MULTILINE)
+
+
+def _commit_text_from_loose(common: Path, commit: str) -> bytes | None:
+    import zlib
+    try:
+        data = zlib.decompress((common / "objects" / commit[:2] / commit[2:]).read_bytes())
+    except (OSError, zlib.error):
+        return None
+    head, _, body = data.partition(b"\0")
+    return body if head.startswith(b"commit ") else None
+
+
+def _commit_text_from_packs(common: Path, commit: str) -> bytes | None:
+    """pack の索引（v2）でコミットを探し、差分でない形で入っている物だけを読む（差分なら None）。"""
+    import struct
+    import zlib
+    wanted = bytes.fromhex(commit)
+    try:
+        indexes = sorted((common / "objects" / "pack").glob("pack-*.idx"))
+    except OSError:
+        return None
+    for index in indexes:
+        try:
+            idx = index.read_bytes()
+        except OSError:
+            continue
+        if idx[:8] != b"\377tOc\0\0\0\2":
+            continue
+        fanout = struct.unpack_from(">256I", idx, 8)
+        count = fanout[255]
+        low = fanout[wanted[0] - 1] if wanted[0] else 0
+        high = fanout[wanted[0]]
+        names = 8 + 1024
+        position = None
+        while low < high:
+            middle = (low + high) // 2
+            name = idx[names + middle * 20: names + middle * 20 + 20]
+            if name == wanted:
+                position = middle
+                break
+            if name < wanted:
+                low = middle + 1
+            else:
+                high = middle
+        if position is None:
+            continue
+        offsets = names + count * 24
+        offset = struct.unpack_from(">I", idx, offsets + position * 4)[0]
+        if offset & 0x80000000:
+            offset = struct.unpack_from(">Q", idx, offsets + count * 4 + (offset & 0x7FFFFFFF) * 8)[0]
+        try:
+            with open(index.with_suffix(".pack"), "rb") as pack:
+                pack.seek(offset)
+                raw = pack.read(1 << 16)
+        except OSError:
+            return None
+        kind = (raw[0] >> 4) & 7
+        at = 1
+        while raw[at - 1] & 0x80:
+            at += 1
+        if kind != 1:  # 1 はコミット。差分（6・7）などは読まない
+            return None
+        try:
+            return zlib.decompressobj().decompress(raw[at:])
+        except zlib.error:
+            return None
+    return None
+
+
+def read_git_commit_time(repo_root: Path | str, commit: str):
+    """作業ツリーのコミットの日時（committer の時刻、時差つきの datetime）。読めなければ None。"""
+    from datetime import datetime, timedelta, timezone
+    if not _SHA_RE.fullmatch(commit or ""):
+        return None
+    dirs = _git_dirs(Path(repo_root))
+    if dirs is None:
+        return None
+    commit = commit.lower()
+    text = _commit_text_from_loose(dirs[1], commit) or _commit_text_from_packs(dirs[1], commit)
+    match = _COMMITTER_RE.search(text or b"")
+    if not match:
+        return None
+    sign = -1 if match.group(2) == b"-" else 1
+    offset = timedelta(hours=int(match.group(3)), minutes=int(match.group(4))) * sign
+    return datetime.fromtimestamp(int(match.group(1)), timezone(offset))
+
+
+def source_commit_time_jst(viewer_root: Path | str, commit: str = "") -> str:
+    """ソースのコミットの日時を、日本時間の「YYYY-MM-DD HH:MM JST」で返す（写しの札、なければ作業ツリーの .git）。
+    commit を渡したときは、そのコミットの日時だけを返す（画面に出す番号と日時を食い違わせない）。
+    分からなければ空。表示の形（言語の形）は呼び出し側で決める。"""
+    from datetime import datetime, timedelta, timezone
+    viewer_root = Path(viewer_root).resolve()
+    commit = (commit or "").lower()
+    moment = None
+    stamp = read_archive_stamp(viewer_root)
+    if stamp is not None:
+        if stamp["committed"] and (not commit or commit == stamp["commit"]):
+            moment = datetime.fromisoformat(stamp["committed"].replace("Z", "+00:00"))
+    else:
+        head = read_git_head(viewer_root.parent.parent)
+        if head is not None:
+            moment = read_git_commit_time(viewer_root.parent.parent, commit or head[0])
+    if moment is None:
+        return ""
+    return moment.astimezone(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M JST")
