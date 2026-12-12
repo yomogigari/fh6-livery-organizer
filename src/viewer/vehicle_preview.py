@@ -460,9 +460,17 @@ def _apply_wheel_manufacturer_slot_colors(contract: dict, asset: VehicleAsset) -
     持つ（POR_911GT3_21 の Wheel1 は puresilver_met_min など）。記録は色が無効のまま選択番号だけを持つので、今までは
     ホイールが原本の材質の色のままだった。メーカー指定色は残っている独自の色より優先する（車体の部品と同じ）。
     その名前の項目が無い選択番号は、今までどおり変えない。
+
+    仕上げの番号が原本の仕上げの目録に無い記録（finish_code_raw 0 など）も変えない（2026-12-12）。ページは 1 色目が
+    入の記録に、目録で照合した原本の仕上げ（MaterialBin・ShaderBin の SHA）を求めるので、色だけを入にすると
+    「原本WheelPaintの完成色を解決できません」で表示が止まった（Car 3781 の 7 件。v0.8.2 では原本の材質の色で出ていた）。
     """
+    catalog = _load_embedded_livery_material_catalog()
     for name, row in (contract.get("groups") or {}).items():
         if not isinstance(row, dict):
+            continue
+        finish_id = row.get("finish_code_raw")
+        if type(finish_id) is not int or not catalog.get(finish_id):
             continue
         selector = row.get("manufacturer_color_selector_raw")
         if type(selector) is not int or not 0 <= selector < 0xFFFFFFFF:
