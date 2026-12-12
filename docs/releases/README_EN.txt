@@ -1,7 +1,7 @@
-Livery Organizer for FH6 v0.8.2 Preview
+Livery Organizer for FH6 v0.9.0 Preview
 =======================================
 
-Release date: 2026-12-05
+Release date: 2026-12-12
 
 Livery Organizer for FH6 is a Windows tool for listing, searching, and organizing
 paint designs (liveries) downloaded in the PC version of Forza Horizon 6.
@@ -18,25 +18,26 @@ This distribution contains three tools:
 
 This release is a preview version.
 
-In v0.8.2, the Livery Viewer for FH6 settings window lets you choose liveries
-from a thumbnail list, a ZIP, or by drag and drop. It adds a side-by-side 3D
-comparison of two liveries (select two in the report and press "Compare the 2
-selected in 3D" or the C key) and a view of a
-vinyl group on the car. The body kit is chosen from the livery title (WB,
-WIDEBODY, and so on), and kit names show the manufacturer. Without the GameDB,
-the car's own wheels with generic tires are shown. The rendering of Livery
-Viewer for FH6 does not exactly match the in-game appearance.
+In v0.9.0, Livery Viewer for FH6 adds opening and closing doors, hood and
+trunk, viewing a car without a livery, light colors (Standard, Morning, Day,
+Afternoon, Dusk, Twilight and Night, with each car's own light color), a driver
+view, garage walls and flipping the car, and a choice of wheel size. Window
+colors, body kit names and in-place kit switching, and paint finishes are
+improved, and the wait on a car opened for the first time and the lag while
+resizing the window are reduced. The rendering of Livery Viewer for FH6 does
+not exactly match the in-game appearance.
 
-Organizer marks liveries applied to your current cars ("In use on a car") and
-can save copies of selected liveries outside the save data (you can still view
-them in the Viewer after deleting them in FH6). When liveries are added or
-deleted after the report, the Organizer window shows a notice.
-Navigator Bridge adds "Check all My Designs".
+Organizer now lists purchased paints (auction house and aftermarket) too, and
+adds "Back up save data (ZIP)..." to copy the whole save data into a ZIP and
+"Similar image candidates". The Excel (.xlsx) report is created only when "Also
+create Excel (.xlsx)" is ON in the main window (OFF by default). Dates and
+times are shown as YYYY/MM/DD in Japanese and DD/MM/YYYY in English.
+Navigator Bridge adds "Move from the current position" (off by default), which
+moves from the current position without reopening My Designs.
 
-All three tools are v0.8.2. They share settings such as the language, theme
+All three tools are v0.9.0. They share settings such as the language, theme
 (Follow system / Light / Dark), and the FH6 installation and GameSave folders.
-Replace the three tools together. "Selected -> Save copies" and "Compare 2 in
-3D" in the report work with Livery Viewer for FH6 v0.8.2.
+Replace the three tools together.
 
 The release ZIP contains only the EXEs and the files they need to run. The Python
 version (python folder) is not included. The source code is published in the
@@ -49,8 +50,8 @@ package revision 5 (adds the 14 cars from the December 2026 FH6 update). See the
 
 ■ Release files
 
-Extracting the release ZIP (Livery-Organizer-for-FH6-v0.8.2-preview.zip) creates
-a folder named after the version (Livery-Organizer-for-FH6-v0.8.2-preview) that
+Extracting the release ZIP (Livery-Organizer-for-FH6-v0.9.0-preview.zip) creates
+a folder named after the version (Livery-Organizer-for-FH6-v0.9.0-preview) that
 contains the following files:
 
 Livery-Organizer-for-FH6.exe

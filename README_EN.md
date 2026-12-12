@@ -14,39 +14,44 @@ This repository and the release package contain three tools:
 | **Livery Viewer for FH6** (optional) | Shows a report's livery in 3D on the FH6 car body. Bundled starting with v0.5.0. |
 | **Navigator Bridge for FH6** (optional) | Moves the FH6 My Designs cursor to a livery position selected in Organizer. It also moves in My Vinyl Groups to a vinyl group selected in the Viewer. |
 
-**v0.8.2 Preview** (release date 2026-12-05) lets **Livery Viewer for FH6** choose liveries from a thumbnail list, a ZIP, or by drag and drop, and adds a side-by-side 3D comparison of two liveries and a view of a vinyl group on the car. Body kits are handled better, and without the GameDB the car's own wheels with generic tires are shown. Organizer adds an "In use on a car" mark, saved copies before deleting in FH6, and a notice of paints added after the report.
+**v0.9.0 Preview** (release date 2026-12-12) adds to **Livery Viewer for FH6** opening and closing doors, hood and trunk, viewing a car without a livery, light colors (seven times of day, with each car's own light color), a driver view, garage walls and flipping the car, and a choice of wheel size. Window colors, body kit names and in-place kit switching, and paint finishes are improved, and the wait on a car opened for the first time and the lag while resizing the window are reduced. Organizer adds purchased paints, a ZIP backup of the save data, "Similar image" candidates, an on/off switch for creating Excel, and date formats per language. Navigator Bridge adds "Move from the current position".
 
 > [!IMPORTANT]
 > This is a Preview release. FH6's internal save-data and asset formats are not public specifications, and some parsing behavior is based on observations from real data. The 3D rendering of Livery Viewer for FH6 does not exactly match the in-game appearance.
 
-## What's new in v0.8.2 Preview
+## What's new in v0.9.0 Preview
 
 > [!IMPORTANT]
-> **Replace the three tools with v0.8.2 together.** "Selected → Save copies" and "Compare 2 in 3D" in the report work with Livery Viewer for FH6 v0.8.2. After replacing them, run "Register all" in Organizer's integration window.
+> **Replace the three tools with v0.9.0 together.** After replacing them, run "Register all" in Organizer's integration window. The Excel (.xlsx) report is created only when "Also create Excel (.xlsx)" is ON in the main window (OFF by default).
 
-### Livery Viewer for FH6: choosing liveries, side-by-side comparison, body kits
+### Livery Viewer for FH6: opening parts, no livery, light color
 
-- In the settings window, **Choose** next to "Paint" opens a thumbnail list (search by title, creator, or car, and sort). A ZIP with one livery can also be chosen, and you can drag a livery onto the settings window or the 3D view.
-- **Two liveries can be shown side by side** in 3D (select two cards in the report and press "Compare the 2 selected in 3D" at the bottom or the `C` key, or "Compare 2 in 3D" in the comparison window). Moving one view moves the other to the same angle.
-- **A vinyl group can be shown on the car** (from View vinyl groups).
-- The **body kit is chosen from the livery title** (Rocket Bunny, LB, WB, WIDEBODY, and so on). Kit names show the manufacturer, and wide-body parts, tire widths, and wheel positions follow the kit. Kits that have no shape in the game can no longer be chosen.
-- **Without the GameDB**, the car's own wheels with generic tires are shown, sized from the game files. "Use GameDB" can be switched in the settings window.
-- Preparing a car for the first time is faster.
+- **Opening doors, hood and trunk**: open and close parts with the same motion as the game, using the button for each part and Open all / Close all. Linking arms and struts move along, and pop-up headlights light up when both sides are open.
+- **Viewing a car without a livery**: in the settings window, search a car by name and view it without a paint in black, red, white, silver or a factory color of the car, with its finish. Colors for Body 2, Rims and Brakes can be chosen too, and an open car can be switched with **No livery** in the 3D window.
+- **Light color**: choose from Standard, Morning, Day, Afternoon, Dusk, Twilight and Night. The darker the time, the brighter the lights; the light color (LED bluish white, halogen warm yellow) and the light cast on the floor come from the data of each car.
+- **Driver view**: use Front, Back, Left and Right under Driver to look from the driver seat, and drag to look around (Zoom shows it 2x closer).
+- **Garage walls and flipping the car**: with Xbox style lighting, show the garage walls and ceiling reflected on the car. Turn the car upside down to see the underside.
+- **Wheel size**: choose the front and rear rim diameter and tire width from the values you can pick in the game (requires the GameDB).
+- **Body kits**: kit names use the game's words, and kits switch in place in the 3D window.
+- **Window color**: the livery on parts drawn as windows is mixed into the window color in the same ratio as the game's windows. Parts in the second and third factory colors are painted too, and finishes of manufacturer colors, carbon, and flakes are improved.
+- The vinyl group list can be sorted by newest or oldest download and shows the download date and time.
+- The "Preparing part colors…" wait on a car opened for the first time is shorter, and resizing the window is smoother. The cache is smaller too.
 
-### Livery Organizer for FH6: in-use mark, saved copies, notice
+### Livery Organizer for FH6: purchased paints, save data ZIP backup, similar images
 
-- Liveries applied to your current cars get an **"In use on a car"** mark, with "In use on a car only" / "Not in use only" filters, and a confirmation before marking them as delete candidates. This is read (never changed) from the car thumbnail list that FH6 keeps on this PC.
-- **"Selected → Save copies"** copies the selected liveries outside the save data, so you can still view them in Livery Viewer for FH6 after deleting them in FH6.
-- When liveries are added or deleted after the report was generated, the Organizer window shows how many.
-- Report actions (decisions, filters, sorting, selection, and so on) are faster. While cards are selected, "Clear selection" appears at the bottom of the screen, and `Esc` also clears the selection.
+- **Purchased paints** (bought at the auction house or the aftermarket) are listed too, with a "Purchased" mark and "Purchased only" / "My Designs only" filters. They are not listed in My Designs, so they are not targets of Navigator Bridge moves or "Selected → Save copies".
+- **"Back up save data (ZIP)…"** in the main window copies every file in the GameSave save data folder into one ZIP (`Documents\Livery-Organizer-for-FH6\save-backups`). The save data is only read; there is no function to put the ZIP back into the game.
+- **"Similar image candidates"** are added to the similar candidates, and the match rate for "Similar content" can be chosen in the main window (60, 70, 80, or 90%).
+- **"Also create Excel (.xlsx)"** is added to the main window (OFF by default; when OFF, report generation finishes sooner).
+- Dates and times are shown as YYYY/MM/DD in Japanese and DD/MM/YYYY in English (Livery Viewer for FH6 too). Text that was left in Japanese in English reports is now in English.
 
-### Navigator Bridge for FH6: check all My Designs
+### Navigator Bridge for FH6: move from the current position
 
-- **"Check all My Designs"** goes through My Designs in FH6 from #1 to the end and checks whether the order matches the save data and which creators changed their name (about 2–3 minutes for 1,000 liveries).
+- The **"Move from the current position"** setting (off by default) is added. When on, Bridge reads the selection frame on the FH6 screen to find the current position and moves only the difference without reopening My Designs. If it cannot confirm that the screen is My Designs, it stops without sending any key.
 
 ### Version number
 
-Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.8.2** (since v0.5.0, the three tools share the same version number). The bundled vehicle metadata is the **2026-11 update / 681 vehicles / package revision 5** (adds the 14 cars from the December 2026 FH6 update; v0.8.2 can also get it with "Check vehicle data update").
+Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.9.0** (since v0.5.0, the three tools share the same version number). The bundled vehicle metadata is the **2026-11 update / 681 vehicles / package revision 5** (adds the 14 cars from the December 2026 FH6 update).
 
 See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the detailed change history.
 
@@ -238,10 +243,10 @@ It also does not inspect the FH6 screen with image recognition, read the game's 
 
 ## Release package
 
-GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v0.8.2-preview.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
+GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v0.9.0-preview.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
 
 ```text
-Livery-Organizer-for-FH6-v0.8.2-preview\
+Livery-Organizer-for-FH6-v0.9.0-preview\
   Livery-Organizer-for-FH6.exe
   Navigator-Bridge-for-FH6.exe
   Livery-Viewer-for-FH6\
