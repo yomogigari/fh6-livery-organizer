@@ -112,11 +112,11 @@ Livery Viewer for FH6 は、Organizerのレポートのペイントを、FH6の�
 ・初めて表示する車は、全部そろってから表示します。開発用のPCで約2.5〜3秒かかります。
   このPCで初めてViewerを開くときは、描画の部品を初めて作るため、15～28秒ほどかかります。
   準備した結果は preview-cache に残すので、同じ車の2回目からは速くなります。
-・次のペイントも同じ窓で開きます（同じ車のペイントなら、開発用のPCで約1秒で切り替わります）。
-・窓を閉じても、次に開くときに速いよう、10分間は裏で待機します（窓は表示しません）。
+・次のペイントも同じウィンドウで開きます（同じ車のペイントなら、開発用のPCで約1秒で切り替わります）。
+・ウィンドウを閉じても、次に開くときに速いよう、10分間は裏で待機します（ウィンドウは表示しません）。
   10分たつと終了します。待っている間もメモリーを使い、タスクマネージャーに残って見えます。
   すぐに終わらせたいときは、プレビュー画面の右上の「Viewerを終了」を押します。
-・Organizerを起動すると、Viewerを窓を出さずに起動して準備しておくので、最初の3Dプレビューが
+・Organizerを起動すると、Viewerをウィンドウを出さずに起動して準備しておくので、最初の3Dプレビューが
   少し速く開きます（開発用のPCで約0.3秒。既定はオン）。Organizerが動いている間はViewerも残り、Organizerを閉じた後は
   上と同じ10分で終わります。Viewerの設定画面のチェック
   「Organizerの起動時に3Dプレビューを準備しておく」で切り替えます。
@@ -124,7 +124,7 @@ Livery Viewer for FH6 は、Organizerのレポートのペイントを、FH6の�
 ・プレビュー画面の右上では、よく使う操作（自動回転・ライト・画像の保存・Viewerを終了）を常に表示し、
   「車体・部品」「表示の調整」（画質・自動回転の速さ・言語）「照明」（ゲーム風・Xbox風・スタジオ風、
   照明の色、HDR の見え方に寄せる、ガレージの壁を表示）「ペイント無し」「デモ用保護」を折りたたみに
-  まとめています。画面で選んだ設定と、窓の大きさ・位置は、次に開いたときも使います。
+  まとめています。画面で選んだ設定と、ウィンドウの大きさ・位置は、次に開いたときも使います。
 ・運転席からの視点、ドア・ボンネット・トランクの開け閉め（全部開ける・全部閉める、ゲームと同じく
   暗転して外れる部品や、片方が開いている間は開け閉めできない部品があります）、車体をひっくり返す、
   照明の色（7つの時間帯）、ペイント無しで車を見る、ホイールの大きさ（GameDBが要ります）が使えます。
@@ -150,10 +150,10 @@ Viewerはペイントを読み取って表示するだけで、GameSaveやFH6本
 3. 「プレビュー」をクリックします。
    ブラウザから外部アプリを開く確認が表示された場合は、内容を確認して許可してください。
    OrganizerとViewerのローカル連携には liveryorganizerpreviewforfh6:// を使用します。
-4. Viewerの窓に、そのペイントを貼った車が表示されます。
-   別のペイントの「プレビュー」をクリックすると、同じ窓で表示が切り替わります。
+4. Viewerのウィンドウに、そのペイントを貼った車が表示されます。
+   別のペイントの「プレビュー」をクリックすると、同じウィンドウで表示が切り替わります。
 5. 2つのペイントを比べるときは、レポートでカードを2件選び、画面の下に出る「選んだ2件を3Dで並べる」
-   か C キーを押します。横長の窓に左右に並び、片方を動かすと、もう片方も同じ向きになります。
+   か C キーを押します。横長のウィンドウに左右に並び、片方を動かすと、もう片方も同じ向きになります。
 
 設定画面から開く場合は、「ペイント」の「選ぶ...」で縮小画像の一覧から選べます（ペイント1件が入った
 ZIPも選べ、設定画面へドラッグしても選べます）。一覧を「控え」に替えると、Organizerの「選択→控えを残す」で
@@ -505,7 +505,7 @@ Organizerのキャッシュ（車両DB・作成方法監査）:
 Navigator BridgeのIPC / ログ:
 %LOCALAPPDATA%\Navigator-Bridge-for-FH6\
 
-Livery Viewer for FH6 の設定・ログ・取得した three.js・窓（WebView2）の保存:
+Livery Viewer for FH6 の設定・ログ・取得した three.js・ウィンドウ（WebView2）の保存:
 %LOCALAPPDATA%\Livery Organizer for FH6\PreviewBridge\
 （Organizerの %LOCALAPPDATA%\Livery-Organizer-for-FH6 と名前が似ていますが、別のフォルダーです。
 中の webview-profile は、2回目から速く開くための保存です。消すと、次はこのPCで初めて開くときと
@@ -526,17 +526,17 @@ Viewerの設定画面から開くときは、設定画面の「preview-cache」�
 "vehicle_cache_limit_gb": 2 のようにGBで書きます。上限の90%を超えると75%まで消します。
 表示中の車と、7日以内に使った物は消さないので、少し超えることがあります。
 
-preview-cache を消すときは、Viewerが終わってから消してください（窓を閉じて10分たった後。
+preview-cache を消すときは、Viewerが終わってから消してください（ウィンドウを閉じて10分たった後。
 Organizerの起動時の準備がオンなら、Organizerも閉じた後）。次に表示するときに作り直します。
 
 Viewerの設定（preview-settings.json）:
 %LOCALAPPDATA%\Livery Organizer for FH6\PreviewBridge\preview-settings.json
-・viewer_keep_alive_seconds：窓を閉じた後に裏で待機する時間（秒。0で待機しない。既定は600）
+・viewer_keep_alive_seconds：ウィンドウを閉じた後に裏で待機する時間（秒。0で待機しない。既定は600）
 ・viewer_standby_with_organizer：Organizerの起動時の準備（true / false。既定はtrue。
   ふだんはViewerの設定画面のチェックで切り替えます）
 ・vehicle_cache_limit_gb：preview-cache の大きさの上限（GB。既定は上限なし）
 このほか、プレビュー画面で選んだ設定（画質・照明・ライト・言語・自動回転・デモ用保護など）と、
-窓の大きさ・位置も、このファイルに保存します。
+ウィンドウの大きさ・位置も、このファイルに保存します。
 
 旧バージョンの設定・キャッシュが見つかった場合は、互換性維持のため必要に応じて
 旧 FH6-Livery-Organizer 系の保存場所や旧localStorageキーから移行します。
@@ -550,7 +550,7 @@ Livery-Viewer-for-FH6 フォルダーを別の場所へ移動した場合は、�
 
 Viewerを削除する場合は、先にViewerを起動して設定画面の「連携登録を解除」を実行し、
 liveryorganizerpreviewforfh6:// のWindows登録を解除してください。
-その後、Viewerが終わってから（窓を閉じて10分たった後。Organizerの起動時の準備がオンなら、
+その後、Viewerが終わってから（ウィンドウを閉じて10分たった後。Organizerの起動時の準備がオンなら、
 Organizerも閉じた後。すぐに終わらせたいときは、プレビュー画面の右上の「Viewerを終了」を押すか、
 タスクマネージャーで Livery-Viewer-for-FH6.exe を終えてもかまいません）、不要であれば Livery-Viewer-for-FH6 フォルダーと、上記のViewer用の保存場所を
 削除できます。使用中のファイルは削除できません。
@@ -657,8 +657,8 @@ https://yomogigari.github.io/fh6-livery-organizer/fh6-livery-organizer-demo.html
   画面のエラーと、次の記録のファイルを確かめてください。
   %LOCALAPPDATA%\Livery Organizer for FH6\PreviewBridge\preview-bridge.log（準備・起動の記録）
   %LOCALAPPDATA%\Livery Organizer for FH6\PreviewBridge\viewer-gui.log（設定画面の記録）
-・窓を閉じてもViewerが終わらない：
-  窓を閉じても10分は裏で待機します。Organizerの起動時の準備がオンなら、Organizerを閉じるまで残ります。
+・ウィンドウを閉じてもViewerが終わらない：
+  ウィンドウを閉じても10分は裏で待機します。Organizerの起動時の準備がオンなら、Organizerを閉じるまで残ります。
 
 不具合を報告するときは、版・手順・エラーの文と、上の記録のファイルを添えてください。
 ゲームの原本・個人のセーブデータ・非公開のペイントのファイルは、公開の場所に添付しないでください。
