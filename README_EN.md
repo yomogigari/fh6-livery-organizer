@@ -106,7 +106,19 @@ You can also choose a `Livery_*` folder in the Viewer settings window. From the 
 
 The Windows integration registration stores the Viewer's **absolute path**. If you move the Viewer folder, run "Register Organizer integration" again from the moved Viewer. Before removing the Viewer, run "Remove Organizer integration" in the settings window.
 
-At the top right of the preview window, the frequently used controls (Auto rotate, Lights, image saving, Quit Viewer) are always shown, and **Body & parts**, **Display** (Image quality, Auto-rotate speed, Language), **Lighting** (Game style, Xbox style, Studio style, Match HDR display look), and **Demo privacy** are grouped into collapsible sections. The settings chosen in the window and the window size and position are used again the next time.
+At the top right of the preview window, the frequently used controls (Auto rotate, Lights, image saving, Quit Viewer) are always shown, and **Body & parts** (body kit, parts, wheel size, open and close, flip the car), **Display** (Image quality, Auto-rotate speed, Language), **Lighting** (Game style, Xbox style, Studio style, Light color, Match HDR display look, Show garage walls), **No livery**, and **Demo privacy** are grouped into collapsible sections. The settings chosen in the window and the window size and position are used again the next time.
+
+Main things you can do in the 3D preview window (see [src/viewer/README.md](src/viewer/README.md) for details):
+
+- **Driver view**: use Front, Back, Left and Right under Driver at the bottom to look from the driver seat, and drag to look around. Zoom shows it 2x closer.
+- **Opening doors, hood and trunk**: open and close parts with the same motion as the game, using the button for each part and Open all / Close all. Parts the game switches behind a fade to black switch during a fade, and parts that are taken off are no longer seen. Linking arms and struts move along. As in the game, some parts cannot be opened or closed while another part is open. Pop-up headlights light up when both sides are open. Cars with nothing for Open all do not show the two buttons. On a car opened for the first time, the controls show as preparing for a few seconds until the data is ready. As this follows how the game shows the car, some things are as hard to read as in the game.
+- **Garage walls and flipping the car**: with Xbox style lighting, show the garage walls and ceiling reflected on the car around it. Turn the car upside down to see the underside.
+- **Light color**: choose from Standard, Morning, Day, Afternoon, Dusk, Twilight and Night. The darker the time, the brighter the lights; the light color (LED bluish white, halogen warm yellow) and the light cast on the floor come from the data of each car.
+- **Viewing a car without a livery**: in the Viewer settings window, search a car by name and view it without a paint, choosing black, red, white, silver or a factory color of the car, the finish, and the colors for Body 2, Rims and Brakes. An open car can also be switched with **No livery** in the 3D window.
+- **Wheel size**: choose the front and rear rim diameter and tire width from the values you can pick in the game (requires the GameDB).
+- **Body kits**: kit names use the game's words, and kits switch in place in the window (a kit chosen for the first time can take a while to prepare).
+- **Window color**: the livery on parts drawn as windows is mixed into the window color in the same ratio as the game's windows.
+- **Resizing the window**: while you resize, the last picture is stretched; the view is redrawn cleanly when you stop.
 
 On the development PC, a car opened for the first time takes about 2.5-3 seconds, a car opened before about 1.3 seconds, and the next livery of the same car about 1 second. The very first time the Viewer opens on a PC, it takes about 15-28 seconds because the rendering components are built for the first time.
 
@@ -266,7 +278,7 @@ The release ZIP does not include the source code or a Python version. The source
 
 ## Languages and documentation
 
-The user-facing UI of Organizer, Viewer, and Navigator Bridge currently supports **Japanese** and **English**. The language and theme are shared by the three tools. A language change takes effect immediately in Organizer, Navigator Bridge, and the Viewer settings window, without restarting (if you change it while Organizer is creating a report or Navigator Bridge is moving, the screen switches when that finishes). The 3D preview screen starts in the Windows display language rather than the shared language setting (English unless it is Japanese), and you can switch it with "Language" in "Display" at the top right of the screen. The 3D preview screen uses dark colors only. Generated HTML and Excel output use the Organizer language that is active when the report is generated.
+The user-facing UI of Organizer, Viewer, and Navigator Bridge currently supports **Japanese** and **English**. The language and theme are shared by the three tools. A language change takes effect immediately in Organizer, Navigator Bridge, and the Viewer settings window, without restarting (if you change it while Organizer is creating a report or Navigator Bridge is moving, the screen switches when that finishes). The 3D preview screen starts in the Windows display language rather than the shared language setting (English unless it is Japanese), and you can switch it with "Language" in "Display" at the top right of the screen. The 3D preview screen uses dark colors only. Dates are shown as YYYY/MM/DD in Japanese and DD/MM/YYYY in English (dates that follow the FH6 My Designs screen stay DD/MM/YYYY). Generated HTML and Excel output use the Organizer language that is active when the report is generated.
 
 Livery titles, descriptions, creator names, vehicle/proper-name data, tags, notes, IDs, and similar user/game data are not translated.
 
