@@ -133,6 +133,34 @@ class AuctionLiveryTests(unittest.TestCase):
         self.assertIn("Livery_4221_20261101000000", instances.group(1))
         self.assertNotIn("SoulBoundLivery", instances.group(1))
 
+    def test_paint_count_is_my_designs_only(self):
+        """「ペイント数」は、今のスナップショットのマイデザインだけ。購入・古いスナップショットの残り・ほかの保存の項目は数えない。"""
+        o = self.o
+        save = self.base / "save" / "u_0"
+        containers = save / "770" / "ContainersRoot"
+        group = containers / "LayerGroup_01ace4ae-af88-4543-ab24-be7adf2eaf4f"
+        base = containers / "BaseLivery_0340_m0_20261109105228"
+        old = save / "760" / "ContainersRoot" / "Livery_0261_20261001000000"
+        for folder in (group, base, old):
+            folder.mkdir(parents=True)
+        (group / "header").write_bytes(make_header("Group", "Maker", OWN_REF))
+        (group / "C_group").write_bytes(make_c_livery(10, seed=3, car_id=4221))
+        (base / "header").write_bytes(make_header("Base", "", OWN_REF))
+        (base / "C_livery").write_bytes(make_c_livery(10, seed=4, car_id=340))
+        (old / "header").write_bytes(make_header("Old", "Maker", OWN_REF))
+        (old / "C_livery").write_bytes(make_c_livery(20, seed=5, car_id=261))
+        records, fh6_records, stats = o.scan_liveries(self.base / "save")
+        self.assertEqual(len(records), 3)  # カード：マイデザイン・購入・古いスナップショットの残り
+        self.assertEqual((stats["my_design_liveries"], stats["auction_liveries"]), (1, 1))
+        out = self.base / "out"
+        html_text = o.write_report(self.base / "save", records, stats, out, embed_images=True,
+                                   fh6_records=fh6_records).read_text(encoding="utf-8")
+        self.assertIn('<div class="stat-value">1</div><div class="stat-label">ペイント数</div>', html_text)
+        self.assertIn("＋購入 <b>1</b>", html_text)
+        self.assertIn("<strong>1</strong>件のペイント /", html_text)
+        self.assertIn("<dt>ペイント</dt><dd><b>1</b>件</dd>", html_text)
+        self.assertIn("<dt>購入</dt><dd><b>1</b>件</dd>", html_text)
+
     def test_no_thumbnail_list_leaves_auction_without_image(self):
         (self.cache / ".manifest").unlink()
         records, _, stats = self.o.scan_liveries(self.base / "save")

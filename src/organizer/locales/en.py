@@ -325,6 +325,7 @@ REPORT_TEXT = {
     "表示候補をすべて選択": "Select all visible choices",
     "この項目を解除": "Clear this field",
     "件のペイント /": "paints /",
+    "＋購入": "+ purchased",
     "車種": "Vehicle",
     "車種 ▾": "Vehicle ▾",
     "メーカー ▾": "Manufacturer ▾",
@@ -1402,6 +1403,7 @@ REPORT_TEXT.update({
 })
 
 REPORT_ATTR = {
+    "購入したペイント（SoulBoundLivery_*）はマイデザインに並ばないため、ペイント数に含めません": "Purchased paints (SoulBoundLivery_*) are not listed in My Designs, so they are not included in the paint count",
     "車種・タイトル・作成者・#001・#001U で検索": "Search vehicle, title, creator, #001, or #001U",
     "FH6削除済みを検索": "Search temporarily deleted-in-FH6 items",
     "Navigator Bridge for FH6へ選択デザインの現在位置と移動設定を渡します。Fキーでも実行できます。Navigator Bridge側で連携を一度登録してください。": "Pass the selected design position and navigation settings to Navigator Bridge for FH6. You can also press F. Register Organizer integration once in Navigator Bridge before using it.",

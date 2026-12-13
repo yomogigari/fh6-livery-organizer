@@ -4580,6 +4580,10 @@ def _scan_liveries_unlocked(
         # 画面上で整理できる物理ペイント件数。現在スナップショット内の
         # 完全一致再ダウンロードは別件として数えます。
         "unique_liveries": len(records),
+        # 「ペイント数」に出す件数。現在（または最新）のスナップショットのマイデザイン（Livery_*）だけを数え、
+        # 購入したペイント（SoulBoundLivery_*）と、古いスナップショットにだけ残るコピーは含めません。
+        # バイナルグループ（LayerGroup_*）・BaseLivery_* などのほかの保存の項目は、もともと読みません。
+        "my_design_liveries": len(fh6_instances),
         "distinct_livery_contents": len(groups),
         "duplicate_snapshot_copies_removed": len(raw_records) - len(records),
         "unique_car_ids": len({r.car_id for r in records}),
@@ -4602,7 +4606,7 @@ def _scan_liveries_unlocked(
         progress(tr(
             "progress.livery.complete",
             folders=stats["raw_livery_folders"],
-            paints=stats["unique_liveries"],
+            paints=stats["my_design_liveries"],
             vehicles=stats["unique_car_ids"],
             duplicates=stats["fh6_exact_duplicate_instances"],
         ))
@@ -6502,6 +6506,13 @@ def write_report(
         ensure_ascii=False,
         separators=(",", ":"),
     ).replace("<", "\\u003c")
+    # 「ペイント数」はマイデザインのペイントだけ（購入したペイントは「＋購入」として別に出す）。カードの数・進捗は全件のまま
+    auction_count = sum(r.source_kind == SOURCE_KIND_AUCTION for r in records)
+    paint_count = stats.get("my_design_liveries", len(records) - auction_count)
+    auction_note = (
+        f'<div class="stat-label" title="購入したペイント（SoulBoundLivery_*）はマイデザインに並ばないため、ペイント数に含めません">'
+        f'＋購入 <b>{auction_count:,}</b></div>' if auction_count else ""
+    )
     doc = f"""<!doctype html>
 <html lang="ja">
 <head>
@@ -12374,7 +12385,7 @@ body.dark-theme .creator-color-palette {{
       <div class="hero-sub">ダウンロードしたペイントの整理ツール</div>
     </div>
     <div class="stats-grid" aria-label="ペイント統計">
-      <div class="stat-card"><div class="stat-value">{len(records):,}</div><div class="stat-label">ペイント数</div></div>
+      <div class="stat-card"><div class="stat-value">{paint_count:,}</div><div class="stat-label">ペイント数</div>{auction_note}</div>
       <button id="vehicleStatAction" class="stat-card stat-filter-card" type="button"
         data-stat-filter-target="vehicleFilter" aria-expanded="false" aria-controls="statQuickFilterPanel"
         title="車種で絞り込み">
@@ -12453,7 +12464,7 @@ body.dark-theme .creator-color-palette {{
   </div>
 
   <div class="mobile-stats-summary">
-    <strong>{len(records):,}</strong>件のペイント /
+    <strong>{paint_count:,}</strong>件のペイント /
     <strong>{stats.get("unique_car_ids", 0):,}</strong>車種
   </div>
   <div class="mobile-quick-filters" aria-label="クイック絞り込み">
@@ -12702,7 +12713,8 @@ body.dark-theme .creator-color-palette {{
           <section class="report-meta-card" aria-label="スキャン情報">
             <dl class="report-meta-grid">
               <dt>保存領域</dt><dd><code>{html.escape(display_path_text(normpath(root)))}</code></dd>
-              <dt>ペイント</dt><dd><b>{stats.get("unique_liveries", 0)}</b>件</dd>
+              <dt>ペイント</dt><dd><b>{paint_count}</b>件</dd>
+              <dt>購入</dt><dd><b>{auction_count}</b>件</dd>
               <dt>車種</dt><dd><b>{stats.get("unique_car_ids", 0)}</b>件</dd>
               <dt>履歴コピー</dt><dd><b>{stats.get("duplicate_snapshot_copies_removed", 0)}</b>件を非表示</dd>
               <dt>再DL完全一致</dt><dd><b>{stats.get("fh6_exact_duplicate_groups", 0)}</b>組 / {stats.get("fh6_exact_duplicate_cards", 0)}件（余分 {stats.get("fh6_exact_duplicate_instances", 0)}件）</dd>
@@ -21685,7 +21697,7 @@ def scan_and_report(
 
     if verbose:
         print()
-        print(tr("log.complete", folders=stats["raw_livery_folders"], paints=stats["unique_liveries"], vehicles=stats["unique_car_ids"], vehicle_db=len(vehicle_db)))
+        print(tr("log.complete", folders=stats["raw_livery_folders"], paints=stats["my_design_liveries"], vehicles=stats["unique_car_ids"], vehicle_db=len(vehicle_db)))
         print(tr("log.output_bundle", bundle=output_bundle_label(
             embed_images=embed_images, export_analysis_data=export_analysis_data, export_excel=export_excel)))
         for label, path in output_bundle_entries(
@@ -23517,7 +23529,7 @@ class App:
         self.log(tr(
             "log.complete",
             folders=stats["raw_livery_folders"],
-            paints=stats["unique_liveries"],
+            paints=stats["my_design_liveries"],
             vehicles=stats["unique_car_ids"],
             vehicle_db=stats.get("vehicle_db_count", 0),
         ))
