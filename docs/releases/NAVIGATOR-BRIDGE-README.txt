@@ -1,6 +1,6 @@
 Navigator Bridge for FH6 v0.9.5
 
-公開日: 2026-12-17
+公開日: 2026-12-16
 
 Navigator Bridge for FH6 v0.9.5 は、Livery Organizer for FH6・Livery Viewer for FH6 と
 同じ版の番号です（3つのツールは、v0.5.0から同じ版の番号で公開しています。v0.5.0の前の公開は v0.0.28）。

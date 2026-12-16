@@ -1,7 +1,7 @@
 Livery Organizer for FH6 v0.9.5 Preview
 =======================================
 
-Release date: 2026-12-17
+Release date: 2026-12-16
 
 Livery Organizer for FH6 is a Windows tool for listing, searching, and organizing
 paint designs (liveries) downloaded in the PC version of Forza Horizon 6.
