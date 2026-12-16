@@ -14,7 +14,7 @@ This repository and the release package contain three tools:
 | **Livery Viewer for FH6** (optional) | Shows a report's livery in 3D on the FH6 car body. Bundled starting with v0.5.0. |
 | **Navigator Bridge for FH6** (optional) | Moves the FH6 My Designs cursor to a livery position selected in Organizer. It also moves in My Vinyl Groups to a vinyl group selected in the Viewer. |
 
-**v0.9.5 Preview** (release date 2026-12-17) makes **Livery Viewer for FH6** draw the factory livery (base pattern and logos) on cars opened without a paint, adds the "Garage (game reflections)" lighting, and opens traffic cars. The paint picker can list paints from added locations (folders and ZIPs) and vinyl groups, and the **Paint** field can be searched by typing. A gentle notice is shown when the view is slow. Organizer and Navigator Bridge only change their version number.
+**v0.9.5 Preview** (release date 2026-12-17) is now available. In **Livery Viewer for FH6**, cars opened without a paint now show the factory livery (base pattern and logos), the "Garage (game reflections)" lighting has been added, and traffic cars can now be opened. The paint picker now lists the paints in the folders and ZIPs you have registered, as well as vinyl groups, and you can search the **Paint** field by entering text. A message is shown when the view is slow. In **Livery Organizer for FH6**, the paint count in the report now counts only the paints in My Designs (purchased paints are shown separately). Navigator Bridge only has its version number updated.
 
 > [!IMPORTANT]
 > This is a Preview release. FH6's internal save-data and asset formats are not public specifications, and some parsing behavior is based on observations from real data. The 3D rendering of Livery Viewer for FH6 does not exactly match the in-game appearance.
@@ -26,16 +26,20 @@ This repository and the release package contain three tools:
 
 ### Livery Viewer for FH6: factory livery, garage reflections, traffic cars
 
-- **Factory livery**: a car that comes with a factory livery (such as a race car) opened without a paint (with the factory finish) shows its base pattern and logo plates. Patterns on items other than Body (stripes, second color and so on) are applied too, with the metallic look and roughness taken from the original images. Turn off **Factory livery** under **No livery** in the 3D window to draw the plain color.
+- **Factory livery**: when a car that comes with a factory livery (such as a race car) is opened without a paint (with the factory finish), its base pattern and logo plates are rendered. Patterns on items other than Body (stripes, second color and so on) are also applied, with the metallic look and roughness taken from the original images. Clear the **Factory livery** check box under **No livery** in the 3D window to render the car in its plain color.
 - **"Garage (game reflections)" lighting**: lights, floor and background are the same as Xbox style; only the reflections on the body and glass come from the game's garage environment map. When the original cannot be read, the Xbox style reflections are used.
-- **Traffic cars**: traffic cars that cannot take a paint (14 of 15) now open with the body color only. The magenta body on the PG trucks and bus is fixed.
-- **Paint picker**: paints in folders added with **Add a location...** (directly inside and one folder deep, ZIPs too) are listed. Vinyl groups are listed as well and open in the vinyl group window. In the settings window, the **Paint** field can be searched by title, creator or car name.
-- **When the view is slow**: a gentle notice appears at the bottom of the window when the view is not drawn on the GPU or the frame rate stays low (image quality is not changed automatically). The GPU name and FPS are written to the log.
-- The storage compartments of the McLaren F1 now show their names in the open and close list.
+- **Traffic cars**: traffic cars that cannot take a paint (14 of 15) can now be opened with the body color only. The issue where the PG trucks and bus were shown with a magenta body has been fixed.
+- **Paint picker**: the paints in folders registered with **Add a location...** (directly inside and one folder deep, including ZIPs) are now listed. Vinyl groups are also listed and open in the vinyl group window. In the settings window, you can search the **Paint** field by entering a title, creator or car name.
+- **When the view is slow**: a message is shown at the bottom of the window when the view is not rendered on the GPU or the frame rate stays low (image quality is not changed automatically). The GPU name and FPS are recorded in the log.
+- The names of the McLaren F1's storage compartments are now shown in the open and close list.
+
+### Livery Organizer for FH6: paint count in the report
+
+- The "Paints" count in the report, the count in the smartphone layout, and the paint count in Report Information now count only the paints in My Designs (`Livery_*` in the save data). Purchased paints (`SoulBoundLivery_*`) are not listed in My Designs, so they are shown separately as "+ purchased" under the paint count and in the "Purchased" row of Report Information. The number of cards and the organization progress still count all paints.
 
 ### Version number
 
-Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.9.5** (since v0.5.0, the three tools share the same version number). Organizer and Navigator Bridge have the same features as v0.9.0. The bundled vehicle metadata is the **2026-11 update / 681 vehicles / package revision 5** (same as v0.9.0).
+Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.9.5** (since v0.5.0, the three tools share the same version number). Navigator Bridge only has its version number updated (its features are the same as v0.9.0). The bundled vehicle metadata is the **2026-11 update / 681 vehicles / package revision 5** (same as v0.9.0).
 
 See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the detailed change history.
 
@@ -89,7 +93,7 @@ The creation-method audit score checks five structural/statistical signals in sa
 2. Generate a report in Organizer. Reports that could confirm the FH6 installation location show "Preview" on each card.
 3. Click "Preview". The Viewer window shows the car with that livery. If the browser asks whether to open an external application, allow it. Clicking another livery switches the view in the same window.
 
-You can also choose a `Livery_*` folder in the Viewer settings window. **Choose** next to **Paint** in the settings window lists paints and vinyl groups from Game saves, Saved copies and folders added with **Add a location...** (ZIPs too) as thumbnails, and the **Paint** field can be searched by typing a title, creator or car name. From the preview screen, you can save the current view or a six-direction image as JPEG / PNG (the title, creator, upload date, and capture time are added below the image; the creator and upload date are included when the livery is opened from an Organizer report).
+You can also choose a `Livery_*` folder in the Viewer settings window. **Choose** next to **Paint** in the settings window lists paints and vinyl groups from Game saves, Saved copies and folders registered with **Add a location...** (ZIPs too) as thumbnails, and you can search the **Paint** field by entering a title, creator or car name. From the preview screen, you can save the current view or a six-direction image as JPEG / PNG (the title, creator, upload date, and capture time are added below the image; the creator and upload date are included when the livery is opened from an Organizer report).
 
 **View vinyl groups** in the settings window lists the vinyl groups in your save data (groups of shapes that can be applied to a livery) and shows the selected one as a flat picture. It shows the FH6 order, the position in FH6, similar groups, liveries that probably use the group, and the shape breakdown, and **Move in FH6** has Navigator Bridge move to the group in FH6's My Vinyl Groups. The save data and the game data are only read. See "バイナルグループを見る" (Japanese) in [src/viewer/README.md](src/viewer/README.md) for details. The **?** button at the top right of the 3D preview, the settings window, and the vinyl group window (or the `?` key) shows short help.
 
@@ -104,7 +108,7 @@ Main things you can do in the 3D preview window (see [src/viewer/README.md](src/
 - **Garage walls and flipping the car**: with Xbox style lighting, show the garage walls and ceiling reflected on the car around it. Turn the car upside down to see the underside.
 - **Light color**: choose from Standard, Morning, Day, Afternoon, Dusk, Twilight and Night. The darker the time, the brighter the lights; the light color (LED bluish white, halogen warm yellow) and the light cast on the floor come from the data of each car.
 - **Viewing a car without a livery**: in the Viewer settings window, search a car by name and view it without a paint, choosing black, red, white, silver or a factory color of the car, the finish, and the colors for Body 2, Rims and Brakes. An open car can also be switched with **No livery** in the 3D window.
-- **Factory livery**: a car that comes with a factory livery, opened without a paint (with the factory finish), shows its base pattern and logo plates. Turn off **Factory livery** under **No livery** in the 3D window to draw the plain color.
+- **Factory livery**: when a car that comes with a factory livery is opened without a paint (with the factory finish), its base pattern and logo plates are rendered. Clear the **Factory livery** check box under **No livery** in the 3D window to render the car in its plain color.
 - **Garage (game reflections)**: one of the lighting choices. Lights, floor and background are the same as Xbox style; only the reflections on the body and glass come from the game's garage environment map.
 - **Traffic cars**: traffic cars that cannot take a paint can also be opened without a livery, with the body color only.
 - **Wheel size**: choose the front and rear rim diameter and tire width from the values you can pick in the game (requires the GameDB).

@@ -7,7 +7,7 @@ Organizer for FH6 and Livery Viewer for FH6 (the three tools have shared one
 version number since v0.5.0; the release before v0.5.0 was v0.0.28). Use it
 with Livery Viewer for FH6 of the same version.
 
-v0.9.5 does not change Bridge's features (only the version number). Since
+v0.9.5 does not change Bridge's features (only the version number is updated). Since
 v0.9.0, "Move from the current position" (optional, off by default) moves from
 the current position read on the screen without reopening My Designs (see
 below). Since v0.8.2, "Check all My Designs" goes through My

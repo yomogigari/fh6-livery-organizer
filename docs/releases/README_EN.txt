@@ -18,16 +18,21 @@ This distribution contains three tools:
 
 This release is a preview version.
 
-In v0.9.5, Livery Viewer for FH6 draws the factory livery (base pattern and
-logos) on cars opened without a paint, adds the "Garage (game reflections)"
-lighting, and opens traffic cars. The paint picker can list paints from added
-locations (folders and ZIPs) and vinyl groups, and the "Paint" field in the
-settings window can be searched by typing. A gentle notice is shown when the
-view is slow. The rendering of Livery Viewer for FH6 does not exactly match the
-in-game appearance.
+In v0.9.5, Livery Viewer for FH6 now renders the factory livery (base pattern
+and logos) on cars opened without a paint, the "Garage (game reflections)"
+lighting has been added, and traffic cars can now be opened. The paint picker
+now lists the paints in the folders and ZIPs you have registered, as well as
+vinyl groups, and you can search the "Paint" field in the settings window by
+entering text. A message is shown when the view is slow. The rendering of
+Livery Viewer for FH6 does not exactly match the in-game appearance.
 
-Organizer and Navigator Bridge only change their version number (the features
-are the same as v0.9.0).
+In Livery Organizer for FH6, the paint count in the report now counts only the
+paints in My Designs (Livery_*). Purchased paints (SoulBoundLivery_*) are shown
+separately as "+ purchased" and in the "Purchased" row of Report Information.
+The number of cards and the organization progress still count all paints.
+
+Navigator Bridge only has its version number updated (the features are the
+same as v0.9.0).
 
 All three tools are v0.9.5. They share settings such as the language, theme
 (Follow system / Light / Dark), and the FH6 installation and GameSave folders.
