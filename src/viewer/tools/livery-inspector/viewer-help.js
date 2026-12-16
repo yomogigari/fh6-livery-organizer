@@ -9,14 +9,14 @@ const HELP_SECTIONS = {
   save: ['help.save.current', 'help.save.six', 'help.save.caption'],
   menus: ['help.menus.body_parts', 'help.menus.wheel_size', 'help.menus.body_kit_names', 'help.menus.open_parts', 'help.menus.flip', 'help.menus.display',
     'help.menus.lighting', 'help.menus.light_color', 'help.menus.hdr', 'help.menus.garage', 'help.menus.plain_paint', 'help.menus.demo', 'help.menus.close'],
-  settings: ['help.settings.open', 'help.settings.plain', 'help.settings.integration', 'help.settings.cache',
+  settings: ['help.settings.open', 'help.settings.places', 'help.settings.plain', 'help.settings.integration', 'help.settings.cache',
     'help.settings.gamedb', 'help.settings.vinyl'],
   vinyl_list: ['help.vinyl_list.order', 'help.vinyl_list.layout', 'help.vinyl_list.position',
     'help.vinyl_list.move'],
   vinyl_picture: ['help.vinyl_picture.zoom', 'help.vinyl_picture.layers', 'help.vinyl_picture.compare',
     'help.vinyl_picture.mask', 'help.vinyl_picture.png'],
   vinyl_info: ['help.vinyl_info.breakdown', 'help.vinyl_info.similar', 'help.vinyl_info.usage', 'help.vinyl_info.oncar', 'help.vinyl_info.resize'],
-  trouble: ['help.trouble.readme', 'help.trouble.log', 'help.trouble.copy', 'help.trouble.report'],
+  trouble: ['help.trouble.readme', 'help.trouble.slow', 'help.trouble.log', 'help.trouble.copy', 'help.trouble.report'],
 };
 
 const HELP_ORDERS = {

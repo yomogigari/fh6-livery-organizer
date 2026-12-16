@@ -316,6 +316,10 @@ const PART_LABELS = Object.freeze({
   roof: 'open_parts.part.roof',
   storage: 'open_parts.part.storage',
   storageR: 'open_parts.part.storage_right',
+  // 1314 McLaren F1（storageM：左右の荷室を一緒に開ける）・MCL_F1GT_97（storageL）。全車種の開け閉めの部品の名前を
+  // 2026-12-13 に調べ、名前の無い物はこの 2 つだけだった
+  storageL: 'open_parts.part.storage_left',
+  storageM: 'open_parts.part.storage_both',
   headlightL: 'open_parts.part.headlight_left',
   headlightR: 'open_parts.part.headlight_right',
   active_aero: 'open_parts.part.active_aero',

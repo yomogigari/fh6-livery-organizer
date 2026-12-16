@@ -28,7 +28,7 @@ from .source_material_stage import original_materials,resolve_mesh_material
 from .source_deformation_stage import decode_original_skin,decode_original_morph,skin_attach_bone,mesh_bone_name
 from .source_deformation_glb import append_source_deformation_accessors
 from .original_shader_role_audit import OriginalShaderReferenceIndex,research_role_from_verified_family,research_shader_livery_permission
-from .source_stock_scene import _source_entry,_highest_detail_lod
+from .source_stock_scene import _source_entry,_highest_detail_lod,_scene_detail_lod
 from .source_static_preview_selection import (select_static_stock_instances,select_part_option_overlay,select_static_model_meshes,
     original_part_type_from_carbin,original_static_instance_identity,
     source_static_hidden_surface_reason,clean_original_static_triangle_indices,
@@ -607,7 +607,7 @@ def _build_stock_geometry_glb(original, *, preserve_original_deformation, source
             names[key]=info
         carbins=[x for x in names if x.endswith('.carbin') and '/' not in x]
         if len(carbins)!=1:raise StockGlbResearchError('original ZIP must contain exactly one source Carbin')
-        scene=parse_carbin(z.read(names[carbins[0]]));lod=_highest_detail_lod(scene['lod'])
+        scene=parse_carbin(z.read(names[carbins[0]]));lod=_scene_detail_lod(scene)
         if source_loose_entries is not None:
             # 参照製品の ExtractLooseMeshes：CarBody・Identity・BoneId -1・選択肢なし。
             # 元Carbinの姿勢を流用せず、既存Mesh decoderとGLB encoderだけを共有。

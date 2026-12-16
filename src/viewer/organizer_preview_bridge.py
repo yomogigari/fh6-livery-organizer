@@ -490,11 +490,11 @@ def _viewer_lights(settings: dict[str, Any] | None) -> bool:
     return value if isinstance(value, bool) else VIEWER_LIGHTS_DEFAULT
 
 
-# 場面の照明の組（照明：ゲーム風＝standard／Xbox風＝xbox／スタジオ風＝studio。2026-11-28）。初めはゲーム風。ライトの
+# 場面の照明の組（照明：ゲーム風＝standard／Xbox風＝xbox／スタジオ風＝studio／ガレージ＝garage（2026-12-13）。2026-11-28）。初めはゲーム風。ライトの
 # 入・切と同じく、Viewer の窓で選んだ組を保存し、次に開いたときも使う（ページへ渡すのは Viewer の窓で開くときだけ。
 # 撮影の道具はゲーム風で撮る）。研究・診断用の照明（反射帯など）は保存しない。
 VIEWER_LIGHTING_KEY = "viewer_lighting"
-VIEWER_LIGHTING_CHOICES = ("standard", "xbox", "studio")
+VIEWER_LIGHTING_CHOICES = ("standard", "xbox", "studio", "garage")
 VIEWER_LIGHTING_DEFAULT = "standard"
 
 
@@ -826,6 +826,52 @@ def _append_bridge_log(message: str) -> None:
             _BRIDGE_LOG_TIMER = threading.Timer(BRIDGE_LOG_FLUSH_SECONDS, _flush_bridge_log)
             _BRIDGE_LOG_TIMER.daemon = True
             _BRIDGE_LOG_TIMER.start()
+
+
+def _performance_text(value: Any, limit: int = 160) -> str:
+    """記録に書く短い文字列。改行・場所・URL を除く。"""
+    text = re.sub(r"[\r\n\t]+", " ", str(value or ""))[:limit]
+    text = re.sub(r"https?://[^\s]+", "[local-url]", text)
+    return re.sub(r"[A-Za-z]:[\\/][^\s]+", "[local-path]", text).strip()
+
+
+def _performance_number(value: Any) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "-"
+    if number != number or abs(number) > 1e9:  # NaN・大きすぎる値
+        return "-"
+    return str(int(number)) if number.is_integer() else f"{round(number, 3):g}"
+
+
+def _viewer_performance_log_line(kind: str, payload: dict[str, Any]) -> str:
+    """描画の調子の 1 行（report_viewer_performance）。知らない種類なら空の文字列。"""
+    quality = _performance_text(payload.get("renderQuality"), 20)
+    if kind == "device":
+        software = _performance_text(payload.get("software"), 40)
+        return ("viewer render device: renderer=" + (_performance_text(payload.get("renderer")) or "-")
+                + " vendor=" + (_performance_text(payload.get("vendor")) or "-")
+                + " software=" + (software or "no")
+                + " quality=" + (quality or "-"))
+    if kind == "fps":
+        return ("viewer render fps: fps=" + _performance_number(payload.get("fps"))
+                + " frames=" + _performance_number(payload.get("frames"))
+                + " active_ms=" + _performance_number(payload.get("activeMs"))
+                + " low=" + ("yes" if payload.get("low") else "no")
+                + " size=" + _performance_number(payload.get("width")) + "x" + _performance_number(payload.get("height"))
+                + " pixels=" + _performance_number(payload.get("pixels"))
+                + " pixel_ratio=" + _performance_number(payload.get("pixelRatio"))
+                + " quality=" + (quality or "-")
+                + " image_quality=" + (_performance_text(payload.get("imageQuality"), 20) or "-")
+                + " software=" + (_performance_text(payload.get("software"), 40) or "no"))
+    if kind == "notice":
+        notice = _performance_text(payload.get("notice"), 20)
+        if notice not in ("software", "lowFps"):
+            return ""
+        return ("viewer render notice: " + notice
+                + " image_quality=" + (_performance_text(payload.get("imageQuality"), 20) or "-"))
+    return ""
 
 
 def _flush_bridge_log() -> None:
@@ -4644,7 +4690,8 @@ class PreviewJsApi:
         元のペイントの場所と題名を控えに残す。color が "original" なら、控えの元のペイントへ戻す。
         同じ車なので、ページは同じ車の次のペイントへの差し替えで描き直す（ボディキット・部品の選択も引き継ぐ）。
         language はページの言語（ペイント無しの題名の言葉）。parts は 2 色目・リム・ブレーキの選択
-        （{"secondary": ..., "wheel": ..., "caliper": ...}。無い鍵は "auto"。2026-12-09）。
+        （{"secondary": ..., "wheel": ..., "caliper": ...}。無い鍵は "auto"。2026-12-09）。parts の stock_livery は
+        純正のペイントの入・切（"on"・"off"。無ければ "on"。2026-12-13）。
         """
         import plain_paint
         if self._open_handler is None:
@@ -4671,6 +4718,8 @@ class PreviewJsApi:
                 self._open_handler(argv + (["--title", title] if title else []))
                 return {"ok": True}
             color, finish = plain_paint.validate_choice(color, finish)
+            # 純正のペイントの入・切（parts の stock_livery。2026-12-13）
+            stock_livery = plain_paint.stock_livery_from_parts(parts)
             parts = plain_paint.validate_parts(parts)
             if current is not None:
                 car_id = int(current["car_id"])
@@ -4687,7 +4736,7 @@ class PreviewJsApi:
             factory = plain_paint.factory_colors(game, car_id)
             folder = plain_paint.store(car_id, color, finish, title, factory,
                                        original_source=original, original_title=original_title,
-                                       original_display=original_display, parts=parts)
+                                       original_display=original_display, parts=parts, stock_livery=stock_livery)
             self._open_handler(_reopen_arguments({**self.request, "source": folder, "car_id": car_id}, self.output_dir)
                                + ["--title", title])
         except plain_paint.PlainPaintError as exc:
@@ -4794,6 +4843,18 @@ class PreviewJsApi:
             f"browser viewer stage: {stage} elapsed_ms={elapsed}"
             + (f" detail={detail}" if detail else "")
         )
+        return {"ok": True}
+
+    def report_viewer_performance(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """描画の調子をログに 1 行書く（2026-12-13）。起動時の描き手（GPU の名前・CPU 描画の印）、表示中の約 5 秒ごとの
+        FPS・描画の画素数・画質、画面に出した知らせ。数と決まった語だけを書き、場所・URL は書かない。"""
+        if not isinstance(payload, dict):
+            return {"ok": False, "error": "invalid-performance-payload"}
+        kind = str(payload.get("kind") or "")
+        line = _viewer_performance_log_line(kind, payload)
+        if not line:
+            return {"ok": False, "error": "invalid-performance-kind"}
+        _append_bridge_log(line)
         return {"ok": True}
 
     def report_gpu_livery_capability(self, payload: dict[str, Any]) -> dict[str, Any]:

@@ -1187,6 +1187,32 @@ def _safe_game_asset_relative(game_ref: str) -> str:
     return relative
 
 
+def _named_vehicle_archive_member(content: Path, relative: str, vehicle_archive: Path | None) -> tuple[bytes, dict] | None:
+    """参照が別の車の書庫（Media/cars/<別の車>/...）を名指しするときだけ、その名前の書庫を見る（2026-12-13）。
+
+    交通の車 NIS_Stagea_Traffic_97 の材質は、元の車 nis_stagea_97 のスウォッチを指す。名前が完全に一致する書庫だけを
+    見て、似た名前の車は探さない。
+    """
+    parts = relative.split("/")
+    if len(parts) < 4 or parts[0].casefold() != "media" or parts[1].casefold() != "cars":
+        return None
+    cars = content / "media" / "cars"
+    wanted = parts[2].casefold() + ".zip"
+    try:
+        named = next((item for item in cars.iterdir() if item.name.casefold() == wanted), None)
+    except OSError:
+        return None
+    if named is None or not _scoped_is_file(named):
+        return None
+    if vehicle_archive is not None and named.resolve() == Path(vehicle_archive).resolve():
+        return None
+    with _open_zip(named) as z:
+        found = _zip_member_casefold(z, "/".join(parts[3:]))
+        if found:
+            return z.read(found), {"kind": "named_vehicle_archive", "path": str(named), "member": found}
+    return None
+
+
 def _texture_source(content: Path, game_ref: str, vehicle_archive: Path | None) -> tuple[bytes, dict]:
     relative = _safe_game_asset_relative(game_ref)
     direct = content / Path(relative)
@@ -1233,6 +1259,9 @@ def _texture_source(content: Path, game_ref: str, vehicle_archive: Path | None) 
                 data = z.read(found)
                 return data, {"kind": "vehicle_archive", "path": str(vehicle_archive), "member": found}
 
+    named = _named_vehicle_archive_member(content, relative, vehicle_archive)
+    if named is not None:
+        return named
     raise FileNotFoundError(f"texture reference not found in local FH6 assets: {game_ref}")
 
 
@@ -1409,6 +1438,9 @@ def _material_source_uncached(content: Path, game_ref: str, vehicle_archive: Pat
                 data = z.read(found)
                 return data, {"kind": "vehicle_archive", "path": str(vehicle_archive), "member": found}
 
+    named = _named_vehicle_archive_member(content, relative, vehicle_archive)
+    if named is not None:
+        return named
     raise FileNotFoundError(f"material reference not found in local FH6 assets: {game_ref}")
 
 
@@ -1642,7 +1674,9 @@ def inspect_game_material_runtime(
     """
     from tools.livery.process_file_memo import remembered
     content_path = Path(content)
-    files = [] if vehicle_archive is None else [Path(vehicle_archive)]
+    # 車の ZIP の場所は文字で渡されることもある（VehicleAsset.archive_path）。中では Path として扱う（2026-12-15）
+    vehicle_archive = None if vehicle_archive is None else Path(vehicle_archive)
+    files = [] if vehicle_archive is None else [vehicle_archive]
     library = scoped_memo("library-files-identity", str(content_path),
                           lambda: _library_files_identity(content_path))
     key = (str(content_path.resolve()), str(material_path or ""), bool(include_shader_default_textures), library)

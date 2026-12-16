@@ -48,6 +48,7 @@ import {measureSyntheticOpfsIo} from './gpu-atlas-synthetic-opfs-probe.js';
 import {measureSparseAtlasTiles} from './gpu-atlas-sparse-tile-probe.js';
 import {createDemoVehicleMosaic, normalizedDemoStrength, maskedDemoText} from './demo-privacy.js';
 import {installPlainPaintMenu} from './plain-paint.mjs';
+import {createFpsMonitor, lowerImageQualityTier, softwareRendererMatch} from './render-health.mjs';
 
 // ---- 「HDR の見え方に寄せる」の表示の色域（2026-11-29）----
 // HDR の画面に映る色へ寄せる（照明の欄の入・切。照明の組とは別で、どの照明でも使える。既定は切）。Viewer は SDR（BT.709）の色で描くので、HDR の画面では色が狭くくすんで見える。
@@ -376,13 +377,34 @@ const SCENE_LIGHTING_LOOKS = Object.freeze({
     environmentIntensity: 1.9,
     shadow: 1,
   }),
+  // ガレージ（2026-12-13）：映り込みに、ゲームのガレージの環境マップ（原本の pgc3291_garage_cubemap_01 の鏡面の立方体。
+  // 利用者の PC のゲームの原本からサーバーが読む。garageEnvironmentCube）を使う。光・床・露出・背景は Xbox風 と同じ。
+  // 原本の映り込みは暗い倉庫（灰色の壁・床と天井の白い照明の帯）で、明るいショールームの Xbox の見本とは場所が違うので、
+  // Xbox風 とは別の選択肢にした。cubeGain は原本の値（HDR の線形）に掛ける倍率で、Xbox風 の部屋と同じ程度の明るさ
+  // （車体の側面・屋根の映り込みの明るさ）に合わせた（2026-12-13 の撮影で決めた）。原本が無い・GPU が BC6H を
+  // 受け取れないときは、Xbox風 の部屋（walls）で映り込みを作る。
+  garage: Object.freeze({
+    exposure: 1.06,
+    background: 0x2c2a27,
+    floor: Object.freeze({color: 0x141312, roughness: 0.42, metalness: 0.04, envMapIntensity: 0.7}),
+    lights: Object.freeze({
+      hemi: [0xfff6ea, 0x5a4e40, 1.35], key: [0xfff8ee, 0.85], rim: [0xfff1dc, 1], top: [0xffffff, 1],
+      front: [0xfffbf3, 1], warm: [0xffa24a, 1],
+    }),
+    environment: Object.freeze({background: 0x2a2622, room: 0x8a8682, panelGain: 1, sigma: 0.12, basePanels: false,
+      walls: GARAGE_REFLECTION_WALLS, gameGarage: true, cubeGain: 6.0}),
+    environmentIntensity: 1.9,
+    shadow: 1,
+  }),
 });
 const SCENE_LIGHTING_NAMES = Object.freeze(Object.keys(SCENE_LIGHTING_LOOKS));
-let sceneLighting = requestedEnvironmentMode === 'xbox' ? 'xbox' : 'standard';
+// 「照明」の選択肢のうち、場面は home_soft のまま照明の組だけを替える物（Xbox風・ガレージ）
+const SCENE_LIGHTING_CHOICES = Object.freeze(['xbox', 'garage']);
+let sceneLighting = SCENE_LIGHTING_CHOICES.includes(requestedEnvironmentMode) ? requestedEnvironmentMode : 'standard';
 let sceneLightingPreferenceApplied = false;
 // 「照明」の選択肢の値（home_soft で照明の組が xbox なら 'xbox'、ほかは環境の名前）。URL の environment も同じ値。
 function environmentChoice() {
-  return environmentMode === 'home_soft' && sceneLighting === 'xbox' ? 'xbox' : environmentMode;
+  return environmentMode === 'home_soft' && SCENE_LIGHTING_CHOICES.includes(sceneLighting) ? sceneLighting : environmentMode;
 }
 // 今の場面の照明の組。標準の場面（home_soft）でないときは標準の組（研究用の環境は今までの値を使う）。
 function sceneLightingLook() {
@@ -752,6 +774,19 @@ async function buildPaintAtlasTexture(runtime) {
   }
   phase('materials', getLanguage() === 'ja' ? 'GPUペイントを準備しています…' : 'Preparing GPU livery paint…');
   reportViewerStage('gpu_paint_start');
+  if (Array.isArray(renderContract?.sections) && renderContract.sections.length === 0) {
+    // 交通の車など、原本の Masks.xml に貼れる面が 1 つも無い車（ゲームでもペイントを貼れない）。
+    // 透明な 1×1 の画像をペイントの代わりにして、車体の色だけで出す（2026-12-13）。
+    const empty = trackTexture(new THREE.DataTexture(new Uint8Array(4), 1, 1));
+    empty.colorSpace = THREE.SRGBColorSpace;
+    empty.flipY = false;
+    empty.needsUpdate = true;
+    setGpuPaintStatus(true);
+    viewerEvent('gpu-livery-no-paint-surfaces', 'original Masks.xml has no valid section', {sections: 0});
+    gpuOnlyPaintCompleted = true;
+    reportViewerStage('gpu_paint_ready');
+    return empty;
+  }
   const gpuAtlasStart = performance.now();
   // ペイントの画像は描画の側の文脈で作る（2026-11-28。画像の中身は別の文脈のキャンバスで作って写すのと同じ）。
   // 作った PNG を調べる道（atlasPngProbeRequested）だけは、キャンバスが要るので今までどおり別の文脈で作る。
@@ -1063,6 +1098,90 @@ const graphicsDevice = {
   maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
 };
 
+// 描画の調子の記録と知らせ（2026-12-13。render-health.mjs）。起動時に描き手の名前を記録し、CPU 描画（ソフトウェア描画）
+// なら印を付けて知らせる。表示中は約 5 秒ごとに FPS・描画の画素数・画質の段を記録し、低い FPS が続いたら画質を下げる
+// 操作を促す。品質は勝手に変えない。知らせは種類ごとに同じ起動中 1 回だけ、閉じられる。
+graphicsDevice.softwareRenderer = softwareRendererMatch(graphicsDevice.renderer, graphicsDevice.vendor);
+const renderFpsMonitor = createFpsMonitor();
+const renderHealthNoticeShown = {software: false, lowFps: false};
+let renderHealthLastSample = null;
+let renderHealthSampleCount = 0;
+function reportViewerPerformance(kind, details = {}) {
+  const payload = {kind, ...details};
+  console.info('LO4FH6_VIEWER_PERF:' + JSON.stringify(payload));
+  const api = window.pywebview?.api;
+  if (typeof api?.report_viewer_performance !== 'function') return false;
+  try {
+    Promise.resolve(api.report_viewer_performance(payload)).catch(() => false);
+    return true;
+  } catch (_error) {
+    return false;  // 記録できなくても表示は続ける
+  }
+}
+function renderHealthNotice(kind) {
+  const box = document.querySelector('#render-health-notice');
+  if (!box || renderHealthNoticeShown[kind]) return;
+  // GPU で描けていない知らせを出したら、低い FPS の知らせは重ねて出さない（原因は同じ）
+  if (kind === 'lowFps' && renderHealthNoticeShown.software) return;
+  renderHealthNoticeShown[kind] = true;
+  const text = box.querySelector('[data-render-health-text]');
+  const settingsButton = box.querySelector('[data-render-health-settings]');
+  const key = kind === 'software' ? 'render_health.software' : 'render_health.low_fps';
+  text.dataset.i18n = key;
+  text.textContent = t(key);
+  box.dataset.kind = kind;
+  // 画質の設定へ行くボタンは、下げられる段があるときだけ出す
+  settingsButton.hidden = !lowerImageQualityTier(imageQualitySelect.value);
+  box.hidden = false;
+  reportViewerPerformance('notice', {notice: kind, imageQuality: imageQualitySelect.value});
+}
+function installRenderHealthNotice() {
+  const box = document.querySelector('#render-health-notice');
+  if (!box) return;
+  box.querySelector('[data-render-health-close]')?.addEventListener('click', () => { box.hidden = true; });
+  box.querySelector('[data-render-health-settings]')?.addEventListener('click', () => {
+    // 「表示の調整」を開いて画質の欄へ移るだけ。段は利用者が選ぶ
+    const menu = document.querySelector('#viewer-display-settings');
+    if (menu) menu.open = true;
+    imageQualitySelect.focus();
+    box.hidden = true;
+  });
+}
+installRenderHealthNotice();
+// pywebview の口は後から注入されるので、起動時の描き手の記録は口が届いたときにも送る（1 回だけ）
+let renderHealthDeviceReported = false;
+function reportRenderDevice() {
+  if (renderHealthDeviceReported) return;
+  renderHealthDeviceReported = reportViewerPerformance('device', {
+    renderer: String(graphicsDevice.renderer || ''),
+    vendor: String(graphicsDevice.vendor || ''),
+    software: graphicsDevice.softwareRenderer || '',
+    renderQuality,
+  });
+}
+reportRenderDevice();
+window.addEventListener('pywebviewready', reportRenderDevice);
+if (graphicsDevice.softwareRenderer) renderHealthNotice('software');
+function renderHealthFrame(now) {
+  if (!firstFrameReady) return;
+  renderFpsMonitor.frame(now);
+  const sample = renderFpsMonitor.sample(now);
+  if (!sample || sample.fps === null) return;  // 止まっていた（描いていない）間は記録しない
+  renderHealthLastSample = sample;
+  renderHealthSampleCount += 1;
+  // 記録は最初の 12 回（約 1 分）は毎回、その後は 12 回に 1 回（約 1 分ごと）。知らせの判断は毎回行う
+  const logSample = renderHealthSampleCount <= 12 || renderHealthSampleCount % 12 === 0;
+  if (logSample) reportViewerPerformance('fps', {
+    fps: sample.fps, frames: sample.frames, activeMs: sample.activeMs, low: sample.low,
+    width: renderWidth, height: renderHeight, pixelRatio: renderPixelRatio,
+    pixels: Math.round(renderWidth * renderHeight), renderQuality, imageQuality: imageQualitySelect.value,
+    software: graphicsDevice.softwareRenderer || '',
+  });
+  if (renderFpsMonitor.takeNoticeDue()) {
+    renderHealthNotice(graphicsDevice.softwareRenderer ? 'software' : 'lowFps');
+  }
+}
+
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x090b0e);
 const camera = new THREE.PerspectiveCamera(36, 1, 0.01, 1000);
@@ -1203,6 +1322,9 @@ const plainPaintMenu = installPlainPaintMenu({
     label: document.querySelector(`#plain-paint-${key}-label`),
     select: document.querySelector(`#plain-paint-${key}`),
   }])),
+  // 純正のペイントの入・切（2026-12-13）
+  stockField: {field: document.querySelector('#plain-paint-stock-field'),
+    checkbox: document.querySelector('#plain-paint-stock')},
 });
 function updateQuitViewerButton() {
   let available = false;
@@ -1243,7 +1365,10 @@ function phase(name, message) {
 
 // 止まった理由の文：内部の確かめの文（日本語）は、日本語でないときに英語の前置きを付ける（中身は開発用の値として残す。2026-11-29）
 function localizeViewerFailure(reason) {
-  if (getLanguage() === 'ja' || !/[\u3040-\u30ff\u3400-\u9fff]/.test(reason)) return reason;
+  const japanese = /[\u3040-\u30ff\u3400-\u9fff]/.test(reason);
+  // 日本語の画面で英語だけの内部の失敗の文は、日本語の文に英語の詳しい中身を添えて出す（2026-12-13）
+  if (getLanguage() === 'ja') return japanese ? reason : t('error.internal_check_english', {detail: reason});
+  if (!japanese) return reason;
   return t('error.internal_check', {detail: reason});
 }
 
@@ -1418,6 +1543,8 @@ function createStudioEnvironment(mode = 'studio', sweepDegrees = 0) {
   const referenceEnvironment = mode === 'reference';
   const reflectionBands = mode === 'bands' || mode === 'sweep' || referenceEnvironment;
   const look = sceneLightingLook().environment;
+  // ガレージ（2026-12-13）：原本の立方体がまだ無ければ受け取りを始め、届いたら作り直す（それまでは Xbox風 の部屋）
+  if (homeSoftEnvironment && look.gameGarage) ensureGarageEnvironment();
   studio.background = new THREE.Color(homeSoftEnvironment ? look.background : (referenceEnvironment ? 0x020305 : (reflectionBands ? 0x05070a : 0x11171d)));
   // 照明の色（2026-12-09）。標準と研究用の照明では null で、今までと同じ材質・色で作る
   const tint = lightColorLook();
@@ -1445,7 +1572,13 @@ function createStudioEnvironment(mode = 'studio', sweepDegrees = 0) {
     parent.add(mesh);
   };
 
-  if (homeSoftEnvironment && look.basePanels === false) {
+  if (homeSoftEnvironment && look.gameGarage && garageEnvironmentCube) {
+    // ゲームのガレージの映り込み（2026-12-13）。原本の立方体を内側から見る球に貼り、照明の色を向きで掛けて PMREM に通す
+    studio.remove(room);
+    room.geometry.dispose();
+    for (const material of Array.isArray(room.material) ? room.material : [room.material]) material.dispose();
+    studio.add(garageEnvironmentSphere(look.cubeGain, tint));
+  } else if (homeSoftEnvironment && look.basePanels === false) {
     // 照明の組の面だけで部屋を作る（Xbox のガレージ。標準の照明の板は置かない）
     for (const [width, height, color, gain, position, rotation] of look.walls) {
       const wallColor = new THREE.Color(color).multiplyScalar(gain);
@@ -1526,6 +1659,107 @@ function createStudioEnvironment(mode = 'studio', sweepDegrees = 0) {
   disposeObjectTree(studio);
   scene.environment = studioEnvironmentTarget.texture;
   scene.environmentIntensity = sceneEnvironmentIntensity();
+}
+
+// ---- ゲームのガレージの映り込み（2026-12-13） ----
+// 照明の「ガレージ」を選んだときだけ、サーバー（api/garage-environment）から原本の立方体を BC6H のまま 1 回受け取る。
+// 受け取る形：LO4CUBE の印（8 バイト）・版・一辺・段の数（各 4 バイト）、続いて面（+X・−X・+Y・−Y・+Z・−Z）ごとに
+// 大きい段から順の BC6H（符号なし）の塊。GPU が BPTC を受け取れない・原本が無いときは null のまま（Xbox風 の部屋で描く）。
+const GARAGE_CUBE_MAGIC = [0x4c, 0x4f, 0x34, 0x43, 0x55, 0x42, 0x45, 0x00];
+let garageEnvironmentCube = null;
+let garageEnvironmentRequest = null;
+function loadGarageEnvironmentCube() {
+  if (garageEnvironmentRequest) return garageEnvironmentRequest;
+  const started = performance.now();
+  garageEnvironmentRequest = (async () => {
+    if (!renderer.extensions.has('EXT_texture_compression_bptc')) throw new Error('BPTC is unavailable.');
+    const response = await fetch('./api/garage-environment', {signal: loadAbort.signal});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const buffer = await response.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (bytes.byteLength < 20 || GARAGE_CUBE_MAGIC.some((value, index) => bytes[index] !== value)) {
+      throw new Error('The garage environment header is invalid.');
+    }
+    const header = new DataView(buffer, 8, 12);
+    const size = header.getUint32(4, true);
+    const levels = header.getUint32(8, true);
+    if (header.getUint32(0, true) !== 1 || !size || size > 4096 || !levels || levels > 13) {
+      throw new Error('The garage environment size is invalid.');
+    }
+    let offset = 20;
+    const faces = [];
+    for (let face = 0; face < 6; ++face) {
+      const mipmaps = [];
+      for (let level = 0, side = size; level < levels; ++level, side = Math.max(1, side >> 1)) {
+        const length = Math.max(1, Math.ceil(side / 4)) ** 2 * 16;
+        if (offset + length > bytes.byteLength) throw new Error('The garage environment is truncated.');
+        mipmaps.push({data: bytes.subarray(offset, offset + length), width: side, height: side});
+        offset += length;
+      }
+      faces.push({mipmaps, width: size, height: size, format: THREE.RGB_BPTC_UNSIGNED_Format});
+    }
+    const texture = new THREE.CompressedCubeTexture(faces, THREE.RGB_BPTC_UNSIGNED_Format, THREE.HalfFloatType);
+    texture.colorSpace = THREE.LinearSRGBColorSpace;
+    texture.generateMipmaps = false;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    if (viewerDisposed) {
+      texture.dispose();
+      return null;
+    }
+    garageEnvironmentCube = texture;
+    viewerEvent('garage-environment', '', {size, levels, bytes: bytes.byteLength,
+      ms: Number((performance.now() - started).toFixed(2))});
+    return texture;
+  })().catch(error => {
+    viewerEvent('garage-environment', '', {unavailable: String(error?.message || error)});
+    return null;
+  });
+  return garageEnvironmentRequest;
+}
+// 立方体を内側から見る球。色は原本の値 × cubeGain に、照明の色（天井・壁・床の向きで lightColorSurfaceTint と同じ値）を掛ける
+function garageEnvironmentSphere(gain, tint) {
+  const tintOf = (normalY, positionY) => lightColorSurfaceTint(tint, normalY, positionY) || new THREE.Color(1, 1, 1);
+  const material = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      lo4Cube: {value: garageEnvironmentCube},
+      lo4Gain: {value: gain},
+      lo4Top: {value: tintOf(1, 1)},
+      lo4Side: {value: tintOf(0, 0)},
+      lo4Bottom: {value: tintOf(-1, -1)},
+    },
+    vertexShader: `varying vec3 vLo4Direction;
+void main() {
+  vLo4Direction = normalize(position);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`,
+    fragmentShader: `uniform samplerCube lo4Cube;
+uniform float lo4Gain;
+uniform vec3 lo4Top;
+uniform vec3 lo4Side;
+uniform vec3 lo4Bottom;
+varying vec3 vLo4Direction;
+void main() {
+  vec3 direction = normalize(vLo4Direction);
+  // 立方体の画像の向き（three.js の CubeTexture と同じく x を反転して引く）
+  vec3 color = textureLod(lo4Cube, vec3(-direction.x, direction.yz), 0.0).rgb * lo4Gain;
+  vec3 tint = direction.y > 0.7 ? lo4Top : (direction.y < -0.7 ? lo4Bottom : lo4Side);
+  gl_FragColor = vec4(color * tint, 1.0);
+}`,
+  });
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(20, 64, 32), material);
+  sphere.name = 'lo4fh6-garage-environment';
+  return sphere;
+}
+// ガレージの照明を選んでいて、まだ立方体が無ければ受け取り、届いたら映り込みを作り直す
+function ensureGarageEnvironment() {
+  if (!sceneLightingLook().environment.gameGarage || garageEnvironmentCube || viewerDisposed) return;
+  void loadGarageEnvironmentCube().then(texture => {
+    if (texture && sceneLightingLook().environment.gameGarage && !viewerDisposed) rebuildStudioEnvironment();
+  });
 }
 
 function rebuildStudioEnvironment() {
@@ -3319,10 +3553,12 @@ function setGpuPaintStatus(usedGpu, reason = '') {
   if (!gpuPaintInfo) return;
   gpuPaintStatusState = {usedGpu, reason};
   const active = Boolean(usedGpu);
-  gpuPaintInfo.textContent = active ? t('status.gpu_paint_active') : String(reason || 'GPU-only paint unavailable');
+  gpuPaintInfo.textContent = active ? t('status.gpu_paint_active')
+    : (getLanguage() === 'ja' && !/[\u3040-\u30ff\u3400-\u9fff]/.test(String(reason || ''))
+      ? t('status.gpu_paint_unavailable', {detail: String(reason || '')}) : String(reason || 'GPU-only paint unavailable'));
   gpuPaintInfo.classList.toggle('hidden', active);
   gpuPaintInfo.classList.toggle('warning', !active);
-  gpuPaintInfo.title = active ? '' : String(reason || 'GPU-only paint unavailable');
+  gpuPaintInfo.title = active ? '' : gpuPaintInfo.textContent;
 }
 
 // ペイントのフォルダー・ZIP を窓へドラッグすると、この窓で開く（livery-drop.js。窓の API があるときだけ）
@@ -5272,7 +5508,8 @@ function factoryLiveryStickerRecord(mesh) {
   const sha = String(mesh?.userData?.lo4fh6_original_material_sha256
     || mesh?.geometry?.userData?.lo4fh6_original_material_sha256 || '').toLowerCase();
   const record = /^[0-9a-f]{64}$/.test(sha) ? proof.groups[sha] : null;
-  return record?.surface === 'factory_livery' ? record : null;
+  // 板のファイルの名前だけで板と分かった部品で、色の塗装の塗る場所に結び付く物は板にしない（2026-12-13）
+  return record?.surface === 'factory_livery' && !plateByEntryOnColorSlot(mesh) ? record : null;
 }
 
 // 原本のメッシュの描く組（Bucket の旗。GLB の lo4fh6_original_bucket_bits。参照製品の読み方で 1＝不透明・2＝デカール・
@@ -5372,6 +5609,180 @@ function windowTrimDrawsBodyLivery(mesh) {
   return high - low > 0.001;
 }
 
+// 純正のペイントの地の模様（描画の契約 stock_livery。2026-12-13）。工場出荷色の材質が車種の BaseLivery
+// （シェーダー car_automotive_paint で、BaseColorAlpha_Texture に焼き込みの模様の画像を持つ）の車で、板と同じ条件
+// （デザインの層が 0、記録がメーカー指定）のとき、その材質のスロット（Body・Hood・Mirror・Wing 等）に結び付いた
+// 塗装の部品に、模様の画像を UV の CH1（GLB の TEXCOORD_0。純正の模様の板と同じ）でそのまま貼る（4145 の扉の「123」・
+// フェンダーの輪の形が、扉・フェンダーの UV の範囲とそろう）。利用者のペイントの層は上に重なる。
+// 純正の模様の材質がほかの項目（Stripes・Stripes2・Body_SecondaryColor 等）にある車は、契約の layers に項目ごとの
+// 結び付きと画像が入る（2026-12-15。2574・2871・4090・4147・4197）。layers の無い古い契約は最上段の 1 つだけ。
+function stockLiveryLayers() {
+  const proof = renderContract?.stock_livery;
+  if (proof?.schema !== 'lo4fh6.stock-livery.v1' || proof.visible !== true) return [];
+  const layers = Array.isArray(proof.layers) && proof.layers.length ? proof.layers
+    : [{bindings: proof.bindings, texture: proof.texture}];
+  return layers.filter(layer => /^[0-9a-f]{64}\.png$/.test(String(layer?.texture?.file || ''))
+    && Array.isArray(layer.bindings) && layer.bindings.length);
+}
+// 層の光り方の画像（rmao。R＝粗さ・G＝金属度。2026-12-15。4232 の模様は金属の赤）。色でない画像として読む。
+function stockLiveryRmaoFile(layer) {
+  const file = String(layer?.rmao?.file || '');
+  return /^[0-9a-f]{64}\.png$/.test(file) ? file : '';
+}
+function stockLiveryTextureFiles() {
+  return stockLiveryLayers().flatMap(layer => [String(layer.texture.file), stockLiveryRmaoFile(layer)]).filter(Boolean);
+}
+function stockLiveryRmaoFiles() {
+  return stockLiveryLayers().map(stockLiveryRmaoFile).filter(Boolean);
+}
+// 模様の UV は 0〜1 を超えて繰り返す部品がある（4197 Miata の屋根・ボンネットの花柄は 2.7×3 程度。2026-12-15）。
+// 端で止める（ClampToEdge）と範囲の外が端の色の帯に伸びるので、画像を繰り返しにする。
+function stockLiveryRepeat(texture) {
+  if (texture && (texture.wrapS !== THREE.RepeatWrapping || texture.wrapT !== THREE.RepeatWrapping)) {
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.needsUpdate = true;
+  }
+  return texture;
+}
+// 部品に貼る純正の模様（{texture, rmao, roughnessShift}）。結び付きが層に無ければ null。
+function stockLiveryTextureForMesh(mesh) {
+  const layers = stockLiveryLayers();
+  if (!layers.length) return null;
+  const binding = String(mesh?.userData?.lo4fh6_material_binding_hash || mesh?.userData?.lo4_material_binding_hash
+    || mesh?.geometry?.userData?.lo4fh6_material_binding_hash || '').toUpperCase();
+  const layer = layers.find(item => item.bindings.includes(binding));
+  const texture = layer ? sourceBodyTrimTextures.get(String(layer.texture.file)) || null : null;
+  if (!texture) return null;
+  const rmaoFile = stockLiveryRmaoFile(layer);
+  const rmao = rmaoFile ? sourceBodyTrimTextures.get(rmaoFile) || null : null;
+  const shift = Number(layer.rmao?.roughness_shift);
+  return {texture: stockLiveryRepeat(texture), rmao: stockLiveryRepeat(rmao),
+    roughnessShift: Number.isFinite(shift) ? Math.max(-1, Math.min(1, shift)) : 0};
+}
+// 純正の模様を貼った部品の数（機械の確かめ。2026-12-15）：結び付きごとに、塗装の部品の数と模様を貼った数。
+// 画像があるのに 1 つも貼られない車（結び付きの違い・部品の扱いの違い）を撮影の道具で見つける。
+// detail を真にすると、部品ごとの名前と UV（uv・uv1・uv2・uv3）の範囲も返す（UV の選び方の調べ）。
+window.__lo4fh6StockLiveryAudit = (detail = false) => {
+  const layers = stockLiveryLayers();
+  const rows = {};
+  scene.traverse(object => {
+    if (!object.isMesh) return;
+    const binding = String(object.userData?.lo4fh6_material_binding_hash || object.userData?.lo4_material_binding_hash
+      || object.geometry?.userData?.lo4fh6_material_binding_hash || '').toUpperCase();
+    if (!layers.some(layer => layer.bindings.includes(binding))) return;
+    const row = rows[binding] || (rows[binding] = {meshes: 0, visible: 0, stock: 0, names: []});
+    row.meshes += 1;
+    if (object.visible) row.visible += 1;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    if (detail) {
+      const uvs = {};
+      for (const name of ['uv', 'uv1', 'uv2', 'uv3']) {
+        const attribute = object.geometry?.getAttribute(name);
+        if (!attribute) continue;
+        let low = [Infinity, Infinity], high = [-Infinity, -Infinity];
+        for (let i = 0; i < attribute.count; i += 1) {
+          const u = attribute.getX(i), v = attribute.getY(i);
+          low = [Math.min(low[0], u), Math.min(low[1], v)];
+          high = [Math.max(high[0], u), Math.max(high[1], v)];
+        }
+        uvs[name] = [low, high].map(pair => pair.map(value => Math.round(value * 1000) / 1000));
+      }
+      (row.detail || (row.detail = [])).push({name: String(object.name || ''), count: object.geometry?.getAttribute('position')?.count || 0, uvs});
+    }
+    if (materials.some(material => material?.userData?.lo4StockLivery)) row.stock += 1;
+    // シェーダーに模様の処理が入った数（描いた後に分かる。目印の文が無い材質では入らない）
+    if (materials.some(material => material?.userData?.lo4StockLiveryApplied === true)) row.applied = (row.applied || 0) + 1;
+    if (materials.some(material => material?.userData?.lo4StockLiveryRmaoApplied === true)) row.rmao = (row.rmao || 0) + 1;
+    else if (row.names.length < 8) row.names.push(String(object.name || object.userData?.lo4fh6_source_mesh_name || ''));
+  });
+  return {layers: layers.length, files: stockLiveryTextureFiles(), bindings: rows};
+};
+// 車体の材質（sectionAwarePbrMaterial 等で作った物）に、純正の模様の画像を地の色として重ねる。工場出荷色の金属の層
+// （lo4Factory*。地の色を材質の色へ寄せる）は、模様の色を塗り替えないよう切る。
+// 層に光り方の画像（rmao）があれば、模様の透明度の分だけ粗さ（R＋Roughness_Shift）と金属度（G）をその値に寄せる
+// （4232 Cayman WTA の模様は粗さ 0.22・金属度 0.74 で、ゲームでは金属の赤に見える。地の部分は変えない。2026-12-15）。
+function addStockLiveryToMaterial(material, stock) {
+  const texture = stock.texture;
+  const rmao = stock.rmao || null;
+  const compile = material.onBeforeCompile;
+  const cacheKey = material.customProgramCacheKey;
+  material.onBeforeCompile = (shader, renderer) => {
+    compile?.call(material, shader, renderer);
+    shader.uniforms.lo4StockLiveryMap = {value: texture};
+    shader.uniforms.lo4StockRmaoMap = {value: rmao || texture};
+    shader.uniforms.lo4StockRmaoEnabled = {value: rmao ? 1.0 : 0.0};
+    shader.uniforms.lo4StockRoughnessShift = {value: stock.roughnessShift || 0};
+    if (shader.uniforms.lo4FactoryEnabled) shader.uniforms.lo4FactoryEnabled.value = 0.0;
+    const vertexAnchor = '#include <worldpos_vertex>';
+    const fragmentAnchor = 'lo4HasSelectedSlot = lo4SelectedSlot >= 0.0 ? 1.0 : 0.0;';
+    if (!shader.vertexShader.includes(vertexAnchor) || !shader.fragmentShader.includes(fragmentAnchor)) {
+      material.userData.lo4StockLiveryApplied = false;
+      return;
+    }
+    material.userData.lo4StockLiveryApplied = true;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
+      varying vec2 lo4StockLiveryUv;`).replace(vertexAnchor, `${vertexAnchor}
+      lo4StockLiveryUv = uv;`);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      uniform sampler2D lo4StockLiveryMap;
+      uniform sampler2D lo4StockRmaoMap;
+      uniform float lo4StockRmaoEnabled;
+      uniform float lo4StockRoughnessShift;
+      varying vec2 lo4StockLiveryUv;`).replace(fragmentAnchor, `${fragmentAnchor}
+      vec4 lo4StockLivery = texture2D(lo4StockLiveryMap, lo4StockLiveryUv);
+      diffuseColor.rgb = mix(diffuseColor.rgb, lo4StockLivery.rgb, lo4StockLivery.a);`);
+    // 粗さ・金属度は three.js の材質の値を決める段（lights_physical_fragment）の直前で寄せる
+    const lightsAnchor = '#include <lights_physical_fragment>';
+    material.userData.lo4StockLiveryRmaoApplied = Boolean(rmao) && shader.fragmentShader.includes(lightsAnchor);
+    if (material.userData.lo4StockLiveryRmaoApplied) {
+      shader.fragmentShader = shader.fragmentShader.replace(lightsAnchor, `if (lo4StockRmaoEnabled > 0.5) {
+        vec4 lo4StockRmao = texture2D(lo4StockRmaoMap, lo4StockLiveryUv);
+        float lo4StockMask = clamp(lo4StockLivery.a, 0.0, 1.0) * (1.0 - lo4LiveryCoverage);
+        roughnessFactor = mix(roughnessFactor, clamp(lo4StockRmao.r + lo4StockRoughnessShift, 0.04, 1.0), lo4StockMask);
+        metalnessFactor = mix(metalnessFactor, lo4StockRmao.g, lo4StockMask);
+      }
+      ${lightsAnchor}`);
+    }
+  };
+  material.customProgramCacheKey = () => `${cacheKey ? cacheKey.call(material) : ''}:stock-livery${rmao ? ':rmao' : ''}`;
+  material.userData.lo4StockLivery = true;
+  material.needsUpdate = true;
+  return material;
+}
+
+// 純正の模様の板の描く順（2026-12-15）。原本の板は覆う割合の透明の組（描く組の旗 32）で深さを書き、同じ面に重なる記号は
+// 先に描いた物が残る（4145 FURSTY のフロントガラスの「12」は帯より先の三角形・先の材質で、ゲームでは帯の上に見える）。
+// ページは板を深さを書かない半透明で描くので、同じ結果になるよう、部品の中の三角形の並びを逆にし（先の物を後に描く）、
+// 部品どうしは原本の材質の番号の大きい物から描く。窓の板は窓のガラス（renderOrder 2）より後に描く（ガラスの色が帯に
+// 重なって暗くならないように）。深さは比べないので、角度でちらつかない。
+function stockPlateDrawOrder(mesh) {
+  const geometry = mesh.geometry;
+  if (geometry?.index && geometry.userData?.lo4PlateTrianglesReversed !== true) {
+    const source = geometry.index.array;
+    const reversed = new source.constructor(source.length);
+    const count = source.length / 3;
+    for (let t = 0; t < count; t += 1) {
+      const from = (count - 1 - t) * 3;
+      reversed[t * 3] = source[from];
+      reversed[t * 3 + 1] = source[from + 1];
+      reversed[t * 3 + 2] = source[from + 2];
+    }
+    geometry.setIndex(new THREE.BufferAttribute(reversed, 1));
+    geometry.userData.lo4PlateTrianglesReversed = true;
+  }
+  const matI = Number(mesh.userData?.lo4fh6_original_matI_id ?? mesh.geometry?.userData?.lo4fh6_original_matI_id);
+  const rank = Number.isInteger(matI) && matI >= 0 ? Math.min(matI, 99) : 0;
+  mesh.renderOrder = (isGlassSheetSourceMesh(mesh) ? 3 : 1) + 0.5 - rank * 0.001;
+}
+// 窓の板のファイル（glassFLivery_a.modelbin 等）の部品か。結び付きは車によって Stripes・Stripes2 等と違う
+// （3441 Tacoma は Stripes2）ので、ファイルの名前で見る。同じファイルの黒いガラスの帯（blackGlass）より後に描く。
+function isGlassSheetSourceMesh(mesh) {
+  const source = String(mesh?.userData?.lo4_source_entry || mesh?.geometry?.userData?.lo4_source_entry
+    || mesh?.userData?.lo4fh6_source_entry || '').toLowerCase().replace(/\\/g, '/');
+  return /(^|\/)glass[^/]*livery[^/]*\.modelbin$/.test(source);
+}
+
 // 純正の模様を見せるか：デザインに層が無く、板に結び付く記録がメーカー指定のとき（描画の契約 factory_livery_stickers）。
 // ゲームでは、層のあるデザインでは板の模様は見えない（Car 1477・4212 のサムネイル）。
 function factoryLiveryStickerShown(mesh) {
@@ -5381,6 +5792,19 @@ function factoryLiveryStickerShown(mesh) {
   const binding = String(mesh?.userData?.lo4fh6_material_binding_hash || mesh?.userData?.lo4_material_binding_hash || '')
     .toUpperCase();
   return Array.isArray(proof.selected_bindings) && proof.selected_bindings.includes(binding);
+}
+
+// 板のファイル（*livery*.modelbin）の名前だけで板と分かった部品（材質名に livery・sticker を含まない）で、選ばれた
+// 工場出荷色の項目の材質が色の塗装の塗る場所（契約 factory_livery_stickers.color_slot_bindings）に結び付く物は、
+// ゲームではその色で塗られるので板にしない（2026-12-13。2577 F12tdf の Stripes は黄色）。
+function plateByEntryOnColorSlot(mesh) {
+  const name = meshMaterialNameLower(mesh);
+  if (name.includes('livery') || name.includes('sticker')) return false;
+  const bindings = renderContract?.factory_livery_stickers?.color_slot_bindings;
+  if (!Array.isArray(bindings) || !bindings.length) return false;
+  const binding = String(mesh?.userData?.lo4fh6_material_binding_hash || mesh?.userData?.lo4_material_binding_hash || '')
+    .toUpperCase();
+  return bindings.includes(binding);
 }
 
 // アンテナの部品（ファイルの中の部品の名前に antenna・aerial を含む）。車体の部品のファイルの中にあっても paint に上げない
@@ -6239,15 +6663,15 @@ function saveSceneLighting(name) {
 }
 // 保存する照明の名前（ゲーム風＝standard・Xbox風＝xbox・スタジオ風＝studio）と、選択肢の値の対応（2026-11-28 に
 // スタジオ風を足した。以前はスタジオ風を選んでも保存されず、次に開くとゲーム風に戻っていた）。研究・診断用の照明は保存しない。
-const SAVED_LIGHTING_CHOICES = Object.freeze({standard: 'home_soft', xbox: 'xbox', studio: 'studio'});
+const SAVED_LIGHTING_CHOICES = Object.freeze({standard: 'home_soft', xbox: 'xbox', studio: 'studio', garage: 'garage'});
 function savedLightingName(choice) {
   return Object.keys(SAVED_LIGHTING_CHOICES).find(name => SAVED_LIGHTING_CHOICES[name] === choice) || null;
 }
 function applySavedSceneLighting(name) {
   const choice = SAVED_LIGHTING_CHOICES[name];
   if (!choice || choice === environmentChoice() || environmentMode !== 'home_soft') return;
-  environmentMode = choice === 'xbox' ? 'home_soft' : choice;
-  sceneLighting = choice === 'xbox' ? 'xbox' : 'standard';
+  environmentMode = SCENE_LIGHTING_CHOICES.includes(choice) ? 'home_soft' : choice;
+  sceneLighting = SCENE_LIGHTING_CHOICES.includes(choice) ? choice : 'standard';
   if (!reflectionStrengthExplicit) {
     reflectionStrength = defaultReflectionStrengthForEnvironment(environmentMode);
     applyReflectionStrength();
@@ -7598,7 +8022,8 @@ async function preloadSourceBodyTrimTextures() {
   // カーボンの織り目の法線（carbon_weave.normal。2026-11-27）も同じ
   // 部品の光り方の画像（part_rmao.texture。2026-11-29）も色でない画像として読む
   const normals = new Set(Object.values(groups).flatMap(record => [String(record?.normal_texture?.file || ''),
-    String(record?.carbon_weave?.normal?.file || ''), String(record?.part_rmao?.texture?.file || '')]).filter(Boolean));
+    String(record?.carbon_weave?.normal?.file || ''), String(record?.part_rmao?.texture?.file || '')])
+    .concat(stockLiveryRmaoFiles()).filter(Boolean));
   // BC のまま受け取る部品の材質の画像（file が「名前.swatch」。記録の swatch から GPU で作る。2026-11-23）
   const swatches = new Map();
   for (const record of Object.values(groups)) {
@@ -7611,7 +8036,7 @@ async function preloadSourceBodyTrimTextures() {
   const files = [...new Set(Object.values(groups).flatMap(record => [record?.texture?.file,
     record?.carbon_weave?.mask?.file, record?.carbon_weave?.normal?.file, record?.alpha_texture?.file,
     record?.normal_texture?.file,
-    record?.emission_texture?.file, record?.part_rmao?.texture?.file])
+    record?.emission_texture?.file, record?.part_rmao?.texture?.file]).concat(stockLiveryTextureFiles())
     .filter(file => /^[0-9a-f]{64}\.(png|bc7|label|swatch)$/.test(String(file || '')) && !sourceBodyTrimTextures.has(file)))];
   // 仕上げの模様・光り方・凹凸の画像も同時に読む（2026-11-29）
   const finishLoad = preloadFinishTextures();
@@ -11699,13 +12124,16 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
       ? sectionAwareMaterial
       : bodyMaterialFactory;
   const liveryMaterial = (kind, allowedSides, projectionSides, directUv, wheelArchProfile = null, sourceFinish = null,
-    windowGlassOriginal = null) => {
+    windowGlassOriginal = null, stockLivery = null) => {
     const wheelArchKey = kind === 'body' ? String(wheelArchProfile?.key || 'default') : 'none';
     const finishKey = sourceFinish ? ':original-finish:' + sourceFinish.originalMaterialBindingHash : '';
     // 窓の原本の色（windowGlassOriginalForMesh。2026-12-06）は窓の材質ごとに分ける
     const windowKey = kind === 'glass' && windowGlassOriginal
       ? `:window:${windowGlassOriginal.glass_rgba_hex}:${windowGlassOriginal.player_color_switch}` : '';
-    const key = `${variantMode}:${kind}:${allowedSides}:${projectionSides}:${directUv ? 1 : 0}:${glassMode}:${wheelArchKey}${finishKey}${windowKey}`;
+    // 純正の模様を貼る部品の材質は分ける（2026-12-13）。項目ごとに画像が違うので、画像ごとにも分ける（2026-12-15）
+    const stockKey = kind === 'body' && stockLivery?.texture
+      ? `:stock-livery:${stockLivery.texture.uuid}:${stockLivery.rmao?.uuid || ''}:${stockLivery.roughnessShift}` : '';
+    const key = `${variantMode}:${kind}:${allowedSides}:${projectionSides}:${directUv ? 1 : 0}:${glassMode}:${wheelArchKey}${finishKey}${windowKey}${stockKey}`;
     if (!materialCache.has(key)) {
       const materialFactory = kind === 'glass' ? glassMaterialFactory : bodyMaterialFactory;
       // Base Paintの色は診断用材質応答モードから独立している。
@@ -11750,6 +12178,7 @@ function buildVariantRoot(sourceModel, projectionBounds, paintTexture, masks, va
         };
       }
       if (kind === 'body') applyWheelArchSuppressionProfileToMaterial(material, wheelArchProfile || wheelArchSuppressionProfileForMesh(null));
+      if (stockKey) addStockLiveryToMaterial(material, stockLivery);
       // 未承認Facing候補を実行時切替にせず、受入済みの通常DoubleSideを維持。
       if (kind === 'glass') material.side = THREE.DoubleSide;
       if (kind === 'glass' && material?.userData) {
@@ -12017,7 +12446,9 @@ ${shader.fragmentShader.replace(chunk,
         meshProjectionSides(child),
         directUv,
         wheelArchProfile,
-        groupFinish
+        groupFinish,
+        null,
+        stockLiveryTextureForMesh(child)
       );
       }
       child.userData.lo4_wheel_arch_suppression_profile = wheelArchProfile.key;
@@ -12056,6 +12487,8 @@ ${shader.fragmentShader.replace(chunk,
           color: 0xffffff,
           map: sourceBodyTrimTextureView({hex: key, texture, channel, repeat: record.texture.repeat}),
           transparent: true,
+          // 板どうしは深さを比べず、描く順で重ねる（stockPlateDrawOrder）。深さを書くと、同じ面の三角形どうしが
+          // 角度によって入れ替わり、ちらつく（4145 の「12」と帯。2026-12-15）。
           depthWrite: false,
           alphaTest: 0.02,
           roughness: 0.3,
@@ -12068,7 +12501,7 @@ ${shader.fragmentShader.replace(chunk,
         })));
       }
       child.material = neutralMaterials.get(key);
-      child.renderOrder = 1;
+      stockPlateDrawOrder(child);
       child.castShadow = false;
     } else {
       // 実ゲームのCB4/CB11実値がないため、明示研究起動時の模擬値でのみ
@@ -14495,7 +14928,9 @@ async function loadPackage() {
       timings.initialVariantCount = variantRoots.size;
     }
     const {meshCount, paintCount, glassCount, wheelCount} = (stagedBuild ? stagedBuild.counts : variantCounts).get('physical');
-    if (!meshCount || !paintCount) {
+    // 貼れる面が 0 の車（交通の車）は、塗装の部品が無くても車体の形だけで出す（2026-12-13）
+    const noPaintSurfaces = Array.isArray(renderContract?.sections) && renderContract.sections.length === 0;
+    if (!meshCount || (!paintCount && !noPaintSurfaces)) {
       throw new Error('The local car conversion did not preserve FH6 livery-bearing paint geometry.');
     }
     timings.sceneBuildMs = Math.round(performance.now() - sceneBuildStart);
@@ -14933,8 +15368,8 @@ function changeEnvironmentMode() {
   markDisplayPresetCustom();
   const choice = environmentModeSelect.value;
   // Xbox は home_soft の場面で照明の組だけを変える（上の「場面の照明の組」）
-  environmentMode = choice === 'xbox' ? 'home_soft' : choice;
-  sceneLighting = choice === 'xbox' ? 'xbox' : 'standard';
+  environmentMode = SCENE_LIGHTING_CHOICES.includes(choice) ? 'home_soft' : choice;
+  sceneLighting = SCENE_LIGHTING_CHOICES.includes(choice) ? choice : 'standard';
   if (!reflectionStrengthExplicit) {
     reflectionStrength = defaultReflectionStrengthForEnvironment(environmentMode);
     applyReflectionStrength();
@@ -15512,6 +15947,7 @@ function renderFrame(timestamp) {
   if (lastFrameAt && timestamp - lastFrameAt < 15) { requestRender(); return; }
   const delta = lastFrameAt ? Math.min((timestamp - lastFrameAt) / 1000, .1) : 1 / 60;
   lastFrameAt = timestamp;
+  renderHealthFrame(timestamp);
   const frameStart = performance.now();
   // 画像の保存は本来の大きさで描く（大きさを変えている途中でも、ここで作り直す）
   if (interactiveResizeActive && rmCaptureFormat) endInteractiveResize();
@@ -16029,6 +16465,9 @@ function disposeViewer(releaseContext = true) {
       studioEnvironmentTarget.dispose();
       studioEnvironmentTarget = null;
     }
+    // ゲームのガレージの映り込みの立方体（2026-12-13）
+    garageEnvironmentCube?.dispose();
+    garageEnvironmentCube = null;
     disposeCompareTargets();
     disposePresentationTargets();
     compareCompositeScene = null;
@@ -16110,6 +16549,7 @@ function viewerDiagnostics() {
     device: {
       ...graphicsDevice,
       pixelRatio: renderPixelRatio,
+      fpsSample: renderHealthLastSample,
       anisotropy: qualityProfile().anisotropy,
     },
     quality: {

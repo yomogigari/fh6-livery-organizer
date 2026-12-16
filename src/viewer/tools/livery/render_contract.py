@@ -70,7 +70,14 @@ RENDER_CONTRACT_FORMAT = "lo4fh6_section_render_contract_v3"
 # 64: メーカー指定色の記録に結び付いた carPaint の仲間（carpaint_secondary 等）の部品も、その塗る場所の工場出荷色の項目で
 #     補う（部品ごとの仕上げ source_paint_binding_diagnostics の carpaint_groups。2026-12-10。fix/factory-secondary-20261210）。
 #     古い目録では 2 色目の部品が車体の色のままなので、作り直す。並行の担当と番号がぶつかったら、まとめで上げ直す。
-RENDER_CONTRACT_REVISION = 64
+# 65: 純正のペイントの地の模様（stock_livery：工場出荷色の BaseLivery の焼き込みの画像と、貼る塗る場所の結び付き）を
+#     足し、ペイント無しで純正のペイントを外せるようにした（2026-12-13。feature/stock-livery-20261213）。
+# 66: 純正の模様の材質がほかの項目（Stripes・Stripes2・Body_SecondaryColor 等）にある車の層（stock_livery.layers）を足し、
+#     地の塗装の材質の読み取り（runtime_material）が車の ZIP の中だけにある材質も読めるようにした（2026-12-15。
+#     fix/stock-livery-rest-20261215）。古い目録では層が無く、地の塗装の材質の値も古いので、作り直す。
+# 67: stock_livery の層に、画像の繰り返し（texture.wrap）と光り方の画像（rmao：R＝粗さ・G＝金属度と Roughness_Shift）を
+#     足した（2026-12-15。fix/stock-livery-rest-20261215。66 で作った確かめの目録も作り直す）。
+RENDER_CONTRACT_REVISION = 67
 MASK_PAGE_COUNT = 3
 MASK_CHANNELS = 4
 PROJECTION_MASK_CACHE_FORMAT = "lo4fh6_projection_mask_cache_v2"
@@ -1005,11 +1012,11 @@ def _compute_car_atlas_base(
         if progress:
             progress(f"Preparing GPU {section.lower()} projection")
 
-    if not tiles:
-        raise LiveryRenderContractError("No original vehicle mask sections for GPU livery")
+    # 交通の車（*_Traffic_*.zip）は Masks.xml の面がすべて valid="false" で覆いの画像も無い。
+    # ゲームでもペイントを貼れない車なので、エラーにせず「貼る面が 0」として車体だけを出す。
     atlas_width = max(
         PAINT_ATLAS_WIDTH * scale,
-        max(item["size"][0] + PAINT_PADDING * 2 for item in tiles),
+        max((item["size"][0] + PAINT_PADDING * 2 for item in tiles), default=0),
     )
     paint_size, placements = _pack_paint_layout_only(tiles, width=atlas_width)
 

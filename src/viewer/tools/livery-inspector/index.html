@@ -61,7 +61,7 @@
   </script>
 </head>
 <body>
-  <main id="viewport" aria-label="Interactive full livery inspection view">
+  <main id="viewport" data-i18n-aria-label="a11y.interactive_full_livery_inspection_view" aria-label="ペイントを 3D で見る画面">
     <canvas id="canvas"></canvas>
     <!-- 開く部品の暗転（2026-12-08）。ゲームのガレージが画面を暗転させて切り替える部品（記録の open_action が fade）で、描画面の上を
          黒くする。描く物は変えない（撮影の画像には写らない） -->
@@ -93,8 +93,8 @@
       <div class="viewer-tools">
         <!-- よく使う物（表示をリセット・自動回転・画像の保存）は常に表示し、ほかは折りたたむ（最初は閉じる。開くのは 1 つだけ）。
              車体の形を変える物（ボディキット・部品・ホイール）は単独の折りたたみにする（2026-11-21 整理）。既存の要素の名前は変えない。 -->
-        <div class="hud hud-right" role="toolbar" aria-label="Inspection controls">
-          <button id="rotate" type="button" title="Toggle slow automatic rotation" aria-pressed="false" data-i18n="toolbar.rotate">自動回転</button>
+        <div class="hud hud-right" role="toolbar" data-i18n-aria-label="a11y.inspection_controls" aria-label="表示の操作">
+          <button id="rotate" type="button" data-i18n-title="a11y.toggle_slow_automatic_rotation" title="ゆっくり自動で回す・止める" aria-pressed="false" data-i18n="toolbar.rotate">自動回転</button>
           <!-- ライトの入・切（2026-11-23）。点いている灯（前照灯・尾灯）の発光だけを変える。初めは入 -->
           <button id="lights" type="button" title="点いている灯（前照灯・尾灯）の光を入・切します" aria-pressed="true" data-i18n="toolbar.lights" data-i18n-title="toolbar.lights_title">ライト</button>
           <span class="viewer-save-group" role="group" aria-label="画像の保存" data-i18n-aria-label="toolbar.save_images">
@@ -112,13 +112,13 @@
             <!-- 2 列（2026-12-08）：左＝ボディキットと部品の選択、右＝開け閉めと車体をひっくり返す。狭い窓では 1 列（viewer.css） -->
             <div class="viewer-menu-body viewer-menu-fields body-parts-menu">
               <div class="body-parts-column body-parts-choices">
-              <label id="body-kit-control" class="setting-control hidden" title="Switch among body-kit variants available in the local FH6 vehicle Manifest.">
+              <label id="body-kit-control" class="setting-control hidden" data-i18n-title="a11y.switch_among_body_kit_variants_available_in_the_" title="この車のボディキットを切り替えます（FH6 の車の Manifest にある物）">
                 <span data-i18n="toolbar.body_kit">ボディキット</span>
-                <select id="body-kit" aria-label="Body kit"></select>
+                <select id="body-kit" data-i18n-aria-label="a11y.body_kit" aria-label="ボディキット"></select>
               </label>
-              <span id="part-option-controls" class="part-option-controls hidden" aria-label="Car part options"></span>
+              <span id="part-option-controls" class="part-option-controls hidden" data-i18n-aria-label="a11y.car_part_options" aria-label="車の部品の選択"></span>
               <!-- ホイールの大きさ（前後のリムの径・タイヤの幅。2026-12-06）。選べる値は GameDB の表から。選び直すと準備し直す -->
-              <span id="wheel-size-controls" class="part-option-controls hidden" aria-label="Wheel sizes"></span>
+              <span id="wheel-size-controls" class="part-option-controls hidden" data-i18n-aria-label="a11y.wheel_sizes" aria-label="ホイールの大きさ"></span>
               <p id="wheel-size-note" class="viewer-menu-note hidden" role="status"></p>
               <!-- 選べる物が無い車（2026-12-01）：ボディキットも部品も無いと中が空になり、壊れて見えたので知らせを出す -->
               <p id="body-parts-empty" class="viewer-menu-note" role="status" data-i18n="toolbar.body_parts_loading">車両を読み込んだ後に選べます。</p>
@@ -158,9 +158,9 @@
                   <option value="ultra" data-i18n="image_quality.ultra">ウルトラ</option>
                 </select>
               </label>
-              <label class="setting-control" title="Auto-rotate speed">
+              <label class="setting-control" data-i18n-title="a11y.auto_rotate_speed" title="自動回転の速さ">
                 <span data-i18n="toolbar.rotate_speed">自動回転の速さ</span>
-                <select id="rotate-speed" aria-label="Auto-rotate speed">
+                <select id="rotate-speed" data-i18n-aria-label="a11y.auto_rotate_speed" aria-label="自動回転の速さ">
                   <option value="1" data-i18n="rotate_speed.x1">遅い</option>
                   <option value="1.5" data-i18n="rotate_speed.x1_5">やや遅い</option>
                   <option value="2" data-i18n="rotate_speed.x2">標準</option>
@@ -168,7 +168,7 @@
                   <option value="3" data-i18n="rotate_speed.x3">速い</option>
                 </select>
               </label>
-              <label class="setting-control" title="Viewer language">
+              <label class="setting-control" data-i18n-title="a11y.viewer_language" title="Viewer の言語">
                 <span data-i18n="toolbar.language">言語</span>
                 <select id="language" aria-label="Language">
                   <option value="ja" data-i18n="language.ja">日本語</option>
@@ -185,12 +185,14 @@
           <details id="viewer-lighting-settings" class="viewer-menu">
             <summary data-i18n="toolbar.lighting">照明</summary>
             <div class="viewer-menu-body viewer-menu-fields">
-              <label class="setting-control" title="Game style: the default garage look. Xbox style: lighting tuned to the Xbox garage photos. Studio style: neutral soft lighting.">
+              <label class="setting-control" data-i18n-title="a11y.lighting_environment_title" title="ゲーム風：ふだんのガレージの見え方。Xbox風：Xbox のガレージの写真に合わせた照明。ガレージ：ゲームのガレージの映り込み（環境マップ）を使う。スタジオ風：偏りの無いやわらかい照明">
                 <span data-i18n="toolbar.lighting">照明</span>
-                <select id="environment-mode" aria-label="Lighting environment">
+                <select id="environment-mode" data-i18n-aria-label="a11y.lighting_environment" aria-label="照明">
                   <option value="home_soft" data-i18n="lighting.home_soft">ゲーム風</option>
                   <!-- Xbox（2026-11-28）：Horizon Home ソフトの場面で、照明だけを Xbox のガレージの写真に近づける -->
                   <option value="xbox" data-i18n="lighting.xbox">Xbox風</option>
+                  <!-- ガレージ（2026-12-13）：光は Xbox風 のまま、映り込みにゲームの原本のガレージの環境マップを使う -->
+                  <option value="garage" data-i18n="lighting.garage">ガレージ（ゲームの映り込み）</option>
                   <option value="studio" data-i18n="lighting.studio">スタジオ風</option>
                   <option value="bands" class="lo4fh6-research-only hidden" data-i18n="lighting.bands">反射帯</option>
                   <option value="sweep" class="lo4fh6-research-only hidden" data-i18n="lighting.sweep">反射スイープ</option>
@@ -200,7 +202,7 @@
               <!-- 照明の色（2026-12-09）。照明の組の上に、場面の光の色合い（標準・朝・昼・夕方・夕暮れ・薄明・夜）を重ねる。設定 viewer_light_color に覚える。既定は標準 -->
               <label class="setting-control" data-i18n-title="lighting.light_color_title" title="場面の光の色合いを替えます。標準は今までの色です">
                 <span data-i18n="lighting.light_color">照明の色</span>
-                <select id="light-color" aria-label="Light color">
+                <select id="light-color" data-i18n-aria-label="a11y.light_color" aria-label="照明の色">
                   <option value="standard" data-i18n="lighting.light_color_standard">標準</option>
                   <option value="morning" data-i18n="lighting.light_color_morning">朝</option>
                   <option value="day" data-i18n="lighting.light_color_day">昼</option>
@@ -219,14 +221,14 @@
               <label class="wheel-toggle" data-i18n-title="lighting.garage_walls_title" title="Xbox風 の照明で、車に映っているガレージの壁と天井を周りに表示します">
                 <input id="garage-walls" type="checkbox"> <span data-i18n="lighting.garage_walls">ガレージの壁を表示</span>
               </label>
-              <div class="lo4fh6-research-only hidden viewer-menu-fields"><label id="reflection-angle-control" class="setting-control hidden" title="Rotate the reflection diagnostic rig around the car. This changes only the procedural reflection environment.">
+              <div class="lo4fh6-research-only hidden viewer-menu-fields"><label id="reflection-angle-control" class="setting-control hidden" data-i18n-title="a11y.rotate_the_reflection_diagnostic_rig_around_the_" title="映り込みを確かめる照明を車の周りで回します（映り込みの環境だけが変わります）">
                 <span data-i18n="toolbar.sweep">反射角度</span>
-                <input id="reflection-angle" type="range" min="-90" max="90" step="5" value="0" aria-label="Reflection sweep angle">
+                <input id="reflection-angle" type="range" min="-90" max="90" step="5" value="0" data-i18n-aria-label="a11y.reflection_sweep_angle" aria-label="反射角度">
                 <output id="reflection-angle-output" for="reflection-angle">0°</output>
               </label>
-              <label id="reflection-strength-control" class="setting-control hidden" title="Scale environment-map reflection intensity without changing livery placement or base-paint routing.">
+              <label id="reflection-strength-control" class="setting-control hidden" data-i18n-title="a11y.scale_environment_map_reflection_intensity_witho" title="映り込みの強さを変えます（ペイントの位置や地の塗装は変わりません）">
                 <span data-i18n="toolbar.reflection_strength">反射強度</span>
-                <input id="reflection-strength" type="range" min="0.5" max="2.5" step="0.05" value="1" aria-label="Reflection intensity multiplier">
+                <input id="reflection-strength" type="range" min="0.5" max="2.5" step="0.05" value="1" data-i18n-aria-label="a11y.reflection_intensity_multiplier" aria-label="反射強度">
                 <output id="reflection-strength-output" for="reflection-strength">1.00×</output>
               </label></div>
             </div>
@@ -248,6 +250,9 @@
                 <select id="plain-paint-wheel" aria-labelledby="plain-paint-wheel-label"></select></label>
               <label class="setting-control hidden" id="plain-paint-caliper-field"><span id="plain-paint-caliper-label">ブレーキ</span>
                 <select id="plain-paint-caliper" aria-labelledby="plain-paint-caliper-label"></select></label>
+              <!-- 純正のペイント（2026-12-13）。最初から純正のペイントが付いている車で、工場出荷色の仕上げのときだけ出す -->
+              <label class="setting-control hidden" id="plain-paint-stock-field"><span data-i18n="plain_paint.stock_livery">純正のペイント</span>
+                <input type="checkbox" id="plain-paint-stock" data-i18n-aria-label="plain_paint.stock_livery" aria-label="純正のペイント"></label>
               <p id="plain-paint-note" class="viewer-menu-note" role="status"></p>
             </div>
           </details>
@@ -258,7 +263,7 @@
               <label><input type="checkbox" id="demo-hide-source"> <span data-i18n="demo.hide_source">Livery_* を隠す</span></label>
               <label><input type="checkbox" id="demo-mosaic-body"> <span data-i18n="demo.mosaic_body">車体をモザイク</span></label>
               <label class="demo-mosaic-strength"><span data-i18n="demo.strength">モザイク強度</span>
-                <select id="demo-mosaic-strength" aria-label="Demo mosaic strength">
+                <select id="demo-mosaic-strength" data-i18n-aria-label="a11y.demo_mosaic_strength" aria-label="デモ用のモザイクの強さ">
                   <option value="12" data-i18n="demo.weak">弱</option>
                   <option value="24" data-i18n="demo.medium" selected>中</option>
                   <option value="40" data-i18n="demo.strong">強</option>
@@ -271,9 +276,9 @@
           <details id="lo4fh6-research-controls" class="lo4fh6-research-controls viewer-menu lo4fh6-research-only hidden">
             <summary data-i18n="toolbar.advanced">研究・診断用</summary>
             <div class="lo4fh6-research-fields viewer-menu-body">
-              <label class="setting-control" title="Adjust the final post-AA resolve strength without changing livery placement or material routing.">
+              <label class="setting-control" data-i18n-title="a11y.adjust_the_final_post_aa_resolve_strength_withou" title="仕上げのアンチエイリアスの強さを変えます（ペイントの位置や材質は変わりません）">
                 <span data-i18n="toolbar.aa_mode">輪郭補正</span>
-                <select id="aa-mode" aria-label="Post-AA strength">
+                <select id="aa-mode" data-i18n-aria-label="a11y.post_aa_strength" aria-label="アンチエイリアスの強さ">
                   <option value="off" data-i18n="aa_mode.off">オフ</option>
                   <option value="soft" data-i18n="aa_mode.soft">弱め</option>
                   <option value="standard" data-i18n="aa_mode.standard">標準</option>
@@ -281,9 +286,9 @@
                   <option value="very_strong" data-i18n="aa_mode.very_strong">かなり強め</option>
                 </select>
               </label>
-              <label class="setting-control" title="Compare the authored livery with three shading levels: pure diagnostic placement, a softer lit material, and the clearcoat material research shader.">
+              <label class="setting-control" data-i18n-title="a11y.compare_the_authored_livery_with_three_shading_l" title="ペイントを 3 つの描き方で比べます（位置の確かめ用・やわらかい照明の材質・クリアコートの研究用の材質）">
                 <span data-i18n="toolbar.material">材質</span>
-                <select id="material-mode" aria-label="Material mode">
+                <select id="material-mode" data-i18n-aria-label="a11y.material_mode" aria-label="材質の描き方">
                   <option value="physical" data-i18n="material.physical">クリアコート</option>
                   <option value="asset_routing" data-i18n="material.asset_routing">実ゲーム材質経路（実験）</option>
                   <option value="asset_routing_r175_baseline" data-i18n="material.asset_routing_r175_baseline">比較基準：r175 材質応答</option>
@@ -308,9 +313,9 @@
                   <option value="decal_luma" data-i18n="material.decal_luma">リバリー輝度</option>
                 </select>
               </label>
-              <label class="setting-control" title="Compare Physical clearcoat and Lit basic without reloading the viewer. The comparison always keeps the same camera and livery state.">
+              <label class="setting-control" data-i18n-title="a11y.compare_physical_clearcoat_and_lit_basic_without" title="クリアコートの材質と簡易な材質を、読み直さずに比べます（カメラとペイントはそのまま）">
                 <span data-i18n="toolbar.compare">比較</span>
-                <select id="compare-mode" aria-label="Comparison mode">
+                <select id="compare-mode" data-i18n-aria-label="a11y.comparison_mode" aria-label="比べ方">
                   <option value="off" data-i18n="compare.off">オフ</option>
                   <option value="split" data-i18n="compare.split">A/B分割</option>
                   <option value="difference" data-i18n="compare.difference">差分</option>
@@ -318,25 +323,25 @@
                   <option value="flicker" data-i18n="compare.flicker">交互表示</option>
                 </select>
               </label>
-              <label id="compare-split-control" class="setting-control hidden" title="Move the split between the current Material on the left and the comparison material on the right.">
+              <label id="compare-split-control" class="setting-control hidden" data-i18n-title="a11y.move_the_split_between_the_current_material_on_t" title="左の今の材質と右の比べる材質の境目を動かします">
                 <span data-i18n="toolbar.split">分割位置</span>
-                <input id="compare-split" type="range" min="10" max="90" step="1" value="50" aria-label="Comparison split position">
+                <input id="compare-split" type="range" min="10" max="90" step="1" value="50" data-i18n-aria-label="a11y.comparison_split_position" aria-label="比べる境目の位置">
                 <output id="compare-split-output" for="compare-split">50%</output>
               </label>
-              <label id="difference-gain-control" class="setting-control hidden" title="Amplify the RGB difference for diagnosis. Raw Difference keeps the measured RGB difference; Difference heatmap adds a perceptual color visualization while preserving the raw difference calculation.">
+              <label id="difference-gain-control" class="setting-control hidden" data-i18n-title="a11y.amplify_the_rgb_difference_for_diagnosis_raw_dif" title="確かめのために色の差を強めます（差そのまま・差の色分け）">
                 <span data-i18n="toolbar.gain">差分倍率</span>
-                <input id="difference-gain" type="range" min="1" max="12" step="0.5" value="6" aria-label="Difference gain">
+                <input id="difference-gain" type="range" min="1" max="12" step="0.5" value="6" data-i18n-aria-label="a11y.difference_gain" aria-label="差の強め">
                 <output id="difference-gain-output" for="difference-gain">6×</output>
               </label>
-              <label class="setting-control" title="Override only the window/glass treatment so body placement and glass projection can be compared separately.">
+              <label class="setting-control" data-i18n-title="a11y.override_only_the_window_glass_treatment_so_body" title="窓ガラスの描き方だけを替えて、車体と窓のペイントを別々に比べます">
                 <span data-i18n="toolbar.glass">ガラス</span>
-                <select id="glass-mode" aria-label="Glass mode">
+                <select id="glass-mode" data-i18n-aria-label="a11y.glass_mode" aria-label="窓ガラスの描き方">
                   <option value="game" data-i18n="glass.game">ゲーム風</option>
                   <option value="flat" data-i18n="glass.flat">簡易着色</option>
                   <option value="off" data-i18n="glass.off">リバリーなし</option>
                 </select>
               </label>
-              <label class="wheel-toggle" title="Show wheels, tires and brakes."><input id="wheels" type="checkbox" checked> <span data-i18n="toolbar.wheels">タイヤ・ホイール</span></label>
+              <label class="wheel-toggle" data-i18n-title="a11y.show_wheels_tires_and_brakes" title="ホイール・タイヤ・ブレーキを表示します"><input id="wheels" type="checkbox" checked> <span data-i18n="toolbar.wheels">タイヤ・ホイール</span></label>
               <div class="diagnostic-controls" role="group" aria-label="Diagnostics" data-i18n-aria-label="toolbar.diagnostics">
                 <span class="viewer-menu-heading" data-i18n="toolbar.diagnostics">診断</span>
                 <label class="wheel-toggle" data-i18n-title="toolbar.recover_shader_error_help">
@@ -381,6 +386,15 @@
       </span>
     </div>
     <div id="status" class="status" role="status" data-i18n="status.preparing_renderer">ローカル3Dビューアを準備中…</div>
+    <!-- 描画の調子の知らせ（2026-12-13。viewer.js の renderHealthNotice）。GPU で描けていないとき・低い FPS が続いたときに
+         1 回だけ出す。品質は変えず、画質の欄へ行くボタンだけを置く -->
+    <div id="render-health-notice" class="render-health-notice" role="status" hidden>
+      <span data-render-health-text></span>
+      <span class="render-health-actions">
+        <button type="button" data-render-health-settings data-i18n="render_health.open_settings">画質の設定を開く</button>
+        <button type="button" data-render-health-close data-i18n="render_health.close">閉じる</button>
+      </span>
+    </div>
     <div class="hint" data-i18n="hint.controls">ドラッグ: 回転 · ホイール: 拡大縮小 · 右ドラッグ: 平行移動</div>
   </main>
   <script>

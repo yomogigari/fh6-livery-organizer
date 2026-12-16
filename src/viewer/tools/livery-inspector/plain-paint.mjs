@@ -5,6 +5,7 @@
 // 仕上げの名前はゲームの言葉（目録の finishes の ja・en）。「工場出荷色の仕上げ」（factory）は工場出荷色を選んだときだけ選べる。
 // 2 色目（ボディ 2）・リム・ブレーキの色も選べる（2026-12-09。目録の parts・part_rows・part_colors。欄の名前はゲームの言葉）。
 // 既定の auto は、2 色目はボディに合わせる（工場出荷色の仕上げなら工場出荷色どおり）、リム・ブレーキは工場出荷のまま。
+// 最初から純正のペイントが付いている車は、工場出荷色の仕上げのとき「純正のペイント」の入・切も選べる（2026-12-13）。
 
 export const FACTORY_FINISH = 'factory';
 // 元のペイント（ペイント付きで開いた車の、切り替える前のペイント）。色・仕上げとも同じ鍵。
@@ -82,7 +83,17 @@ export function plainPaintChoices(info, language, t) {
       label: String((language === 'en' ? row.en : row.ja) || row.en || row.ja || row.key),
     })),
     parts: plainPaintPartChoices(info, language, t),
+    stock: plainPaintStockChoice(info),
   };
+}
+
+// 純正のペイントの入・切（2026-12-13）。最初から純正のペイントが付いている車（目録の stock_livery_available）で、
+// 工場出荷色の仕上げのときだけ選べる（ほかの仕上げではゲームでも純正のペイントは出ない）。null なら欄を出さない。
+export const STOCK_ON = 'on';
+export const STOCK_OFF = 'off';
+export function plainPaintStockChoice(info) {
+  if (info?.stock_livery_available !== true || info.finish !== FACTORY_FINISH) return null;
+  return info.stock_livery === STOCK_OFF ? STOCK_OFF : STOCK_ON;
 }
 
 function fillSelect(select, rows, value) {
@@ -102,7 +113,7 @@ function fillSelect(select, rows, value) {
 // partFields は 2 色目・リム・ブレーキの欄（鍵 → {field: 欄の入れ物, label: 名前の要素, select: 選ぶ要素}）。
 // beforeChange は開き直しを頼む直前に呼ぶ（視点を読み直しの控えに残す。2026-12-09）。
 export function installPlainPaintMenu({panel, colorSelect, finishSelect, swatch, note, t, getLanguage,
-  onStatus = () => {}, hidden = false, partFields = {}, beforeChange = () => {}}) {
+  onStatus = () => {}, hidden = false, partFields = {}, beforeChange = () => {}, stockField = null}) {
   let info = null;
   let busy = false;
   const api = () => {
@@ -143,6 +154,12 @@ export function installPlainPaintMenu({panel, colorSelect, finishSelect, swatch,
       // 元のペイントのときは選べない（先に色を選ぶ）
       field.select.disabled = busy || !available || choices.color === ORIGINAL;
     }
+    // 純正のペイントの入・切（2026-12-13）
+    if (stockField?.checkbox) {
+      stockField.field?.classList.toggle('hidden', choices.stock === null);
+      stockField.checkbox.checked = choices.stock !== STOCK_OFF;
+      stockField.checkbox.disabled = busy || !available || choices.stock === null;
+    }
     note.textContent = !available ? t('plain_paint.unavailable')
       : t(choices.color === ORIGINAL ? 'plain_paint.note_original' : 'plain_paint.note');
   };
@@ -155,7 +172,11 @@ export function installPlainPaintMenu({panel, colorSelect, finishSelect, swatch,
     const finish = plainPaintFinishFor(color, finishSelect.value, info.color);
     // 元のペイントへ戻すときは 2 色目・リム・ブレーキも既定
     const parts = color === ORIGINAL ? Object.fromEntries(PART_KEYS.map(key => [key, AUTO])) : partValues();
-    if (color === info.color && finish === info.finish
+    // 純正のペイントの入・切は、欄を出しているときのチェックの値。ほかは今の値のまま
+    const currentStock = info.stock_livery === STOCK_OFF ? STOCK_OFF : STOCK_ON;
+    const stock = stockField?.checkbox && plainPaintStockChoice(info) !== null
+      ? (stockField.checkbox.checked ? STOCK_ON : STOCK_OFF) : currentStock;
+    if (color === info.color && finish === info.finish && stock === currentStock
         && PART_KEYS.every(key => parts[key] === (info.parts?.[key] || AUTO))) return;
     busy = true;
     apply();
@@ -169,7 +190,7 @@ export function installPlainPaintMenu({panel, colorSelect, finishSelect, swatch,
       // 控えが残せなくても開き直しは頼む
     }
     try {
-      result = await target.open_plain_paint(color, finish, getLanguage(), parts);
+      result = await target.open_plain_paint(color, finish, getLanguage(), {...parts, stock_livery: stock});
     } catch (_error) {
       result = null;
     }
@@ -181,12 +202,13 @@ export function installPlainPaintMenu({panel, colorSelect, finishSelect, swatch,
       return;
     }
     // 差し替えが届くと目録が変わり、update で新しい色・仕上げになる。それまでは選んだ値のまま
-    info = {...info, color, finish, parts};
+    info = {...info, color, finish, parts, stock_livery: stock};
     apply();
   };
   colorSelect.addEventListener('change', () => { void change(); });
   finishSelect.addEventListener('change', () => { void change(); });
   for (const key of PART_KEYS) partFields[key]?.select?.addEventListener('change', () => { void change(); });
+  stockField?.checkbox?.addEventListener('change', () => { void change(); });
   for (const name of ['pywebviewready']) {
     window.addEventListener(name, apply);
     document.addEventListener(name, apply);

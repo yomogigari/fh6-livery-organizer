@@ -98,6 +98,14 @@ PART_COLORS = ("black", "red", "white", "silver")
 # リム・ブレーキの仕上げ（光沢。ページのホイール・キャリパーは記録の色だけを使う）
 _PART_FINISH = "gloss"
 
+# 純正のペイント（2026-12-13）：最初から純正のペイントが付いている車（工場出荷色の材質が車種の BaseLivery 等）は、
+# 工場出荷色の仕上げで純正のペイント（地の模様・板）を描く。利用者が外すと（"off"）素の色で描く。既定は "on"。
+STOCK_LIVERY_ON = "on"
+STOCK_LIVERY_OFF = "off"
+STOCK_LIVERY_VALUES = (STOCK_LIVERY_ON, STOCK_LIVERY_OFF)
+# 純正のペイントの材質でない、汎用の模様の材質（ステッカーだけを載せる livery_sticker 等。画像を持たない）
+_GENERIC_LIVERY_MATERIALS = ("livery_sticker", "livery_custom", "livery_transmissive")
+
 _SURFACE_COUNT = 11
 _VLRC_HEADER_SIZE = 0x33
 _RECORD_VALUE_TYPE = 2
@@ -139,6 +147,26 @@ def validate_choice(color: Any, finish: Any) -> tuple[str, str]:
     if selector is not None:
         color = f"{FACTORY_PREFIX}{selector}"
     return color, finish
+
+
+def validate_stock_livery(value: Any = None) -> str:
+    """純正のペイントの入・切（"on"・"off"）。無ければ "on"。違う値は plainPartInvalid。"""
+    text = str(value or STOCK_LIVERY_ON)
+    if text not in STOCK_LIVERY_VALUES:
+        raise PlainPaintError("plainPartInvalid")
+    return text
+
+
+def stock_livery_from_parts(parts: Any) -> str:
+    """ページ・設定画面から受け取る parts の stock_livery（無ければ "on"）。"""
+    return validate_stock_livery(parts.get("stock_livery") if isinstance(parts, dict) else None)
+
+
+def _is_stock_livery_material(path: str) -> bool:
+    """工場出荷色の項目の材質が、その車の純正のペイントの材質（<車>_BaseLivery・<車>_livery_001 等）か。"""
+    stem = path.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    stem = stem[:-len(".materialbin")] if stem.endswith(".materialbin") else stem
+    return "livery" in stem and stem not in _GENERIC_LIVERY_MATERIALS
 
 
 def validate_parts(parts: Any = None) -> dict[str, str]:
@@ -210,7 +238,9 @@ def factory_colors(game_folder: Any, car_id: int) -> list[dict[str, Any]]:
                        # 先頭の項目（車体の色）のスロット。Body・Hood・Mirror・Wing のほか、車によって p_WingPlane 等がある
                        "slots": [str(name) for name in color.material_slots if str(name)],
                        "material": material[:-len(".materialbin")] if material.casefold().endswith(".materialbin")
-                       else material})
+                       else material,
+                       # 純正のペイントの材質を持つ工場出荷色か（2026-12-13）
+                       "stock_livery": any(_is_stock_livery_material(path) for _names, _rgb, path in color.slot_entries)})
     if len(_FACTORY_MEMO) > 32:
         _FACTORY_MEMO.clear()
     _FACTORY_MEMO[key] = [dict(row) for row in result]
@@ -339,25 +369,31 @@ def title_for(car_name: str, language: str) -> str:
 
 def store(car_id: int, color: str, finish: str, title: str, factory: list[dict[str, Any]] | None = None,
           *, original_source: str = "", original_title: str = "",
-          original_display: dict[str, Any] | None = None, parts: dict[str, str] | None = None) -> Path:
+          original_display: dict[str, Any] | None = None, parts: dict[str, str] | None = None,
+          stock_livery: str = STOCK_LIVERY_ON) -> Path:
     """作業用のフォルダーに Livery_<車>_<印> を書き、その場所を返す。新しい KEEP_FOLDERS 件だけを残す。
 
     original_source・original_title は、ペイント付きで開いた車をペイント無しに切り替えたときの元のペイントの場所と
     題名（控えに残し、3D の画面の「元のペイント」で戻る）。original_display は元の依頼の表示の項目（題名・作成者・
     アップロード日・車名。Organizer から開いたとき。保存する画像の帯に使うので、戻すときに渡す）。
     parts は 2 色目・リム・ブレーキの選択（validate_parts。2026-12-09）。
+    stock_livery は純正のペイントの入・切（validate_stock_livery。2026-12-13）。外したときだけ、フォルダーの名前の
+    印を変える（準備の結果をペイントのフォルダーの名前で分けているため。入のときの印は今までと同じ）。
     """
     color, finish = validate_choice(color, finish)
     parts = validate_parts(parts)
+    stock_livery = validate_stock_livery(stock_livery)
     files = {"C_livery": build_c_livery(car_id, color, finish, factory, parts), "header": build_header(title)}
     origin = f"{original_source}|{original_title}".encode("utf-8") if original_source else b""
+    if stock_livery == STOCK_LIVERY_OFF:
+        origin += b"|stock-livery-off"
     digest = hashlib.sha256(files["C_livery"] + files["header"] + origin).hexdigest()
     stamp = int(digest[:12], 16) % 10 ** 14
     root = work_root()
     folder = root / f"Livery_{int(car_id):04d}_{stamp:014d}"
     folder.mkdir(parents=True, exist_ok=True)
     sidecar = {"format": SIDECAR_FORMAT, "car_id": int(car_id), "color": color, "finish": finish,
-               "finish_id": FINISHES.get(finish), "title": str(title), **parts}
+               "finish_id": FINISHES.get(finish), "title": str(title), **parts, "stock_livery": stock_livery}
     if original_source:
         sidecar["original_source"] = str(original_source)
         sidecar["original_title"] = str(original_title or "")
@@ -406,6 +442,8 @@ def read_sidecar(source: Any) -> dict[str, Any] | None:
         validate_choice(data.get("color"), data.get("finish"))
         # 2 色目・リム・ブレーキ（2026-12-09 より前の控えには無い。無ければ AUTO）
         data.update(validate_parts({key: data.get(key) for key in PART_KEYS}))
+        # 純正のペイントの入・切（2026-12-13 より前の控えには無い。無ければ入）
+        data["stock_livery"] = validate_stock_livery(data.get("stock_livery"))
     except PlainPaintError:
         return None
     return data
@@ -506,10 +544,12 @@ def plain_paint_info(source: Any, game_folder: Any, car_id: Any = None) -> dict[
     """
     sidecar = read_sidecar(source)
     parts = validate_parts(None)
+    stock_livery = STOCK_LIVERY_ON
     if sidecar is not None:
         number = int(sidecar.get("car_id") or 0)
         color, finish = sidecar["color"], sidecar["finish"]
         parts = validate_parts({key: sidecar.get(key) for key in PART_KEYS})
+        stock_livery = sidecar.get("stock_livery") or STOCK_LIVERY_ON
         has_original = bool(original_of(sidecar))
     else:
         try:
@@ -526,8 +566,13 @@ def plain_paint_info(source: Any, game_folder: Any, car_id: Any = None) -> dict[
     names = finish_names(game_folder)
     if has_original:
         finishes.append({"key": ORIGINAL, "id": 0, "ja": names["ja"][ORIGINAL], "en": names["en"][ORIGINAL]})
+    factory = factory_colors(game_folder, number)
+    selector = factory_selector(color)
+    # 純正のペイント（2026-12-13）：今の工場出荷色が純正のペイントの材質を持つときだけ、入・切を渡す
+    stock = ({"stock_livery_available": True, "stock_livery": stock_livery}
+             if any(row.get("stock_livery") and row.get("selector") == selector for row in factory) else {})
     return {"car_id": number, "color": color, "finish": finish,
-            "colors": original + color_rows(factory_colors(game_folder, number)), "finishes": finishes,
+            "colors": original + color_rows(factory), "finishes": finishes, **stock,
             # 2 色目・リム・ブレーキ（2026-12-09）
             "parts": parts, "part_rows": part_rows(game_folder), "part_colors": part_color_rows()}
 

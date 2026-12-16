@@ -30,6 +30,23 @@ def _highest_detail_lod(mask:int)->int:
         if mask & (1<<i):return 1<<i
     raise StockSceneError('no source scene LOD declaration')
 
+def _scene_detail_lod(scene:dict)->int:
+    """車の場面で描く LOD の段階：車の宣言のうち、車体（exterior/platform・exterior/body の Stock の部品）が描かれる一番詳しい段階。
+
+    普通の車は車体が LODS（bit0）を持つので _highest_detail_lod(scene['lod']) と同じ。交通の車（*_Traffic_*）は
+    車体が LODs=126（bit0 なし）で、bit0 を持つのはホイール・ナンバーの灯りなどだけ。宣言の一番詳しい段階
+    （bit0）で選ぶと車体が残らないので、車体のある一番詳しい段階（LOD1）にそろえる（2026-12-13）。
+    """
+    mask=scene['lod']
+    own=[int(getattr(m,'lod_flags',0) or 0) for m in scene.get('models') or ()
+         if getattr(m,'stock',False) and any(t in str(getattr(m,'path','')).replace(chr(92),'/').casefold()
+                                              for t in ('/exterior/platform/','/exterior/body/'))]
+    own=[flags for flags in own if flags]
+    for i in range(7):
+        bit=1<<i
+        if mask & bit and (not own or any(flags & bit for flags in own)):return bit
+    return _highest_detail_lod(mask)
+
 def inspect_stock_original(path:Path|str)->dict:
     """選んだ基準の参照が無い、または扱えない形なら、失敗にする。
 
@@ -48,7 +65,7 @@ def inspect_stock_original(path:Path|str)->dict:
         if len(carbin)!=1:raise StockSceneError('exactly one original Carbin required')
         scene=parse_carbin(z.read(available[carbin[0]]))
         media=scene['media'] or carbin[0][:-7]
-        lod=_highest_detail_lod(scene['lod'])
+        lod=_scene_detail_lod(scene)
         masks=read_source_masks(z)
         cache={}
         for ref in scene['models']:

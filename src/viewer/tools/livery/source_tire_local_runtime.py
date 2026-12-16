@@ -47,6 +47,15 @@ LOCAL_TIRE_CACHE_REVISION = 22
 # 2026-11-18 の全車体の撮影：SUN_Imp_66 は GameDB の配置が安全上限で Carbin に戻り、Carbin の前輪が
 # 左右で 4 cm 非対称（左 -0.708 m・右 +0.748 m）だった。取り違えの検出には十分小さいので 5 cm にする。
 TIRE_CENTER_LATERAL_SYMMETRY_M = 0.05
+# 原本の Carbin の位置そのもの（GameDB の配置が安全上限で Carbin に戻った車）が左右で非対称な車の上限（2026-12-13）。
+# 2903 SUB_LegacyB4GT_Traffic_05 は Carbin の左前輪が右より 0.149 m 外（左 -1.116・右 +0.967）。原本の値なので、
+# ゲームと同じく車輪ごとの中心に置いて続ける（ずれは記録に残す）。この確かめの目的は左右の取り違えの検出で、取り違えると
+# X の和は輪距の 2 倍（1 m 以上）ずれる。0.20 m はその 1/5 未満で取り違えと混ざらず、タイヤ 1 本の幅（約 0.2 m）を超える
+# ずれは原本でも描き方の誤りを疑うべきなので、それより大きければ今までどおり止める。
+ORIGINAL_CARBIN_LATERAL_ASYMMETRY_MAX_M = 0.20
+# 同じ車の後輪は高さが左右で 4.1 cm、前後が 1.5 cm ずれる（左 [-1.081, -0.008, -1.338]・右 [1.077, 0.033, -1.323]）。
+# 原本の Carbin の位置のときだけ、高さ・前後（Y・Z）は 5 cm まで許す（タイヤの半径 約 0.3 m の 1/6。普通の車は 2 cm のまま）
+ORIGINAL_CARBIN_VERTICAL_ASYMMETRY_MAX_M = 0.05
 
 
 class LocalTireSourceError(ValueError):
@@ -269,10 +278,14 @@ def _validated_assembly(contract: dict) -> tuple[str, dict[str, dict], dict[str,
         # タイヤは車輪ごとの中心に置くため、X の非対称は配置に影響しない。高さ・前後（Y・Z）は 2 cm のまま。
         # 3 輪・6 輪の車（GameDB の配置で前後を Carbin のまま保ったもの）は、無い側の角が GameDB の値のまま
         # 残るため、ここでは比べない。ある車輪どうしの左右の対称は _validate_original_wheels で確かめる。
+        original = assembly.get('wheel_centers_source') == CARBIN_AXIS_AFTER_PLACEMENT_GUARD
+        x_tolerance = ORIGINAL_CARBIN_LATERAL_ASYMMETRY_MAX_M if original else AXLE_CENTER_X_SYMMETRY_TOLERANCE_M
+        yz_tolerance = ORIGINAL_CARBIN_VERTICAL_ASYMMETRY_MAX_M if original else 0.02
         if (assembly.get('wheel_centers_source') != NON_FOUR_WHEEL_CENTERS_SOURCE
-                and (abs(points[l][0]+points[r][0])>AXLE_CENTER_X_SYMMETRY_TOLERANCE_M
-                     or np.linalg.norm(points[l][1:]-points[r][1:])>0.02)):
-            raise LocalTireSourceError('左右のGameDB車軸中心が一致しません')
+                and (abs(points[l][0]+points[r][0])>x_tolerance
+                     or np.linalg.norm(points[l][1:]-points[r][1:])>yz_tolerance)):
+            raise LocalTireSourceError(
+                f'左右のGameDB車軸中心が一致しません（{axle}：左 {np.round(points[l], 3).tolist()}・右 {np.round(points[r], 3).tolist()}）')
     return model, truth, points
 
 
@@ -841,15 +854,28 @@ def _validate_original_wheels(doc:dict, geo:bytearray, axis:dict,
                      'carbin_game_axis_yz_proof':wheel_axis_proof}
     if len(set(signs))!=1:
         raise LocalTireSourceError('元GLBとGameDBで左右軸の基準が不整合')
+    # 原本の Carbin の位置そのものが左右で非対称な車（2903 など）は、上限まで許して記録に残す（2026-12-13）
+    x_limit=ORIGINAL_CARBIN_LATERAL_ASYMMETRY_MAX_M if carbin_axis else TIRE_CENTER_LATERAL_SYMMETRY_M
+    yz_limit=ORIGINAL_CARBIN_VERTICAL_ASYMMETRY_MAX_M if carbin_axis else .02
+    asymmetry={}
     for axle in ('front','middle','rear'):
         if axle+'_left' not in results or axle+'_right' not in results:
             continue
         left,right=results[axle+'_left'],results[axle+'_right']
-        if abs(left[0]+right[0])>TIRE_CENTER_LATERAL_SYMMETRY_M or np.linalg.norm(left[1:]-right[1:])>.02:
+        lateral=abs(left[0]+right[0]); vertical=float(np.linalg.norm(left[1:]-right[1:]))
+        if lateral>x_limit or vertical>yz_limit:
             raise LocalTireSourceError('純正タイヤ幅中心の左右原本対称性が不一致')
-    return results,{'method':'signed-original-WheelStyle-axial-bounds-midpoint-v2',
-                    'gamedb_hub_not_tire_center':True,'source_roles':basis,
-                    'xbox_appearance_approved':False}
+        if lateral>TIRE_CENTER_LATERAL_SYMMETRY_M or vertical>.02:
+            asymmetry[axle]={'lateral':round(float(lateral),4),'height_length':round(vertical,4)}
+    report={'method':'signed-original-WheelStyle-axial-bounds-midpoint-v2',
+            'gamedb_hub_not_tire_center':True,'source_roles':basis,
+            'xbox_appearance_approved':False}
+    if asymmetry:
+        report['original_carbin_lateral_asymmetry_m']=asymmetry
+        report['original_carbin_lateral_asymmetry_limit_m']=ORIGINAL_CARBIN_LATERAL_ASYMMETRY_MAX_M
+        report['original_carbin_height_length_asymmetry_limit_m']=ORIGINAL_CARBIN_VERTICAL_ASYMMETRY_MAX_M
+        print(f'tire: original Carbin wheel positions are left/right asymmetric {asymmetry} m (kept as in the original)')
+    return results,report
 
 
 def _append_mesh(doc,buf,role,source_name,source_archive_stem,archive_sha,modelbin_sha,geometry,source_normals,uv,idx,material_id,material_name,source_meshblob_index,center):

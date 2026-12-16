@@ -194,6 +194,10 @@ def _plain_paint_for_page(value: object) -> dict:
     current = {row["key"]: text(parts.get(row["key"]), 16) for row in part_rows}
     if part_rows and all(item in keys for item in current.values()):
         result.update({"parts": current, "part_rows": part_rows, "part_colors": part_colors})
+    # 純正のペイントの入・切（2026-12-13）。選べる車（工場出荷色が純正のペイントの材質を持つ）だけ渡す
+    if value.get("stock_livery_available") is True:
+        result["stock_livery_available"] = True
+        result["stock_livery"] = "off" if value.get("stock_livery") == "off" else "on"
     return result
 
 
@@ -318,7 +322,7 @@ class LiveryInspectorServer:
         """Viewer の画面の好み（自動回転の速さの倍率、ライトの入・切）を受け取る（2026-11-22・23）。
 
         ページは /api/manifest の viewer_preferences で受け取る。倍率は 1〜3 の数、ライトは真偽、照明は standard・xbox・
-        studio、自動回転の入・切とデモ用保護は真偽（モザイクの強さは 12・24・40）だけを渡し、ほかは渡さない。
+        studio・garage、自動回転の入・切とデモ用保護は真偽（モザイクの強さは 12・24・40）だけを渡し、ほかは渡さない。
         """
         source = preferences if isinstance(preferences, dict) else {}
         speed = source.get("auto_rotate_speed")
@@ -329,8 +333,8 @@ class LiveryInspectorServer:
         # 研究・診断用の欄の表示の入・切（2026-11-28）。真偽だけを渡す
         if isinstance(source.get("show_research_menu"), bool):
             self._viewer_preferences["show_research_menu"] = source["show_research_menu"]
-        # 照明の組（照明：ゲーム風／Xbox風／スタジオ風。2026-11-28）は決まった名前だけを渡す
-        if source.get("lighting") in ("standard", "xbox", "studio"):
+        # 照明の組（照明：ゲーム風／Xbox風／スタジオ風／ガレージ（2026-12-13）。2026-11-28）は決まった名前だけを渡す
+        if source.get("lighting") in ("standard", "xbox", "studio", "garage"):
             self._viewer_preferences["lighting"] = source["lighting"]
         # 自動回転の入・切とデモ用保護（2026-11-28）。真偽と、モザイクの強さは決まった数だけを渡す
         # 照明の欄の「HDR の見え方に寄せる」（2026-11-29）・「ガレージの壁を表示」（2026-12-07）も真偽だけを渡す
@@ -1294,6 +1298,9 @@ class LiveryInspectorServer:
                 # 純正の模様の板（原本の材質 livery_sticker）を見せるか（層の無いデザインで記録がメーカー指定のとき）。
                 # HTTP側で欠落すると、Viewerは今までどおり板を隠す（2026-11-22、Car 1477）。
                 "factory_livery_stickers",
+                # 純正のペイントの地の模様（工場出荷色の BaseLivery の焼き込みの画像。2026-12-13）。HTTP側で欠落すると、
+                # Viewerは今までどおり地の塗装の色だけで描く。
+                "stock_livery",
                 # 原本Normalを生成した標準入口の期待値はViewerへ必ず転送する。
                 # HTTP側で欠落すると旧GLB全後退の検出が無効になってしまう。
                 "lo4fh6_source_tire_standard_required",
@@ -1650,6 +1657,17 @@ class LiveryInspectorServer:
                 self._error(request, HTTPStatus.NOT_FOUND, "The game texture is unavailable.")
                 return
             self._send(request, served[0], served[1])
+            return
+        if relative == "api/garage-environment":
+            # ゲームのガレージの映り込み（照明の「ガレージ」。2026-12-13）。利用者の PC の原本から読み、BC6H のまま渡す
+            from .garage_environment import garage_cube
+            with self._body_trim_bc7_lock:
+                source = self._body_trim_source
+            served = garage_cube(source[0] if source else None)
+            if served is None:
+                self._error(request, HTTPStatus.NOT_FOUND, "The garage environment is unavailable.")
+                return
+            self._send(request, served, "application/octet-stream")
             return
         if relative == "api/local-render/texture-bundle":
             # 部品の画像を 1 回の束で渡す（?items=swatch/<sha>,bc7/<sha>,label/<sha>/base,…。2026-11-23）。

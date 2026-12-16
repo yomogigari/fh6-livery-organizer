@@ -525,6 +525,7 @@ ZIP_MESSAGES = {
     "zipManyLiveries": "ペイントが 2 つ以上入った ZIP は開けません",
     "zipTooDeep": "ペイントが 2 階層以上のフォルダーの中にある ZIP は開けません",
     "zipUnreadable": "この ZIP を読めませんでした",
+    "fileNoLivery": "ペイント（C_livery）がありません",
 }
 
 
@@ -638,10 +639,26 @@ def load_config(path: Path | None = None) -> dict[str, str]:
         "output_root": str(paths.get('output_directory') or data.get("output_root") or default_output_root()),
         "last_livery_folder": str(prefer_current_livery_source(paths.get('livery_folder') or data.get('last_livery_folder')))
                               if (paths.get('livery_folder') or data.get('last_livery_folder')) else "",
+        # ペイントを選ぶ一覧に利用者が足した場所（2026-12-13。Viewer だけの設定なので共通設定には書かない）。
+        # 12-12 の形の zip_folder は 1 件目へ引き継ぐ
+        "places": _config_places(data),
     }
 
 
-def save_config(values: dict[str, str], path: Path | None = None) -> None:
+def _config_places(data: dict[str, Any]) -> list[str]:
+    """設定の places（文字の並び）。無ければ 12-12 の形の zip_folder を 1 件目に。同じ場所は 1 つにまとめる。"""
+    raw = data.get("places")
+    if not isinstance(raw, list):
+        raw = [data.get("zip_folder")] if data.get("zip_folder") else []
+    places: list[str] = []
+    for value in raw:
+        text = str(value or "").strip()
+        if text and os.path.normcase(os.path.normpath(text)) not in {os.path.normcase(os.path.normpath(x)) for x in places}:
+            places.append(text)
+    return places
+
+
+def save_config(values: dict[str, Any], path: Path | None = None) -> None:
     target = path or config_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -649,6 +666,8 @@ def save_config(values: dict[str, str], path: Path | None = None) -> None:
         "game_folder": str(values.get("game_folder") or ""),
         "output_root": str(values.get("output_root") or ""),
         "last_livery_folder": str(prefer_current_livery_source(values["last_livery_folder"])) if values.get("last_livery_folder") else "",
+        # 渡されなければ、前に覚えた場所のまま（ほかの保存で消さない）
+        "places": _config_places(values) if "places" in values else load_config(target).get("places", []),
     }
     temporary = target.with_suffix(target.suffix + ".tmp")
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -947,6 +966,9 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 .livery-picker-card{{display:flex;flex-direction:column;gap:2px;padding:6px;text-align:left;font:inherit;color:inherit;cursor:pointer;background:var(--lo4-panel-solid);border:1px solid var(--lo4-line);border-radius:6px;min-width:0}}
 .livery-picker-card:hover,.livery-picker-card:focus-visible,.livery-picker-card.selected{{border-color:var(--lo4-accent)}}.livery-picker-card img{{width:100%;aspect-ratio:670/376;object-fit:contain}}
 .livery-picker-card b,.livery-picker-card span{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.livery-picker-thumb{{position:relative;display:block}}.livery-picker-mark{{position:absolute;right:4px;bottom:4px;padding:0 4px;border-radius:3px;font-size:10px;line-height:16px;background:rgba(0,0,0,.6);color:#fff;pointer-events:none}}.livery-picker-places{{grid-column:1/-1;max-width:860px}}.livery-picker-place-list{{list-style:none;margin:8px 0;padding:0}}.livery-picker-place-row{{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--lo4-line)}}.livery-picker-place-name{{flex:1 1 300px;display:flex;flex-direction:column;min-width:0}}.livery-picker-place-name .small{{overflow-wrap:anywhere}}.livery-picker-place-ask{{flex:1 1 100%}}.livery-picker-place-foot{{display:flex;gap:8px}}.lo4-button-danger{{border-color:#c0392b;color:#c0392b}}.livery-picker-mark.group{{right:auto;left:4px;bottom:auto;top:4px;background:rgba(40,70,120,.75)}}
+.livery-picker-menu{{position:relative}}.livery-picker-menu:empty{{display:none}}.livery-picker-menu-list{{position:absolute;top:100%;left:0;z-index:2;margin-top:4px;min-width:220px;padding:4px 0;background:var(--lo4-panel-solid);border:1px solid var(--lo4-line);border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.25)}}.livery-picker-menu-list[hidden]{{display:none}}
+.livery-picker-menu-list button{{display:block;width:100%;padding:6px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;white-space:nowrap}}.livery-picker-menu-list button:hover,.livery-picker-menu-list button:focus-visible{{background:var(--lo4-control)}}.livery-picker-skipped:empty{{display:none}}
 .plain-results{{margin:-2px 74px 6px 158px;max-height:220px;overflow:auto;border:1px solid var(--lo4-line);border-radius:6px;background:var(--lo4-panel-solid)}}.plain-results[hidden]{{display:none}}
 .plain-results button{{display:flex;gap:8px;align-items:baseline;width:100%;padding:5px 9px;border:0;border-bottom:1px solid var(--lo4-line);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}}
 .plain-results button:hover,.plain-results button:focus-visible,.plain-results button.selected{{background:var(--lo4-control);outline:1px solid var(--lo4-accent)}}.plain-results button span{{color:var(--lo4-text-muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
@@ -964,6 +986,8 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 <div class="card lo4-card">
 <div class="row"><label data-i18n="game">FH6フォルダー</label><input class="lo4-input" id="game"><button class="lo4-button" onclick="chooseGame()" data-i18n="browse">参照...</button></div>
 <div class="row"><label data-i18n="livery">ペイント</label><input class="lo4-input" id="source"><button class="lo4-button" onclick="chooseLivery()" data-i18n="choosePaint">選ぶ...</button></div>
+<div class="row"><span></span><input class="lo4-input" id="paint-search" autocomplete="off" spellcheck="false" role="combobox" aria-controls="paint-results" aria-expanded="false" aria-label="ペイントを探す" placeholder="題名・作成者・車で探す"><span></span></div>
+<div class="plain-results" id="paint-results" role="listbox" hidden></div>
 <div class="livery-info" id="livery-info" hidden></div>
 <div class="row"><label data-i18n="output">preview-cache</label><input class="lo4-input" id="output"><button class="lo4-button" onclick="chooseOutput()" data-i18n="browse">参照...</button></div>
 <div class="row"><label for="gamedb" data-i18n="gamedb">GameDB</label><input class="lo4-input" id="gamedb" spellcheck="false"><button class="lo4-button" onclick="chooseGamedb()" data-i18n="browse">参照...</button></div>
@@ -981,8 +1005,8 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 const INITIAL={initial};
 const INITIAL_SUITE={initial_suite};
 const I18N={{
- ja: {{liveryNotFound:'Livery_* フォルダーが見つかりません',cLiveryNotFound:'C_livery が見つかりません',carIdNotFound:'フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。',gameFolderInvalid:'FH6フォルダーを確認できません。インストール先または Content フォルダーを選択してください。',openFailed:'3Dプレビューを開始できませんでした',unsupportedSetting:'未対応の設定です',suiteSaveFailed:'共通表示設定を保存できません',suiteLoadFailed:'共通設定の読込に失敗しました。既存ファイルは変更していません',description:'Organizerと連携して3Dリバリーを表示します。ペイントを選んでください。',language:'言語',theme:'表示テーマ',system:'システム設定',light:'ライト',dark:'ダーク',register:'Organizer連携を登録',unregister:'連携登録を解除',game:'FH6フォルダー',livery:'ペイント',choosePaint:'選ぶ...',zipNoLivery:'この ZIP にはペイント（C_livery）がありません',zipManyLiveries:'ペイントが 2 つ以上入った ZIP は開けません',zipTooDeep:'ペイントが 2 階層以上のフォルダーの中にある ZIP は開けません',zipUnreadable:'この ZIP を読めませんでした',output:'preview-cache',browse:'参照...',ready:'準備完了',log:'ログ',open:'3Dプレビューを開く',vinylGroups:'バイナルグループを見る',vinylGroupsOpening:'バイナルグループの画面を開いています...',vinylGroupsDone:'バイナルグループの画面を起動しました',vinylGroupsFailed:'バイナルグループの画面を開始できませんでした',chooseGame:'FH6フォルダーを選択してください...',chooseLivery:'Livery_* フォルダーを選択してください...',chooseOutput:'preview-cache フォルダーを選択してください...',selectFailed:'フォルダー選択に失敗しました',registering:'連携を登録しています...',unregistering:'連携登録を解除しています...',opening:'3Dプレビューを開始しています...',registerFailed:'Organizer連携を登録できませんでした',unregisterFailed:'Organizer連携を解除できませんでした',registerDone:'Organizer連携を登録しました',unregisterDone:'Organizer連携を解除しました',openDone:'3Dプレビューを起動しました',saveDone:'共通表示設定を保存しました',sourceMaterial:'原本材質',neutralGrade:'色補正中立化',wheelMode:'車輪・タイヤ',wheelProxy:'従来の車輪',wheelStock:'原本車輪（タイヤ補完）',wheelVerified:'原本4輪＋タイヤ（ローカル原本・研究比較）',appearanceError:'描画設定を保存できませんでした',standby:'Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。裏でメモリーを使います）',standbyDone:'Organizerの起動時の準備の設定を保存しました',standbyError:'設定を保存できませんでした',gamedb:'GameDB',gamedbEnabled:'GameDB を使う',gamedbOff:'GameDB を使わずに表示します（場所の設定は残ります）',gamedbTurnedOn:'GameDB を使います。次に開くプレビューから反映します',gamedbTurnedOff:'GameDB を使いません。次に開くプレビューから反映します',gamedbClear:'設定を外す',chooseGamedb:'GameDB のファイルを選択してください...',gamedbInUse:'この GameDB を使います（ロゴのステッカーと、ホイール・タイヤの位置・寸法をより正確に表示します）',gamedbFoundDefault:'既定の場所で見つけた GameDB を使います',gamedbEnvironment:'環境変数 LO4FH6_GAMEDB の GameDB を使います（この欄より優先されます）',gamedbNone:'GameDB は未設定です（無くても表示できます。あると、ロゴのステッカーと、ホイール・タイヤをより正確に表示します）',gamedbUnusable:'GameDB として使えません：',gamedbNotFound:'ファイルが見つかりません',gamedbNotSqlite:'SQLite のデータベースとして読めません',gamedbMissingTables:'車の表（data_car など）がそろっていません',gamedbInvalid:'内容を確かめられません',gamedbSaveFailed:'GameDB の設定を保存できませんでした',gamedbSaved:'GameDB を設定しました',gamedbCleared:'GameDB の設定を外しました',outputInGameSave:'preview-cache を GameSave（ペイントのセーブデータ）の中には置けません。ほかの場所を選んでください。',outputInGameFolder:'preview-cache を FH6 のフォルダーの中には置けません。ほかの場所を選んでください。',plainHeading:'ペイント無しで車を見る',plainDescription:'ペイントが無い車も、地の塗装の色と仕上げを選んで見られます。',plainCar:'車名',plainColor:'色',plainFinish:'仕上げ',plainOpen:'ペイント無しで開く',plainCarInvalid:'この車は開けません',plainColorInvalid:'この車では選べない色です',plainFinishInvalid:'未対応の仕上げです',plainSecondary:'ボディ 2',plainWheel:'リム',plainCaliper:'ブレーキ',plainPartInvalid:'選べない色です'}},
- en: {{liveryNotFound:'The Livery_* folder was not found',cLiveryNotFound:'C_livery was not found',carIdNotFound:'The Car ID could not be read from the folder name. Choose a Livery_<Car ID>_* folder.',gameFolderInvalid:'The FH6 folder could not be confirmed. Choose the install folder or its Content folder.',openFailed:'Could not start the 3D preview',unsupportedSetting:'This setting is not supported',suiteSaveFailed:'Could not save the shared appearance settings',suiteLoadFailed:'Could not read the shared settings. The existing file was not changed',description:'Preview liveries in 3D and connect with Organizer. Choose a paint to start.',language:'Language',theme:'Theme',system:'Follow system',light:'Light',dark:'Dark',register:'Register Organizer integration',unregister:'Remove Organizer integration',game:'FH6 folder',livery:'Paint',choosePaint:'Choose',zipNoLivery:'This ZIP does not contain a paint (C_livery)',zipManyLiveries:'ZIP files with more than one paint cannot be opened',zipTooDeep:'The paint in this ZIP is more than one folder deep',zipUnreadable:'This ZIP could not be read',output:'preview-cache',browse:'Browse...',ready:'Ready',log:'Log',open:'Open 3D preview',vinylGroups:'View vinyl groups',vinylGroupsOpening:'Opening the vinyl group window...',vinylGroupsDone:'Vinyl group window launched',vinylGroupsFailed:'Could not start the vinyl group window',chooseGame:'Choose your FH6 folder...',chooseLivery:'Choose a Livery_* folder...',chooseOutput:'Choose preview-cache folder...',selectFailed:'Folder selection failed',registering:'Registering Organizer integration...',unregistering:'Removing Organizer integration...',opening:'Launching 3D preview...',registerFailed:'Could not register Organizer integration',unregisterFailed:'Could not remove Organizer integration',registerDone:'Organizer integration registered',unregisterDone:'Organizer integration removed',openDone:'3D preview launched',saveDone:'Shared appearance saved',sourceMaterial:'Source materials',neutralGrade:'Neutral livery grade',wheelMode:'Wheels / tires',wheelProxy:'Legacy wheels',wheelStock:'Recovered wheel with neutral tire',wheelVerified:'Local original wheels + tires (research comparison)',appearanceError:'Could not save rendering settings',standby:'Prepare the 3D preview when Organizer starts (faster first preview; uses memory in the background)',standbyDone:'Organizer startup preparation setting saved',standbyError:'Could not save the setting',gamedb:'GameDB',gamedbEnabled:'Use GameDB',gamedbOff:'Previews are shown without GameDB (the location setting is kept).',gamedbTurnedOn:'GameDB is on. It applies from the next preview you open.',gamedbTurnedOff:'GameDB is off. It applies from the next preview you open.',gamedbClear:'Clear',chooseGamedb:'Choose the GameDB file...',gamedbInUse:'This GameDB is used (logo stickers and wheel/tire placement and size are shown more accurately).',gamedbFoundDefault:'Using the GameDB found in the default folder.',gamedbEnvironment:'Using the GameDB from the LO4FH6_GAMEDB environment variable (it takes priority over this field).',gamedbNone:'No GameDB is set (previews still work; with a GameDB, logo stickers and wheels/tires are shown more accurately).',gamedbUnusable:'Cannot use this as a GameDB: ',gamedbNotFound:'the file was not found',gamedbNotSqlite:'it cannot be read as an SQLite database',gamedbMissingTables:'the vehicle tables (data_car, etc.) are missing',gamedbInvalid:'its contents could not be verified',gamedbSaveFailed:'Could not save the GameDB setting',gamedbSaved:'GameDB set',gamedbCleared:'GameDB setting cleared',outputInGameSave:'preview-cache cannot be inside GameSave (the paint save data). Choose another folder.',outputInGameFolder:'preview-cache cannot be inside the FH6 folder. Choose another folder.',plainHeading:'View a car without a livery',plainDescription:'Pick a base paint color and finish to view any car, even one without a paint.',plainCar:'Car',plainColor:'Color',plainFinish:'Finish',plainOpen:'Open without a livery',plainCarInvalid:'This car cannot be opened',plainColorInvalid:'This color is not available for this car',plainFinishInvalid:'This finish is not supported',plainSecondary:'Body 2',plainWheel:'Rims',plainCaliper:'Brakes',plainPartInvalid:'This color is not available'}}
+ ja: {{liveryNotFound:'Livery_* フォルダーが見つかりません',cLiveryNotFound:'C_livery が見つかりません',carIdNotFound:'フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。',gameFolderInvalid:'FH6フォルダーを確認できません。インストール先または Content フォルダーを選択してください。',openFailed:'3Dプレビューを開始できませんでした',unsupportedSetting:'未対応の設定です',suiteSaveFailed:'共通表示設定を保存できません',suiteLoadFailed:'共通設定の読込に失敗しました。既存ファイルは変更していません',description:'Organizerと連携して3Dリバリーを表示します。ペイントを選んでください。',language:'言語',theme:'表示テーマ',system:'システム設定',light:'ライト',dark:'ダーク',register:'Organizer連携を登録',unregister:'連携登録を解除',game:'FH6フォルダー',livery:'ペイント',choosePaint:'選ぶ...',zipNoLivery:'この ZIP にはペイント（C_livery）がありません',zipManyLiveries:'ペイントが 2 つ以上入った ZIP は開けません',zipTooDeep:'ペイントが 2 階層以上のフォルダーの中にある ZIP は開けません',zipUnreadable:'この ZIP を読めませんでした',fileNoLivery:'ペイント（C_livery）がありません',output:'preview-cache',browse:'参照...',ready:'準備完了',log:'ログ',open:'3Dプレビューを開く',vinylGroups:'バイナルグループを見る',vinylGroupsOpening:'バイナルグループの画面を開いています...',vinylGroupsDone:'バイナルグループの画面を起動しました',vinylGroupsFailed:'バイナルグループの画面を開始できませんでした',chooseGame:'FH6フォルダーを選択してください...',chooseLivery:'Livery_* フォルダーを選択してください...',chooseOutput:'preview-cache フォルダーを選択してください...',selectFailed:'フォルダー選択に失敗しました',registering:'連携を登録しています...',unregistering:'連携登録を解除しています...',opening:'3Dプレビューを開始しています...',registerFailed:'Organizer連携を登録できませんでした',unregisterFailed:'Organizer連携を解除できませんでした',registerDone:'Organizer連携を登録しました',unregisterDone:'Organizer連携を解除しました',openDone:'3Dプレビューを起動しました',saveDone:'共通表示設定を保存しました',sourceMaterial:'原本材質',neutralGrade:'色補正中立化',wheelMode:'車輪・タイヤ',wheelProxy:'従来の車輪',wheelStock:'原本車輪（タイヤ補完）',wheelVerified:'原本4輪＋タイヤ（ローカル原本・研究比較）',appearanceError:'描画設定を保存できませんでした',standby:'Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。裏でメモリーを使います）',standbyDone:'Organizerの起動時の準備の設定を保存しました',standbyError:'設定を保存できませんでした',gamedb:'GameDB',gamedbEnabled:'GameDB を使う',gamedbOff:'GameDB を使わずに表示します（場所の設定は残ります）',gamedbTurnedOn:'GameDB を使います。次に開くプレビューから反映します',gamedbTurnedOff:'GameDB を使いません。次に開くプレビューから反映します',gamedbClear:'設定を外す',chooseGamedb:'GameDB のファイルを選択してください...',gamedbInUse:'この GameDB を使います（ロゴのステッカーと、ホイール・タイヤの位置・寸法をより正確に表示します）',gamedbFoundDefault:'既定の場所で見つけた GameDB を使います',gamedbEnvironment:'環境変数 LO4FH6_GAMEDB の GameDB を使います（この欄より優先されます）',gamedbNone:'GameDB は未設定です（無くても表示できます。あると、ロゴのステッカーと、ホイール・タイヤをより正確に表示します）',gamedbUnusable:'GameDB として使えません：',gamedbNotFound:'ファイルが見つかりません',gamedbNotSqlite:'SQLite のデータベースとして読めません',gamedbMissingTables:'車の表（data_car など）がそろっていません',gamedbInvalid:'内容を確かめられません',gamedbSaveFailed:'GameDB の設定を保存できませんでした',gamedbSaved:'GameDB を設定しました',gamedbCleared:'GameDB の設定を外しました',outputInGameSave:'preview-cache を GameSave（ペイントのセーブデータ）の中には置けません。ほかの場所を選んでください。',outputInGameFolder:'preview-cache を FH6 のフォルダーの中には置けません。ほかの場所を選んでください。',plainHeading:'ペイント無しで車を見る',plainDescription:'ペイントが無い車も、地の塗装の色と仕上げを選んで見られます。',plainCar:'車名',plainColor:'色',plainFinish:'仕上げ',plainOpen:'ペイント無しで開く',plainCarInvalid:'この車は開けません',plainColorInvalid:'この車では選べない色です',plainFinishInvalid:'未対応の仕上げです',plainSecondary:'ボディ 2',plainWheel:'リム',plainCaliper:'ブレーキ',plainPartInvalid:'選べない色です'}},
+ en: {{liveryNotFound:'The Livery_* folder was not found',cLiveryNotFound:'C_livery was not found',carIdNotFound:'The Car ID could not be read from the folder name. Choose a Livery_<Car ID>_* folder.',gameFolderInvalid:'The FH6 folder could not be confirmed. Choose the install folder or its Content folder.',openFailed:'Could not start the 3D preview',unsupportedSetting:'This setting is not supported',suiteSaveFailed:'Could not save the shared appearance settings',suiteLoadFailed:'Could not read the shared settings. The existing file was not changed',description:'Preview liveries in 3D and connect with Organizer. Choose a paint to start.',language:'Language',theme:'Theme',system:'Follow system',light:'Light',dark:'Dark',register:'Register Organizer integration',unregister:'Remove Organizer integration',game:'FH6 folder',livery:'Paint',choosePaint:'Choose',zipNoLivery:'This ZIP does not contain a paint (C_livery)',zipManyLiveries:'ZIP files with more than one paint cannot be opened',zipTooDeep:'The paint in this ZIP is more than one folder deep',zipUnreadable:'This ZIP could not be read',fileNoLivery:'There is no paint (C_livery) here',output:'preview-cache',browse:'Browse...',ready:'Ready',log:'Log',open:'Open 3D preview',vinylGroups:'View vinyl groups',vinylGroupsOpening:'Opening the vinyl group window...',vinylGroupsDone:'Vinyl group window launched',vinylGroupsFailed:'Could not start the vinyl group window',chooseGame:'Choose your FH6 folder...',chooseLivery:'Choose a Livery_* folder...',chooseOutput:'Choose preview-cache folder...',selectFailed:'Folder selection failed',registering:'Registering Organizer integration...',unregistering:'Removing Organizer integration...',opening:'Launching 3D preview...',registerFailed:'Could not register Organizer integration',unregisterFailed:'Could not remove Organizer integration',registerDone:'Organizer integration registered',unregisterDone:'Organizer integration removed',openDone:'3D preview launched',saveDone:'Shared appearance saved',sourceMaterial:'Source materials',neutralGrade:'Neutral livery grade',wheelMode:'Wheels / tires',wheelProxy:'Legacy wheels',wheelStock:'Recovered wheel with neutral tire',wheelVerified:'Local original wheels + tires (research comparison)',appearanceError:'Could not save rendering settings',standby:'Prepare the 3D preview when Organizer starts (faster first preview; uses memory in the background)',standbyDone:'Organizer startup preparation setting saved',standbyError:'Could not save the setting',gamedb:'GameDB',gamedbEnabled:'Use GameDB',gamedbOff:'Previews are shown without GameDB (the location setting is kept).',gamedbTurnedOn:'GameDB is on. It applies from the next preview you open.',gamedbTurnedOff:'GameDB is off. It applies from the next preview you open.',gamedbClear:'Clear',chooseGamedb:'Choose the GameDB file...',gamedbInUse:'This GameDB is used (logo stickers and wheel/tire placement and size are shown more accurately).',gamedbFoundDefault:'Using the GameDB found in the default folder.',gamedbEnvironment:'Using the GameDB from the LO4FH6_GAMEDB environment variable (it takes priority over this field).',gamedbNone:'No GameDB is set (previews still work; with a GameDB, logo stickers and wheels/tires are shown more accurately).',gamedbUnusable:'Cannot use this as a GameDB: ',gamedbNotFound:'the file was not found',gamedbNotSqlite:'it cannot be read as an SQLite database',gamedbMissingTables:'the vehicle tables (data_car, etc.) are missing',gamedbInvalid:'its contents could not be verified',gamedbSaveFailed:'Could not save the GameDB setting',gamedbSaved:'GameDB set',gamedbCleared:'GameDB setting cleared',outputInGameSave:'preview-cache cannot be inside GameSave (the paint save data). Choose another folder.',outputInGameFolder:'preview-cache cannot be inside the FH6 folder. Choose another folder.',plainHeading:'View a car without a livery',plainDescription:'Pick a base paint color and finish to view any car, even one without a paint.',plainCar:'Car',plainColor:'Color',plainFinish:'Finish',plainOpen:'Open without a livery',plainCarInvalid:'This car cannot be opened',plainColorInvalid:'This color is not available for this car',plainFinishInvalid:'This finish is not supported',plainSecondary:'Body 2',plainWheel:'Rims',plainCaliper:'Brakes',plainPartInvalid:'This color is not available'}}
 }};
 const languageInput=document.getElementById('suite-language');
 const themeInput=document.getElementById('suite-theme');
@@ -1239,6 +1263,92 @@ class LauncherApi:
         except Exception as exc:  # noqa: BLE001  一覧が読めなくても、フォルダーの選択は使える
             return {"ok": False, "message": str(exc)}
 
+    # ---- 一覧の元に利用者が足した場所（2026-12-12。12-13 に ZIP とフォルダーを分けない形へ）。----
+    # 直下と 1 階層下のペイントのフォルダー・ZIP を並べ、選ぶと今の道筋（フォルダーはそのまま、ZIP は read_zip → store）で開く。
+    def picker_places(self) -> dict[str, Any]:
+        """一覧の元の選択に出す、足した場所（名前はフォルダー名、title にパス）。"""
+        return {"places": [{"index": index, "name": Path(path).name or path, "path": path, "exists": Path(path).is_dir()}
+                           for index, path in enumerate(load_config().get("places", []))]}
+
+    def _place(self, index: Any) -> Path | None:
+        places = load_config().get("places", [])
+        return Path(places[index]) if isinstance(index, int) and 0 <= index < len(places) else None
+
+    def list_place(self, index: int) -> dict[str, Any]:
+        import livery_picker
+        self._picker_root = None
+        self._picker_items = {}
+        root = self._place(index)
+        if root is None:
+            return {"ok": False, "gone": True}
+        if not root.is_dir():
+            return {"ok": False, "missing": True, "root": str(root)}
+        try:
+            found = livery_picker.list_place(root, self._livery_cars())
+        except Exception as exc:  # noqa: BLE001  一覧が読めなくても、ほかの選び方は使える
+            return {"ok": False, "message": str(exc), "root": str(root)}
+        # 縮小画像は、この一覧に出した物だけを読む（ページからパスを受けない）
+        self._picker_items = {item["id"]: Path(item["path"]) for item in found["liveries"]}
+        return {"ok": True, "root": str(root), **found}
+
+    def place_thumb(self, item_id: str) -> str:
+        import livery_picker
+        path = getattr(self, "_picker_items", {}).get(str(item_id or ""))
+        return livery_picker.read_place_thumb(path) if path is not None else ""
+
+    def add_place(self) -> dict[str, Any]:
+        """フォルダーを選んで場所を足す。もう足してある場所なら、その場所の番号を返す。取り消したときは path が空。"""
+        cfg = load_config()
+        places = cfg.get("places", [])
+        path = self._folder("場所を足す", places[-1] if places else "")
+        if not path:
+            return {"path": ""}
+        updated = _config_places({"places": [*places, str(Path(path))]})
+        if len(updated) != len(places):
+            save_config({**cfg, "places": updated})
+        key = os.path.normcase(os.path.normpath(path))
+        index = next(i for i, value in enumerate(updated) if os.path.normcase(os.path.normpath(value)) == key)
+        return {"path": updated[index], "index": index}
+
+    def remove_place(self, index: int) -> dict[str, Any]:
+        """足した場所を一覧から外す（フォルダーの中身には触れない）。"""
+        cfg = load_config()
+        places = list(cfg.get("places", []))
+        if not isinstance(index, int) or not 0 <= index < len(places):
+            return {"ok": False}
+        del places[index]
+        save_config({**cfg, "places": places})
+        return {"ok": True}
+
+    def move_place(self, index: int, step: int) -> dict[str, Any]:
+        """足した場所の並びを 1 つ上・下へ動かす（場所の管理。2026-12-13）。"""
+        cfg = load_config()
+        places = list(cfg.get("places", []))
+        if not isinstance(index, int) or step not in (-1, 1) or not 0 <= index < len(places) \
+                or not 0 <= index + step < len(places):
+            return {"ok": False}
+        places[index], places[index + step] = places[index + step], places[index]
+        save_config({**cfg, "places": places})
+        return {"ok": True}
+
+    def open_place_folder(self, index: int) -> None:
+        root = self._place(index)
+        if root is not None and root.is_dir():
+            os.startfile(root)
+
+    def choose_livery_other(self) -> dict[str, Any]:
+        """「ほかから開く...」：ZIP はその ZIP、ペイントのフォルダーの中のファイルはそのフォルダーを開く。"""
+        import livery_picker
+        if os.name != "nt":
+            return {"path": ""}
+        chosen = _windows_file_dialog("ほかから開く", "", "ペイント|*.zip;C_livery;header;bigThumb.webp|*.*|*.*")
+        if not chosen:
+            return {"path": ""}
+        try:
+            return {"path": livery_picker.other_source(chosen)}
+        except livery_picker.LiveryZipError as exc:
+            return {"path": "", "reason": exc.reason, "message": ZIP_MESSAGES.get(exc.reason, "")}
+
     def open_kept_folder(self) -> None:
         import livery_keep
         root = livery_keep.kept_root()
@@ -1248,7 +1358,9 @@ class LauncherApi:
     def livery_thumb(self, livery_id: str) -> str:
         import livery_picker
         root = getattr(self, "_picker_root", None)
-        return livery_picker.read_thumb(root / livery_id) if root and LIVERY_NAME_RE.match(str(livery_id)) and Path(livery_id).name == livery_id else ""
+        name = str(livery_id or "")
+        allowed = LIVERY_NAME_RE.match(name) or livery_picker._GROUP.fullmatch(name)
+        return livery_picker.read_thumb(root / name) if root and allowed and Path(name).name == name else ""
 
     def livery_info(self, value: str) -> dict[str, Any]:
         """選んだペイント（フォルダーか ZIP）の題名・車・縮小画像。"""
@@ -1261,6 +1373,39 @@ class LauncherApi:
         except Exception:  # noqa: BLE001  出せなくても選べる
             return {"ok": False}
         return {"ok": bool(info), **info}
+
+    def open_vinyl_group_item(self, value: str) -> dict[str, Any]:
+        """一覧で選んだバイナルグループ（2026-12-13）を、「バイナルグループを車に貼って見る」の画面（バイナルグループの道具）で開く。
+
+        開けるのは、今の一覧に出した物だけ（ページからの任意のパスは受けない）。ZIP と、名前が LayerGroup_* でないフォルダーは
+        作業用のフォルダーへ LayerGroup_* の形で写して渡す。車に貼るときの下地のペイントは、ゲームの保存から選ぶ。
+        """
+        import livery_picker
+        text = str(value or "").strip()
+        listed = {str(path) for path in getattr(self, "_picker_items", {}).values()}
+        root = getattr(self, "_picker_root", None)
+        if root is not None:
+            listed.add(str(Path(root) / Path(text).name))
+        if text not in listed or not livery_picker.is_group_source(text):
+            return {"ok": False, "reason": "vinylGroupsFailed"}
+        try:
+            folder = livery_picker.group_folder_for(text)
+            cfg = load_config()
+            command = vinyl_groups_command("", cfg.get("game_folder", ""), _suite_preferences()['ui'].get('language', 'ja'))
+            command += ["--group", str(folder)]
+            paint_root = livery_picker.find_root(_suite_preferences()['paths'].get('save_folder'))
+            if paint_root is not None:
+                command += ["--paint-root", str(paint_root)]
+            log = log_path()
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8", errors="replace") as handle:
+                subprocess.Popen(command, cwd=str(ROOT), stdout=handle, stderr=subprocess.STDOUT, text=True,
+                                 encoding="utf-8", errors="replace", env=_child_env(), creationflags=_creationflags())
+        except livery_picker.LiveryZipError as exc:
+            return {"ok": False, "reason": exc.reason}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "reason": "vinylGroupsFailed", "detail": type(exc).__name__}
+        return {"ok": True, "output": subprocess.list2cmdline(command)}
 
     def drop_livery(self, name: str, files: Any = None) -> dict[str, Any]:
         """窓へドラッグされたペイントの場所（livery-drop.js。場所が分からなければ、中身を付けて呼び直してもらう）。"""
@@ -1512,6 +1657,8 @@ class LauncherApi:
         import plain_paint
         try:
             color, finish = plain_paint.validate_choice(color, finish)
+            # 純正のペイントの入・切（parts の stock_livery。無ければ入。2026-12-13）
+            stock_livery = plain_paint.stock_livery_from_parts(parts)
             parts = plain_paint.validate_parts(parts)
             if isinstance(car_id, bool) or not isinstance(car_id, (int, str)) or not str(car_id).isdecimal():
                 raise plain_paint.PlainPaintError("plainCarInvalid")
@@ -1531,7 +1678,7 @@ class LauncherApi:
                          "last_livery_folder": config.get("last_livery_folder", "")})
             title = plain_paint.title_for(name, language)
             source = plain_paint.store(car_id, color, finish, title, plain_paint.factory_colors(game, car_id),
-                                       parts=parts)
+                                       parts=parts, stock_livery=stock_livery)
         except plain_paint.PlainPaintError as exc:
             return {"ok": False, "message": exc.reason, "reason": exc.reason, "output": ""}
         except LauncherInputError as exc:

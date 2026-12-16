@@ -476,3 +476,28 @@ button[aria-pressed="true"], button.active {
 .plain-paint-color-pick { display: inline-flex; gap: 6px; align-items: center; }
 .plain-paint-swatch { display: inline-block; width: 18px; height: 18px; border-radius: 3px; border: 1px solid var(--lo4-line); }
 .plain-paint-swatch[hidden] { display: none; }
+
+/* 描画の調子の知らせ（2026-12-13）。画面の下の中央に控えめに出す */
+.render-health-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  z-index: 20;
+  max-width: min(640px, calc(100% - 32px));
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 6px;
+  background: rgba(16, 19, 24, .88);
+  color: #e6e9ee;
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+.render-health-notice[hidden] { display: none; }
+.render-health-notice [hidden] { display: none; }
+.render-health-actions { display: inline-flex; gap: 6px; margin-left: auto; }
+.render-health-actions button { font-size: 12px; }

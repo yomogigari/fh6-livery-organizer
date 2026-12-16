@@ -18,7 +18,7 @@ import threading
 import zipfile
 
 from .carbin_reader import parse_carbin
-from .source_stock_scene import _highest_detail_lod, _source_entry
+from .source_stock_scene import _highest_detail_lod, _scene_detail_lod, _source_entry
 from .source_static_preview_selection import select_part_option_overlay, select_static_stock_instances
 from .source_stock_glb import build_research_stock_geometry_glb
 from .source_scene_anchor_contract import audit_original_scene_anchors
@@ -66,7 +66,7 @@ def _original_static_selection(archive: Path, scene: dict,
 
     車全体を 1 つの段階（車の Carbin の一番詳しい段階、_highest_detail_lod）にそろえて選ぶ（2026-11-22）。
     """
-    lod = _highest_detail_lod(scene["lod"])
+    lod = _scene_detail_lod(scene)
     if source_part_overlay_only:
         # 部品の選択肢の重ね合わせ：その選択肢で加わる部品だけ（GLBの作成と同じ選び方）。
         (family, option_id), = source_part_selection.items()
@@ -105,7 +105,7 @@ def _source_selection(archive: Path, *, source_original_static_selection: bool =
             if len(carbin_files) != 1:
                 raise ValueError("independent converter: expected exactly one root Carbin")
         scene = parse_carbin(source.read(names[carbin_files[0]]))
-    lod = _highest_detail_lod(scene["lod"])
+    lod = _scene_detail_lod(scene)
     if source_loose_entries is not None:
         selected = {name.casefold() for name in source_loose_entries}
     elif source_original_static_selection:

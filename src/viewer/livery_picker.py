@@ -16,6 +16,10 @@ from typing import Any
 
 THUMB_NAME = "bigThumb.webp"
 _LIVERY = re.compile(r"Livery_(\d{4})_(\d{14})")
+# バイナルグループ（2026-12-13）：フォルダー LayerGroup_* と、その中の C_group・header・thumb.webp
+GROUP_FILE = "C_group"
+GROUP_THUMB = "thumb.webp"
+_GROUP = re.compile(r"LayerGroup_[0-9A-Za-z-]{1,80}")
 MAX_MEMBER_BYTES = 64 * 1024 * 1024
 KEEP_EXTRACTED = 10
 
@@ -93,6 +97,10 @@ def list_liveries(root: Path, cars: Any) -> list[dict[str, Any]]:
         header = parse_header_file(Path(entry.path))
         result.append({"id": entry.name, "title": header["title"], "creator": header["creator"], "date": header["date"],
                        "car": cars.name(int(match.group(1))), "acquired": match.group(2)})
+    # バイナルグループ（LayerGroup_*）も並べる（2026-12-13。選ぶと「バイナルグループを車に貼って見る」の画面で開く）
+    for entry in sorted(os.scandir(root), key=lambda item: item.name):
+        if _GROUP.fullmatch(entry.name) and entry.is_dir() and is_group_folder(entry.path):
+            result.append({**read_group_folder_entry(Path(entry.path)), "id": entry.name})
     return result
 
 
@@ -101,8 +109,9 @@ def thumb_url(data: bytes | None) -> str:
 
 
 def read_thumb(folder: Path) -> str:
+    """ペイントのフォルダーの bigThumb.webp、バイナルグループのフォルダーの thumb.webp。"""
     try:
-        return thumb_url((folder / THUMB_NAME).read_bytes())
+        return thumb_url((folder / (GROUP_THUMB if is_group_folder(folder) else THUMB_NAME)).read_bytes())
     except OSError:
         return ""
 
@@ -112,31 +121,321 @@ def read_zip(path: Path | str) -> dict[str, Any]:
     """ZIP の直下か、1 つのフォルダーの下にあるペイント 1 件（C_livery・header・bigThumb.webp）を読む。"""
     try:
         with zipfile.ZipFile(path) as bundle:
-            members = {}
-            for info in bundle.infolist():
-                parts = tuple(part for part in info.filename.replace("\\", "/").split("/") if part)
-                if not info.is_dir() and parts and parts[0] != "__MACOSX":
-                    members[tuple(part.casefold() for part in parts)] = info
-            found = [parts for parts in members if parts[-1] == "c_livery"]
-            if not found:
-                raise LiveryZipError("zipNoLivery")
-            if len(found) > 1:
-                raise LiveryZipError("zipManyLiveries")
-            parent = found[0][:-1]
-            if len(parent) > 1:
-                raise LiveryZipError("zipTooDeep")
-            files = {}
-            for name in ("C_livery", "header", THUMB_NAME):
-                info = members.get((*parent, name.casefold()))
-                if info is not None:
-                    if info.file_size > MAX_MEMBER_BYTES:
-                        raise LiveryZipError("zipUnreadable")
-                    files[name] = bundle.read(info)
-    except LiveryZipError:
+            files = {name: bundle.read(info) for name, info in _paint_members(bundle).items()}
+    except LiveryZipError as exc:
+        # バイナルグループの ZIP も、開くときは「ペイントが無い」の知らせ（画面の文は今のまま）
+        if exc.reason == "zipVinylGroup":
+            raise LiveryZipError("zipNoLivery") from exc
         raise
     except Exception as exc:  # noqa: BLE001  壊れた ZIP・暗号化された ZIP
         raise LiveryZipError("zipUnreadable") from exc
     return livery_from_files(files)
+
+
+def _paint_members(bundle: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
+    """ZIP の目次から、ペイント 1 件の C_livery・header・bigThumb.webp を探す（中身は読まない）。
+
+    バイナルグループ（C_group）だけの ZIP は zipVinylGroup（一覧で数を分けるため）。
+    """
+    members = {}
+    for info in bundle.infolist():
+        parts = tuple(part for part in info.filename.replace("\\", "/").split("/") if part)
+        if not info.is_dir() and parts and parts[0] != "__MACOSX":
+            members[tuple(part.casefold() for part in parts)] = info
+    found = [parts for parts in members if parts[-1] == "c_livery"]
+    if not found:
+        raise LiveryZipError("zipVinylGroup" if any(parts[-1] == "c_group" for parts in members) else "zipNoLivery")
+    if len(found) > 1:
+        raise LiveryZipError("zipManyLiveries")
+    parent = found[0][:-1]
+    if len(parent) > 1:
+        raise LiveryZipError("zipTooDeep")
+    result = {}
+    for name in ("C_livery", "header", THUMB_NAME):
+        info = members.get((*parent, name.casefold()))
+        if info is not None:
+            if info.file_size > MAX_MEMBER_BYTES:
+                raise LiveryZipError("zipUnreadable")
+            result[name] = info
+    return result
+
+
+# ---- 利用者が足した場所の一覧（2026-12-12。12-13 にフォルダーのペイントも混ぜる形へ） ----
+# ZIP は目次と header・C_livery の先頭だけを読む（全体は展開しない）。縮小画像は見えた物だけを、その都度読む。
+_PEEK_CHUNK = 64 * 1024
+
+
+def _peek_car_id(bundle: zipfile.ZipFile, info: zipfile.ZipInfo) -> int:
+    """C_livery の先頭だけを展開して、車の番号を読む（read_zip → livery_from_files と同じ値）。"""
+    import zlib
+    want = 0x14
+    with bundle.open(info) as stream:
+        head = stream.read(8)
+        if head.startswith(b"vlrc"):
+            payload = head + stream.read(want - len(head))
+        elif head.startswith(b"gyvl") or len(head) < 8:
+            raise LiveryZipError("zipUnreadable")
+        else:
+            packed_length = struct.unpack_from("<I", head, 0)[0]
+            inflater = zlib.decompressobj()
+            payload = b""
+            left = min(packed_length, MAX_MEMBER_BYTES)
+            while len(payload) < want and left > 0:
+                chunk = stream.read(min(_PEEK_CHUNK, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+                payload += inflater.decompress(chunk, want - len(payload))
+                while len(payload) < want and inflater.unconsumed_tail:
+                    payload += inflater.decompress(inflater.unconsumed_tail, want - len(payload))
+    if len(payload) < want or not payload.startswith(b"vlrc"):
+        raise LiveryZipError("zipUnreadable")
+    return struct.unpack_from("<I", payload, 0x10)[0]
+
+
+def _acquired_from(names: list[str], mtime: float) -> str:
+    """並べ替えの「取得の新しい順」に使う 14 桁。名前に Livery_<車>_<日時> があればそれ、無ければ ZIP の時刻。"""
+    import time
+    for name in names:
+        match = _LIVERY.search(name)
+        if match:
+            return match.group(2)
+    return time.strftime("%Y%m%d%H%M%S", time.localtime(mtime))
+
+
+def read_zip_entry(path: Path, cars: Any) -> dict[str, Any]:
+    """ZIP 1 つを一覧の 1 件にする。ペイントでなければ LiveryZipError（reason で外した理由を分ける）。"""
+    from vinyl_groups.header_file import parse_header_bytes
+    try:
+        stat = path.stat()
+        with zipfile.ZipFile(path) as bundle:
+            members = _paint_members(bundle)
+            livery = members["C_livery"]
+            car_id = _peek_car_id(bundle, livery)
+            header = parse_header_bytes(bundle.read(members["header"])) if "header" in members else {}
+    except LiveryZipError:
+        raise
+    except Exception as exc:  # noqa: BLE001  壊れた ZIP・暗号化された ZIP
+        raise LiveryZipError("zipUnreadable") from exc
+    folder = livery.filename.replace("\\", "/").rsplit("/", 1)[0] if "/" in livery.filename.replace("\\", "/") else ""
+    return {"id": path.name, "title": header.get("title", ""), "creator": header.get("creator", ""),
+            "date": header.get("date", ""), "car": cars.name(car_id), "car_id": car_id,
+            "acquired": _acquired_from([folder, path.name], stat.st_mtime)}
+
+
+def read_folder_entry(path: Path, cars: Any) -> dict[str, Any]:
+    """ペイントのフォルダー 1 つを一覧の 1 件にする。車は名前の Livery_<車>_ から、無ければ C_livery から。"""
+    from vinyl_groups.header_file import parse_header_file
+    match = _LIVERY.fullmatch(path.name)
+    car_id = int(match.group(1)) if match else read_folder(path)["car_id"]
+    header = parse_header_file(path)
+    try:
+        mtime = (path / "C_livery").stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    return {"id": path.name, "title": header["title"], "creator": header["creator"], "date": header["date"],
+            "car": cars.name(car_id), "car_id": car_id, "acquired": _acquired_from([path.name], mtime)}
+
+
+def _is_paint_folder(path: str) -> bool:
+    return os.path.isfile(os.path.join(path, "C_livery"))
+
+
+def list_place(root: Path, cars: Any) -> dict[str, Any]:
+    """利用者が足した場所の一覧（2026-12-13）。ペイントのフォルダーとペイントの ZIP を混ぜて並べる。
+
+    見るのは直下と 1 階層下まで（作成者ごとにフォルダーを分ける使い方）。ペイントのフォルダー（C_livery がある）の中へは
+    入らない。各項目の id は場所からの相対（"/" 区切り）、path は開くときの場所、zip は ZIP かどうか。
+    並べなかった物の数は skipped（other・broken）。バイナルグループ（ZIP と LayerGroup_* のフォルダー）も混ぜて並べ、
+    印 kind="group" を付ける（2026-12-13）。
+    """
+    liveries = []
+    skipped = {"other": 0, "broken": 0}
+
+    def visit(entry: os.DirEntry, prefix: str, depth: int) -> None:
+        try:
+            if entry.is_file():
+                if not is_zip(entry.name):
+                    return
+                try:
+                    item = read_zip_entry(Path(entry.path), cars)
+                except LiveryZipError as exc:
+                    if exc.reason != "zipVinylGroup":
+                        raise
+                    item = read_group_zip_entry(Path(entry.path))
+            elif entry.is_dir():
+                if is_group_folder(entry.path):
+                    item = read_group_folder_entry(Path(entry.path))
+                    liveries.append({**item, "id": prefix + entry.name, "path": entry.path, "zip": False})
+                    return
+                if not _is_paint_folder(entry.path):
+                    if _LIVERY.fullmatch(entry.name):
+                        skipped["other"] += 1  # ペイントの名前なのに C_livery が無い
+                    elif depth == 0:
+                        for child in sorted(os.scandir(entry.path), key=lambda item: item.name.casefold()):
+                            visit(child, prefix + entry.name + "/", 1)
+                    return
+                item = read_folder_entry(Path(entry.path), cars)
+            else:
+                return
+        except LiveryZipError as exc:
+            skipped["other" if exc.reason == "zipNoLivery" else "broken"] += 1
+            return
+        except OSError:
+            skipped["broken"] += 1
+            return
+        liveries.append({**item, "id": prefix + entry.name, "path": entry.path, "zip": entry.is_file()})
+
+    for entry in sorted(os.scandir(root), key=lambda item: item.name.casefold()):
+        visit(entry, "", 0)
+    return {"liveries": liveries, "skipped": skipped}
+
+
+def read_place_thumb(path: Path) -> str:
+    """一覧の 1 件（ペイント・バイナルグループのフォルダーか ZIP）の縮小画像。"""
+    return read_zip_thumb(path) if is_zip(path.name) and path.is_file() else read_thumb(path)
+
+
+# ---- バイナルグループ（2026-12-13）。選ぶと、作業用のフォルダーへ LayerGroup_* の形で写して、バイナルグループの画面で開く ----
+def is_group_folder(path: Any) -> bool:
+    return os.path.isfile(os.path.join(str(path), GROUP_FILE))
+
+
+def _group_members(bundle: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
+    """ZIP の目次から、バイナルグループ 1 件の C_group・header・thumb.webp を探す（直下か 1 つのフォルダーの下）。"""
+    members = {}
+    for info in bundle.infolist():
+        parts = tuple(part for part in info.filename.replace("\\", "/").split("/") if part)
+        if not info.is_dir() and parts and parts[0] != "__MACOSX":
+            members[tuple(part.casefold() for part in parts)] = info
+    found = [parts for parts in members if parts[-1] == GROUP_FILE.casefold()]
+    if not found:
+        raise LiveryZipError("zipNoLivery")
+    if len(found) > 1:
+        raise LiveryZipError("zipManyLiveries")
+    parent = found[0][:-1]
+    if len(parent) > 1:
+        raise LiveryZipError("zipTooDeep")
+    result = {}
+    for name in (GROUP_FILE, "header", GROUP_THUMB):
+        info = members.get((*parent, name.casefold()))
+        if info is not None:
+            if info.file_size > MAX_MEMBER_BYTES:
+                raise LiveryZipError("zipUnreadable")
+            result[name] = info
+    return result
+
+
+def _group_entry(header: dict[str, Any], acquired: str) -> dict[str, Any]:
+    return {"title": header.get("title", ""), "creator": header.get("creator", ""), "date": header.get("date", ""),
+            "car": "", "car_id": None, "acquired": acquired, "kind": "group"}
+
+
+def read_group_zip_entry(path: Path) -> dict[str, Any]:
+    """バイナルグループの ZIP 1 つを一覧の 1 件にする（目次と header だけを読む）。"""
+    from vinyl_groups.header_file import parse_header_bytes
+    try:
+        stat = path.stat()
+        with zipfile.ZipFile(path) as bundle:
+            members = _group_members(bundle)
+            header = parse_header_bytes(bundle.read(members["header"])) if "header" in members else {}
+            folder = members[GROUP_FILE].filename.replace("\\", "/").rsplit("/", 1)[0] if "/" in members[GROUP_FILE].filename else ""
+    except LiveryZipError:
+        raise
+    except Exception as exc:  # noqa: BLE001  壊れた ZIP・暗号化された ZIP
+        raise LiveryZipError("zipUnreadable") from exc
+    return {**_group_entry(header, _acquired_from([folder, path.name], stat.st_mtime)), "id": path.name}
+
+
+def read_group_folder_entry(path: Path) -> dict[str, Any]:
+    """バイナルグループのフォルダー（C_group がある）1 つを一覧の 1 件にする。"""
+    from vinyl_groups.header_file import parse_header_file
+    try:
+        mtime = (path / GROUP_FILE).stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    import time
+    return {**_group_entry(parse_header_file(path), time.strftime("%Y%m%d%H%M%S", time.localtime(mtime))), "id": path.name}
+
+
+def is_group_source(value: Any) -> bool:
+    """バイナルグループ（LayerGroup_* などの C_group があるフォルダーか、C_group だけの ZIP）か。"""
+    text = str(value or "").strip()
+    if not text:
+        return False
+    if is_zip(text):
+        try:
+            with zipfile.ZipFile(text) as bundle:
+                return not any(Path(info.filename).name.casefold() == "c_livery" for info in bundle.infolist()) \
+                    and bool(_group_members(bundle))
+        except Exception:  # noqa: BLE001
+            return False
+    return is_group_folder(text)
+
+
+def group_folder_for(value: Any) -> Path:
+    """開くバイナルグループのフォルダー。ZIP と、名前が LayerGroup_* でないフォルダーは作業用のフォルダーへ写す。"""
+    path = Path(str(value or ""))
+    if not is_zip(path.name) and _GROUP.fullmatch(path.name) and is_group_folder(path):
+        return path
+    try:
+        if is_zip(path.name):
+            with zipfile.ZipFile(path) as bundle:
+                files = {name: bundle.read(info) for name, info in _group_members(bundle).items()}
+        else:
+            files = {name: (path / name).read_bytes() for name in (GROUP_FILE, "header", GROUP_THUMB) if (path / name).is_file()}
+    except LiveryZipError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise LiveryZipError("zipUnreadable") from exc
+    if GROUP_FILE not in files:
+        raise LiveryZipError("zipNoLivery")
+    stamp = hashlib.sha256(files[GROUP_FILE]).hexdigest()[:16]
+    root = extracted_groups_folder()
+    folder = root / f"LayerGroup_zip-{stamp}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, data in files.items():
+        partial = folder / (name + ".partial")
+        partial.write_bytes(data)
+        os.replace(partial, folder / name)
+    os.utime(folder)
+    old = sorted((item for item in root.iterdir() if _GROUP.fullmatch(item.name) and item != folder),
+                 key=lambda item: item.stat().st_mtime, reverse=True)
+    for item in old[KEEP_EXTRACTED - 1:]:
+        shutil.rmtree(item, ignore_errors=True)
+    return folder
+
+
+def extracted_groups_folder() -> Path:
+    return extracted_folder().parent / "zip-vinyl-groups"
+
+
+def other_source(path: Any) -> str:
+    """「ほかから開く...」で選んだファイルから、開く物（ZIP か、ペイントのフォルダー）の場所を決める。
+
+    ZIP はそのまま。C_livery・header・bigThumb.webp を選んだら、それが入ったフォルダー。ほかは LiveryZipError("fileNoLivery")。
+    """
+    chosen = Path(str(path or ""))
+    if is_zip(chosen.name):
+        return str(chosen)
+    if chosen.name.casefold() in ("c_livery", "header", THUMB_NAME.casefold()) and (chosen.parent / "C_livery").is_file():
+        return str(chosen.parent)
+    raise LiveryZipError("fileNoLivery")
+
+
+def read_zip_thumb(path: Path) -> str:
+    """ペイントの ZIP の縮小画像（bigThumb.webp）、バイナルグループの ZIP なら thumb.webp だけを読む。無い・読めなければ空。"""
+    try:
+        with zipfile.ZipFile(path) as bundle:
+            try:
+                info = _paint_members(bundle).get(THUMB_NAME)
+            except LiveryZipError as exc:
+                if exc.reason != "zipVinylGroup":
+                    raise
+                info = _group_members(bundle).get(GROUP_THUMB)
+            return thumb_url(bundle.read(info)) if info is not None else ""
+    except Exception:  # noqa: BLE001  縮小画像が無くても選べる
+        return ""
 
 
 def livery_from_files(files: dict[str, bytes]) -> dict[str, Any]:

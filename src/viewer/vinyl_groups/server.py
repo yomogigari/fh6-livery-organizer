@@ -61,8 +61,11 @@ class VinylGroupServer:
     def __init__(self, *, save_root: Path | str | None, game_folder: Path | str | None,
                  gamedb_path: Path | str | None = None, language: str = "ja",
                  initial_group: str = "", view_settings: dict[str, Any] | None = None,
-                 window_growth: int = 0, usage_cache_path: Path | str | None = None) -> None:
+                 window_growth: int = 0, usage_cache_path: Path | str | None = None,
+                 paint_root: Path | str | None = None) -> None:
         self._save_root = Path(save_root) if save_root else None
+        # 車に貼って見るときの下地のペイントの場所（省けば保存のデータ。ZIP などを作業用のフォルダーで開くとき。2026-12-13）
+        self._paint_root = Path(paint_root) if paint_root else None
         self._game_folder = Path(game_folder) if game_folder else None
         self._gamedb_path = Path(gamedb_path) if gamedb_path else None
         self._language = language if language in ("ja", "en") else "ja"
@@ -87,12 +90,17 @@ class VinylGroupServer:
         return self._save_root
 
     @property
+    def paint_root(self) -> Path | None:
+        return self._paint_root
+
+    @property
     def game_folder(self) -> Path | None:
         return self._game_folder
 
     def set_save_root(self, value: Path | str) -> None:
         with self._lock:
             self._save_root = catalog.resolve_save_root(value)
+            self._paint_root = None  # 選び直した保存のデータの中のペイントを下地にする
             self._inputs.clear()
 
     def set_window_growth(self, value: int) -> None:
@@ -255,7 +263,7 @@ class VinylGroupServer:
         from .usage import CarNames
         if self._game_folder is None or self._save_root is None:
             return []
-        return on_car.list_cars(self._save_root, self._game_folder,
+        return on_car.list_cars(self._paint_root or self._save_root, self._game_folder,
                                 CarNames(self._gamedb_path, self._game_folder, self._language))
 
     def livery_folder(self, name: str) -> Path | None:

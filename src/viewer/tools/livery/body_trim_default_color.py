@@ -883,6 +883,11 @@ def _export_texture_png_uncached(reader: _TextureReader, game_ref: str, output_d
 # 色と透明度（BaseColorAlphaTexture）をそのまま貼るので、透明度つきの PNG（最大 2048px、sRGB のまま）で書き出す
 # （2026-11-22、Car 1477 の Ford のロゴ・文字。512px の BC7 では文字がつぶれる）。
 FACTORY_LIVERY_FAMILY = "car_livery"
+# 純正の模様の板のファイル（bodyLivery_a.modelbin 等。名前に livery を含む ModelBin。窓の板 glass…Livery… は除く）
+PLATE_SOURCE_ENTRY = re.compile(r"(^|/)(?!glass)[^/]*livery[^/]*\.modelbin$", re.IGNORECASE)
+# 窓の純正の模様の板のファイル（glassFLivery_a.modelbin 等。GLB の役割 glass）。ページは Stripes の結び付きで見分け、
+# 原本の材質が car_livery の記録があれば模様を描く（viewer.js の isGlassLiverySheetMesh）
+GLASS_SHEET_SOURCE_ENTRY = re.compile(r"(^|/)glass[^/]*livery[^/]*\.modelbin$", re.IGNORECASE)
 FACTORY_LIVERY_TEXTURE_PARAMETER = "BaseColorAlphaTexture_Texture"
 FACTORY_LIVERY_TEXTURE_MAX_SIZE = 2048
 
@@ -2146,12 +2151,24 @@ def build_body_trim_colors(mesh_path: Path | str, *, content_root: Path | str,
         extras = node.get("extras") or {}
         if extras.get("lo4fh6_role") not in TRIM_ROLES:
             material_name = str(extras.get("lo4fh6_material_name") or "").lower()
+            # 純正の模様の板のファイル（*livery*.modelbin。窓の板は除く）の塗装の部品は、材質名によらず板として調べる
+            # （2026-12-13。4145 FURSTY の板は材質名が Steel・Aluminum 等で、名前の判定に当たらずロゴが出なかった）。
+            # 原本の材質が car_livery の記録だけが残る（下の factory_only）。
+            if PLATE_SOURCE_ENTRY.search(str(extras.get("lo4fh6_source_entry") or "").replace("\\", "/")):
+                material_name += "|livery"
             sha = extras.get("lo4fh6_original_material_sha256")
+            # 窓の板のファイルの部品（役割 glass）も板として調べる（2026-12-15）。今までは塗装の板と材質を共有する部品
+            # だけ記録があり、窓の板だけが使う材質（4145 FURSTY のフロントガラスの「12」の Aluminum）は記録が無く隠れていた。
+            glass_sheet = (extras.get("lo4fh6_role") == "glass" and GLASS_SHEET_SOURCE_ENTRY.search(
+                str(extras.get("lo4fh6_source_entry") or "").replace("\\", "/")) is not None)
             unbound = UNBOUND_BINDING.fullmatch(str(extras.get("lo4fh6_material_binding_hash") or "")) is not None
             if extras.get("lo4fh6_role") == "paint" and unbound and not (
                     "livery" in material_name or "sticker" in material_name):
                 if isinstance(sha, str) and len(sha) == 64 and sha.lower() not in wanted:
                     carbon_only.add(sha.lower())
+            elif glass_sheet:
+                if isinstance(sha, str) and len(sha) == 64 and sha.lower() not in wanted:
+                    factory_only.add(sha.lower())
             elif extras.get("lo4fh6_role") != "paint" or not ("livery" in material_name or "sticker" in material_name):
                 continue
             elif isinstance(sha, str) and len(sha) == 64 and sha.lower() not in wanted:
@@ -2385,7 +2402,11 @@ def carbin_placement_overrides(document: dict, vehicle_archive: Path
 #      足した（#222。2026-12-06）。#222 は版を上げずコードの SHA の鍵だけで作り直していたので、まとめ
 #      feature/integrate-20261206 で r13（#221）と両方を含む版として上げた。
 # r15：塗装の材質の利用者のペイントの印（user_livery、UserLiverySwitchBool）を足した（2026-12-08。模様の無い外装の調べ）。
-BODY_TRIM_CACHE_REVISION = "r15-20261208-user-livery"
+# r16：純正の模様の板のファイル（*livery*.modelbin）の塗装の部品を、材質名によらず板として調べるようにした
+#      （2026-12-13。4145 FURSTY のロゴ）。
+# r17：窓の純正の模様の板のファイル（glass*Livery*.modelbin、役割 glass）の部品の材質も板として調べるようにした
+#      （2026-12-15。4145 FURSTY のフロントガラスの「12」）。
+BODY_TRIM_CACHE_REVISION = "r17-20261215-glass-livery-sheet"
 BODY_TRIM_CACHE_KIND = "body-trim-colors"
 _TEXTURE_FILE = re.compile(r"[0-9a-f]{64}\.png")
 

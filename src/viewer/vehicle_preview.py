@@ -689,10 +689,13 @@ def _enrich_material_contract_from_runtime(
     material_path = str(material.get("material_path") or "")
     if not material_path:
         return material
+    # 車の ZIP の場所（VehicleAsset.archive_path は文字）を Path にして渡す。文字のままだと読み取りの中の
+    # path.is_file() で AttributeError になり、車種ごとの材質（carColors/<車>_BaseLivery 等、車の ZIP の中だけにある物）の
+    # runtime_material が available にならなかった（2026-12-15 に直した）。
     runtime = inspect_game_material_runtime(
         _runtime_content_root(game_folder),
         material_path,
-        vehicle_archive=asset.archive_path,
+        vehicle_archive=Path(asset.archive_path) if asset is not None and asset.archive_path else None,
     )
     material["runtime_material"] = runtime
     if not runtime.get("available"):
@@ -860,6 +863,59 @@ def _factory_livery_sticker_contract(diagnostics: dict) -> dict:
         "visible": valid_count and shape_count == 0,
         "selected_bindings": sorted(selected),
     }
+
+
+def _manufacturer_color_slot_bindings(diagnostics: dict, asset: "VehicleAsset") -> list[str]:
+    """記録がメーカー指定の塗る場所のうち、その工場出荷色の項目の材質が色の塗装（純正の模様・NoDraw でない）の
+    結び付き（大文字 16 桁）。読めなければ空。"""
+    from tools.livery.manufacturer_colors import ManufacturerColorError, read_vehicle_manufacturer_colors, slot_entry
+    records = ((diagnostics.get("candidate_material_yrvl") or {}).get("records") or []
+               if isinstance(diagnostics, dict) else [])
+    try:
+        _member, palette = read_vehicle_manufacturer_colors(asset)
+    except (OSError, ValueError, KeyError, ManufacturerColorError):
+        return []
+    by_selector = {color.selector: color for color in palette}
+    result = set()
+    for record in records:
+        selector = record.get("manufacturer_color_selector_raw")
+        identifier = str(record.get("material_identifier_hex") or "")
+        if type(selector) is not int or selector == 0xFFFFFFFF or not re.fullmatch(r"[0-9a-fA-F]{16}", identifier):
+            continue
+        color = by_selector.get(selector)
+        binding = bytes.fromhex(identifier)[::-1].hex().upper()
+        entry = slot_entry(color, binding_hex=binding, non_color=True) if color is not None else None
+        if entry is not None and not entry.get("slot_material_kind"):
+            result.add(binding)
+    return sorted(result)
+
+
+def _manufacturer_slot_entries(material: dict, asset: "VehicleAsset") -> list[tuple[list[str], str]]:
+    """地の塗装の工場出荷色（選択番号 manufacturer_selector）の項目ごとの (スロット名の並び, 材質の場所)。
+
+    純正の模様の材質が先頭の項目でなく Stripes・Body_SecondaryColor 等にある車（2026-12-15）に使う。読めなければ空。"""
+    from tools.livery.manufacturer_colors import ManufacturerColorError, read_vehicle_manufacturer_colors
+    selector = (material or {}).get("manufacturer_selector") if isinstance(material, dict) else None
+    if type(selector) is not int:
+        return []
+    try:
+        _member, palette = read_vehicle_manufacturer_colors(asset)
+    except (OSError, ValueError, KeyError, ManufacturerColorError):
+        return []
+    color = next((item for item in palette if item.selector == selector and item.enabled), None)
+    if color is None:
+        return []
+    return [(list(names), str(path)) for names, _rgb, path in color.slot_entries if names and path]
+
+
+def _stock_livery_turned_off(source: Path | str | None) -> bool:
+    """ペイント無しで開いた車で、利用者が「純正のペイント」を外したか（plain_paint の stock_livery が "off"）。"""
+    try:
+        import plain_paint
+        sidecar = plain_paint.read_sidecar(source)
+    except Exception:  # noqa: BLE001  控えが読めなければ今までどおり（外していない）
+        return False
+    return bool(sidecar) and sidecar.get("stock_livery") == plain_paint.STOCK_LIVERY_OFF
 
 
 def _carbon_record_display(selection: dict, material: dict) -> tuple[str | None, str]:
@@ -4749,6 +4805,9 @@ def _main() -> int:
     # 旧参照製品作成v12キャッシュはそのまま保護し、自動流用・上書きしない。
     firstparty_original_sha256 = sha256_file(Path(asset.archive_path))
     firstparty_cache_id = firstparty_original_sha256
+    if "_traffic_" in asset.model_code.casefold():
+        # 交通の車は 2026-12-13 に LOD の段階の選び方を直した（車体が残らない形を前に作っていた）。前の形を使わない
+        firstparty_cache_id += "-lod1"
     mesh_dir = vehicle_cache_root / "meshes"
     mesh_dir.mkdir(parents=True, exist_ok=True)
     # 同梱ConverterのCarbin経路は再現可能なStock／既定Upgradeだけを構成する。
@@ -4991,6 +5050,26 @@ def _main() -> int:
         contract["base_paint_material"] = base_paint_material
         # 純正の模様の板を見せるか（層の無いデザインで、記録がメーカー指定のときだけ。2026-11-22）。
         contract["factory_livery_stickers"] = _factory_livery_sticker_contract(yrvl_diagnostics)
+        # 純正のペイントの地の模様（2026-12-13）：地の塗装の材質（工場出荷色の BaseLivery）が焼き込みの模様の画像を
+        # 持つときに、板と同じ条件で車体に貼る。ペイント無しで「純正のペイント」を外した車は、板も地の模様も出さない。
+        stock_livery_off = _stock_livery_turned_off(source)
+        if stock_livery_off:
+            contract["factory_livery_stickers"]["visible"] = False
+            contract["factory_livery_stickers"]["turned_off"] = True
+        if asset is not None:
+            # 板のファイル（*livery*.modelbin）の名前だけで板と分かった部品のうち、選ばれた工場出荷色の項目の材質が
+            # 色の塗装の塗る場所（2577 F12tdf の Stripes は黄色の giallomodena）は、ゲームではその色で塗られる。
+            # その結び付きをページへ渡し、ページはそれらの部品を板にしない（2026-12-13）。
+            contract["factory_livery_stickers"]["color_slot_bindings"] = _manufacturer_color_slot_bindings(
+                yrvl_diagnostics, asset)
+            from tools.livery.stock_livery import stock_livery_contract
+            contract["stock_livery"] = stock_livery_contract(
+                base_paint_material, contract["factory_livery_stickers"],
+                content_root=normalize_fh6_game_folder(game_folder) if game_folder is not None else None,
+                vehicle_archive=Path(asset.archive_path), texture_dir=vehicle_cache_root / "body-trim-textures",
+                model_code=str(asset.model_code or ""), turned_off=stock_livery_off,
+                slot_entries=_manufacturer_slot_entries(base_paint_material, asset),
+            )
         # ミラーのカバー・キャリパーは、ペイントの Mirror・Brakes の記録の色で描く（記録が無い車は従来どおり）。
         if asset is not None:
             contract["named_paint_groups"] = _named_paint_groups_contract(

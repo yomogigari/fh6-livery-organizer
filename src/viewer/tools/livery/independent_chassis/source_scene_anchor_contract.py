@@ -16,7 +16,7 @@ import numpy as np
 from .carbin_reader import parse_carbin
 from .modelbin_geometry_decoder import parse_bundle
 from .source_skeleton_pose import read_bones, world_bone_matrices
-from .source_stock_scene import _source_entry, _highest_detail_lod
+from .source_stock_scene import _source_entry, _highest_detail_lod, _scene_detail_lod
 
 
 class SourceSceneAnchorError(ValueError):
@@ -83,7 +83,7 @@ def audit_original_scene_anchors(archive: Path | str) -> dict:
         bones = read_bones(skeleton_raw, skels[0])
         # 階層を確かめる。これらの行列は、描く車にはかけない。
         world_bone_matrices(bones)
-        lod = _highest_detail_lod(scene["lod"])
+        lod = _scene_detail_lod(scene)
         selected = 0
         nonroot = 0
         unresolved_root = 0

@@ -30,13 +30,21 @@ class SourceStaticSelectionError(ValueError):
 def static_lod_stage(scene: dict) -> int:
     """静止のプレビューで描く LOD の段階の印（車の Carbin の LOD の宣言のうち、一番詳しい段階）。
 
-    source_stock_scene._highest_detail_lod と同じ。LOD の宣言の無い合成の場面（試験用）は LODS（bit0）。
+    source_stock_scene._scene_detail_lod と同じ。LOD の宣言の無い合成の場面（試験用）は LODS（bit0）。
     """
     mask = scene.get('lod') if isinstance(scene, dict) else None
     if mask is None:
         return 1
     if type(mask) is not int:
         raise SourceStaticSelectionError('original Carbin LOD declaration is invalid')
+    # 車体（exterior/platform・exterior/body の Stock の部品）が描かれる一番詳しい段階（交通の車は LOD1。2026-12-13）
+    own = [int(getattr(m, 'lod_flags', 0) or 0) for m in scene.get('models') or ()
+           if getattr(m, 'stock', False) and any(t in str(getattr(m, 'path', '')).replace(chr(92), '/').casefold()
+                                                 for t in ('/exterior/platform/', '/exterior/body/'))]
+    own = [flags for flags in own if flags]
+    for bit in range(7):
+        if mask & (1 << bit) and (not own or any(flags & (1 << bit) for flags in own)):
+            return 1 << bit
     for bit in range(7):
         if mask & (1 << bit):
             return 1 << bit

@@ -45,6 +45,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--save-root", default="")
     parser.add_argument("--game-folder", default="")
     parser.add_argument("--group", default="")
+    # 車に貼って見るときの下地のペイントを探す場所（--group で作業用のフォルダーの 1 件を開くとき。2026-12-13）
+    parser.add_argument("--paint-root", default="")
     parser.add_argument("--database", default="")
     parser.add_argument("--language", default="", choices=("", "ja", "en"))
     parser.add_argument("--serve-only", action="store_true")
@@ -121,8 +123,12 @@ def resolve_inputs(args: argparse.Namespace) -> dict[str, Any]:
             database = Path(resolution.path) if resolution is not None else None
         except (ValueError, OSError):
             database = None
+    paint_root: Path | None = None
+    if args.paint_root and Path(args.paint_root).expanduser().is_dir():
+        paint_root = catalog.resolve_save_root(args.paint_root)
     return {"save_root": save_root, "game_folder": game_folder, "database": database,
-            "language": language, "initial_group": initial_group, "view_settings": stored_view_settings(suite)}
+            "language": language, "initial_group": initial_group, "view_settings": stored_view_settings(suite),
+            "paint_root": paint_root}
 
 
 class VinylGroupJsApi:
@@ -266,7 +272,7 @@ def show_group_on_car(server: VinylGroupServer, group_id: Any, car_id: Any, base
     if group is None or game is None:
         return {"ok": False, "reason": "not-found"}
     try:
-        folder = on_car.build(root, game, group, car_id, base_id, options)
+        folder = on_car.build(server.paint_root or root, game, group, car_id, base_id, options)
     except on_car.OnCarError as exc:
         return {"ok": False, "reason": exc.reason}
     except Exception as exc:  # noqa: BLE001 - 失敗の理由はページに返す
@@ -322,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
     server = VinylGroupServer(save_root=inputs["save_root"], game_folder=inputs["game_folder"],
                               gamedb_path=inputs["database"], language=inputs["language"],
                               initial_group=inputs["initial_group"], view_settings=inputs["view_settings"],
-                              usage_cache_path=default_usage_cache_path())
+                              usage_cache_path=default_usage_cache_path(), paint_root=inputs.get("paint_root"))
     if args.serve_only:
         return _serve_only(server)
     try:

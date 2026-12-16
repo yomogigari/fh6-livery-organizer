@@ -7,8 +7,8 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import PurePosixPath
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
 from typing import Any
 import zipfile
 
@@ -56,6 +56,9 @@ class ManufacturerColor:
     # 項目ごとの (材質のスロット名, 色, 材質の場所)。先頭の項目以外（2 色目・3 色目・ホイール・飾りなど）も持つ
     # （2026-12-06。slot_entry で塗る場所の名前から引く）
     slot_entries: tuple[tuple[tuple[str, ...], tuple[float, float, float] | None, str], ...] = ()
+    # 先頭の項目の色の出所（2026-12-15）。"palette"＝原本の見本の色。ほかは見本の色が仮の値（#ff00ff）で代わりにした色
+    # （fill_placeholder_previews の (1)〜(3)）
+    preview_source: str = "palette"
 
     def public_metadata(self) -> dict[str, Any]:
         return {
@@ -73,6 +76,7 @@ class ManufacturerColor:
             "material_path": self.material_path,
             "material_slots": list(self.material_slots),
             "material_index_mask": self.material_index_mask,
+            **({"preview_source": self.preview_source} if self.preview_source != "palette" else {}),
         }
 
 
@@ -192,7 +196,10 @@ def _palette_members(names: list[str]) -> list[str]:
 
 
 def read_vehicle_manufacturer_colors(asset: VehicleAsset) -> tuple[str, list[ManufacturerColor]]:
-    """車両 ZIP の ManufacturerColors.bin を読み、(ZIP 内の名前, 色の一覧) を返す。"""
+    """車両 ZIP の ManufacturerColors.bin を読み、(ZIP 内の名前, 色の一覧) を返す。
+
+    見本の色が仮の値（#ff00ff）の項目は、fill_placeholder_previews で代わりの色にする（2026-12-15）。
+    """
     with zipfile.ZipFile(asset.archive_path) as bundle:
         members = _palette_members(bundle.namelist())
         if not members:
@@ -204,10 +211,155 @@ def read_vehicle_manufacturer_colors(asset: VehicleAsset) -> tuple[str, list[Man
             except ManufacturerColorError as exc:
                 failures.append(f"{_member_key(member)}: {exc}")
                 continue
-            return str(_member_key(member)), colors
+            return str(_member_key(member)), fill_placeholder_previews(Path(asset.archive_path), colors)
     raise ManufacturerColorError(
         f"{asset.archive_name} has no decodable manufacturercolors.bin: " + "; ".join(failures[:4])
     )
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# 見本の色が仮の値（#ff00ff）の項目の代わりの色（2026-12-15）
+#
+# 原本の 3 車種（PG_BoxTruck_Traffic_14・PG_Bus_Traffic_14・PG_FlatbedTruck_Traffic_18。ゲーム独自の汎用の交通の車）は、
+# ManufacturerColors.bin の全部の選択番号で、見本の色（項目の色・記録の末尾の色）が (1, 0, 1)。全 705 車種でこの値は
+# この 3 車種の先頭の項目だけ。項目の材質はきちんと書かれていて（_fmnext/pg_trafficcarcolors_pbc/<メーカー>/<色>.materialbin、
+# シェーダー car_traffic_paint_pbc）、ゲームはその材質の値（PaintColorColorParam・FlakeColorColorParam・FlakeAmount）で
+# 車体を描く。見本の色は画面の色見本だけに使う値で、この 3 車種では埋められていない仮の値と見なす。
+# 代わりの色は次の順に決める（根拠と撮影は docs/quality/change-records/RENDER-CLAUDE-PG-TRAFFIC-COLOR-20261215.json）。
+#   (1) 同じ材質（場所が完全に一致）を使う、ほかの交通の車（同じフォルダーの *_Traffic_* の ZIP）の見本の色。
+#       ゲーム自身がその材質に付けた色見本（例：frozen_white_solid_for は TOY_JPNTaxi_Traffic_17 の #e1e6e6）。
+#   (2) 材質の値から：sRGB(PaintColor × (1 − FlakeAmount) + FlakeColor × FlakeAmount)。見本の色が入っている
+#       同じシェーダーの 67 の組で、試した簡単な式の中で見本との差（中央値）が一番小さかった（0.150。地の色だけ 0.182）。
+#   (3) どちらも無ければ白（frozen_white 等、交通の車の選択 0 は白）。
+PLACEHOLDER_PREVIEW_RGB = (1.0, 0.0, 1.0)
+TRAFFIC_PAINT_FAMILY = "car_traffic_paint_pbc"
+PLACEHOLDER_FALLBACK_RGB = (1.0, 1.0, 1.0)
+
+
+def is_placeholder_preview(rgb: tuple[float, float, float] | None) -> bool:
+    """見本の色が仮の値（#ff00ff）か。"""
+    return rgb is not None and all(abs(float(a) - b) < 1e-6 for a, b in zip(rgb, PLACEHOLDER_PREVIEW_RGB))
+
+
+def _linear_to_srgb(value: float) -> float:
+    value = min(1.0, max(0.0, float(value)))
+    return value * 12.92 if value <= 0.0031308 else 1.055 * value ** (1.0 / 2.4) - 0.055
+
+
+def _content_root_of(archive: Path) -> Path:
+    """車両 ZIP（<Content>/media/cars/<名前>.zip）の Content。"""
+    return archive.resolve().parent.parent.parent
+
+
+def _sibling_traffic_previews(archive: Path) -> dict[str, tuple[float, float, float]]:
+    """同じフォルダーのほかの交通の車（*_Traffic_*）の、材質の場所（小文字）→ 見本の色（仮の値でない物、名前順で最初）。"""
+    found: dict[str, tuple[float, float, float]] = {}
+    folder = archive.resolve().parent
+    try:
+        siblings = sorted(p for p in folder.iterdir()
+                          if p.suffix.casefold() == ".zip" and "_traffic_" in p.name.casefold()
+                          and p.name.casefold() != archive.name.casefold())
+    except OSError:
+        return found
+    for path in siblings:
+        try:
+            with zipfile.ZipFile(path) as bundle:
+                members = _palette_members(bundle.namelist())
+                if not members:
+                    continue
+                palette = decode_manufacturer_colors(bundle.read(members[0]))
+        except (OSError, zipfile.BadZipFile, ManufacturerColorError):
+            continue
+        for color in palette:
+            for _names, rgb, material in color.slot_entries:
+                key = material.replace("/", "\\").casefold()
+                if material and rgb is not None and not is_placeholder_preview(rgb) and key not in found:
+                    found[key] = rgb
+    return found
+
+
+def _material_derived_preview(content: Path, material_path: str) -> tuple[float, float, float] | None:
+    """交通の塗装の材質（car_traffic_paint_pbc）の値から、見本に相当する色（0〜1 の sRGB）。読めなければ None。"""
+    try:
+        from .finish_materials import _values
+        from .material_runtime import inspect_game_material_runtime
+        runtime = inspect_game_material_runtime(content, material_path)
+        family = str(runtime.get("shader_family") or "")
+        if not runtime.get("available") or family.casefold() != TRAFFIC_PAINT_FAMILY:
+            return None
+        values, _bindings = _values(runtime, content, family)
+        paint = values.get("PaintColorColorParam")
+        flake = values.get("FlakeColorColorParam")
+        amount = values.get("FlakeAmount_floatVal")
+        if (not isinstance(paint, (list, tuple)) or len(paint) < 3 or not isinstance(flake, (list, tuple))
+                or len(flake) < 3 or not isinstance(amount, (int, float))):
+            return None
+        amount = min(1.0, max(0.0, float(amount)))
+        return tuple(_linear_to_srgb(float(p) * (1.0 - amount) + float(f) * amount)
+                     for p, f in zip(paint[:3], flake[:3]))
+    except Exception:  # noqa: BLE001  原本を読めなければ次の決め方へ
+        return None
+
+
+_PLACEHOLDER_MEMO: dict[tuple, list[ManufacturerColor]] = {}
+
+
+def fill_placeholder_previews(archive: Path, colors: list[ManufacturerColor]) -> list[ManufacturerColor]:
+    """見本の色が仮の値（#ff00ff）の項目を、代わりの色にした一覧（上の (1)〜(3)）。仮の値が無ければそのまま返す。
+
+    代わりにした色の選択番号は preview_source（"same_material_preview"・"material_paint_flake"・"fallback_white"）を持つ。
+    """
+    if not any(is_placeholder_preview(rgb) for color in colors for _n, rgb, _m in color.slot_entries) and \
+            not any(is_placeholder_preview(color.group_primary_rgb) for color in colors):
+        return colors
+    try:
+        stat = archive.stat()
+        key = (str(archive.resolve()).casefold(), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        key = None
+    if key is not None and key in _PLACEHOLDER_MEMO:
+        return list(_PLACEHOLDER_MEMO[key])
+    content = _content_root_of(archive)
+    siblings: dict[str, tuple[float, float, float]] | None = None
+    derived: dict[str, tuple[tuple[float, float, float], str]] = {}
+
+    def substitute(material: str) -> tuple[tuple[float, float, float], str]:
+        nonlocal siblings
+        mkey = material.replace("/", "\\").casefold()
+        if mkey in derived:
+            return derived[mkey]
+        if siblings is None:
+            siblings = _sibling_traffic_previews(archive)
+        if material and mkey in siblings:
+            result = (siblings[mkey], "same_material_preview")
+        else:
+            rgb = _material_derived_preview(content, material) if material else None
+            result = (rgb, "material_paint_flake") if rgb is not None else (PLACEHOLDER_FALLBACK_RGB, "fallback_white")
+        derived[mkey] = result
+        return result
+
+    filled: list[ManufacturerColor] = []
+    for color in colors:
+        entries = []
+        source = color.preview_source
+        for names, rgb, material in color.slot_entries:
+            if is_placeholder_preview(rgb):
+                rgb, entry_source = substitute(material)
+                if not entries:
+                    source = entry_source
+            entries.append((names, rgb, material))
+        primary = entries[0][1] if entries else color.primary_rgb
+        group_primary = color.group_primary_rgb
+        if is_placeholder_preview(group_primary):
+            group_primary = primary if not is_placeholder_preview(primary) else PLACEHOLDER_FALLBACK_RGB
+        secondary = color.secondary_rgb
+        if is_placeholder_preview(secondary):
+            secondary = entries[1][1] if len(entries) > 1 else group_primary
+        filled.append(replace(color, primary_rgb=primary, group_primary_rgb=group_primary, secondary_rgb=secondary,
+                              slot_entries=tuple(entries), preview_source=source))
+    if key is not None:
+        _PLACEHOLDER_MEMO[key] = list(filled)
+    return filled
 
 
 def resolve_vehicle_manufacturer_slot_color(asset: VehicleAsset, selector: int, *, slot: str = "",

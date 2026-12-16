@@ -164,7 +164,12 @@ def _call_select(scene, resolver, selections, flags: int, lod_stage):
     if entry is None:
         return None
     if lod_stage is None:
-        stage = 0
+        # 段階は Python の決め方（車体のある一番詳しい段階。交通の車は LOD1。2026-12-13）で決めて渡す
+        from .independent_chassis.source_static_preview_selection import static_lod_stage
+        try:
+            stage = static_lod_stage(scene)
+        except Exception:  # noqa: BLE001  決められない場面は Python の道で同じ例外にする
+            return None
     elif type(lod_stage) is int and 0 < lod_stage < 1 << 31:
         stage = lod_stage
     else:
