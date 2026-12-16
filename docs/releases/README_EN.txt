@@ -1,7 +1,7 @@
-Livery Organizer for FH6 v0.9.0 Preview
+Livery Organizer for FH6 v0.9.5 Preview
 =======================================
 
-Release date: 2026-12-12
+Release date: 2026-12-17
 
 Livery Organizer for FH6 is a Windows tool for listing, searching, and organizing
 paint designs (liveries) downloaded in the PC version of Forza Horizon 6.
@@ -18,24 +18,18 @@ This distribution contains three tools:
 
 This release is a preview version.
 
-In v0.9.0, Livery Viewer for FH6 adds opening and closing doors, hood and
-trunk, viewing a car without a livery, light colors (Standard, Morning, Day,
-Afternoon, Dusk, Twilight and Night, with each car's own light color), a driver
-view, garage walls and flipping the car, and a choice of wheel size. Window
-colors, body kit names and in-place kit switching, and paint finishes are
-improved, and the wait on a car opened for the first time and the lag while
-resizing the window are reduced. The rendering of Livery Viewer for FH6 does
-not exactly match the in-game appearance.
+In v0.9.5, Livery Viewer for FH6 draws the factory livery (base pattern and
+logos) on cars opened without a paint, adds the "Garage (game reflections)"
+lighting, and opens traffic cars. The paint picker can list paints from added
+locations (folders and ZIPs) and vinyl groups, and the "Paint" field in the
+settings window can be searched by typing. A gentle notice is shown when the
+view is slow. The rendering of Livery Viewer for FH6 does not exactly match the
+in-game appearance.
 
-Organizer now lists purchased paints (auction house and aftermarket) too, and
-adds "Back up save data (ZIP)..." to copy the whole save data into a ZIP and
-"Similar image candidates". The Excel (.xlsx) report is created only when "Also
-create Excel (.xlsx)" is ON in the main window (OFF by default). Dates and
-times are shown as YYYY/MM/DD in Japanese and DD/MM/YYYY in English.
-Navigator Bridge adds "Move from the current position" (off by default), which
-moves from the current position without reopening My Designs.
+Organizer and Navigator Bridge only change their version number (the features
+are the same as v0.9.0).
 
-All three tools are v0.9.0. They share settings such as the language, theme
+All three tools are v0.9.5. They share settings such as the language, theme
 (Follow system / Light / Dark), and the FH6 installation and GameSave folders.
 Replace the three tools together.
 
@@ -50,8 +44,8 @@ package revision 5 (adds the 14 cars from the December 2026 FH6 update). See the
 
 ■ Release files
 
-Extracting the release ZIP (Livery-Organizer-for-FH6-v0.9.0-preview.zip) creates
-a folder named after the version (Livery-Organizer-for-FH6-v0.9.0-preview) that
+Extracting the release ZIP (Livery-Organizer-for-FH6-v0.9.5-preview.zip) creates
+a folder named after the version (Livery-Organizer-for-FH6-v0.9.5-preview) that
 contains the following files:
 
 Livery-Organizer-for-FH6.exe
@@ -150,8 +144,8 @@ on the FH6 car body. It reads the FH6 game assets and the GameSave livery
 - At the top right of the preview window, the frequently used controls (Auto
   rotate, Lights, image saving, Quit Viewer) are always shown, and "Body &
   parts", "Display" (Image quality, Auto-rotate speed, Language), "Lighting"
-  (Game style, Xbox style, Studio style, Match HDR display look), and "Demo
-  privacy" are grouped into collapsible sections. The settings chosen in the
+  (Game style, Xbox style, Studio style, Garage (game reflections), Match HDR
+  display look), and "Demo privacy" are grouped into collapsible sections. The settings chosen in the
   window and the window size and position are used again the next time.
 - The rendering does not exactly match the in-game appearance. It has not been
   verified to match the Xbox or PC game screen.
