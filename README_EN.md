@@ -28,7 +28,7 @@ This repository and the release package contain three tools:
 
 - **Factory livery**: when a car that comes with a factory livery (such as a race car) is opened without a paint (with the factory finish), its base pattern and logo plates are rendered. Patterns on items other than Body (stripes, second color and so on) are also applied, with the metallic look and roughness taken from the original images. Clear the **Factory livery** check box under **No livery** in the 3D window to render the car in its plain color.
 - **"Garage (game reflections)" lighting**: lights, floor and background are the same as Xbox style; only the reflections on the body and glass come from the game's garage environment map. When the original cannot be read, the Xbox style reflections are used.
-- **Traffic cars**: traffic cars that cannot take a paint (14 of 15) can now be opened with the body color only. The issue where the PG trucks and bus were shown with a magenta body has been fixed.
+- **Traffic cars**: cars that players cannot use (traffic cars, 14 of 15) can now be opened with the body color only. The issue where the PG trucks and bus were shown with a magenta body has been fixed.
 - **Paint picker**: the paints in folders registered with **Add a location...** (directly inside and one folder deep, including ZIPs) are now listed. Vinyl groups are also listed and open in the vinyl group window. In the settings window, you can search the **Paint** field by entering a title, creator or car name.
 - **When the view is slow**: a message is shown at the bottom of the window when the view is not rendered on the GPU or the frame rate stays low (image quality is not changed automatically). The GPU name and FPS are recorded in the log.
 - The names of the McLaren F1's storage compartments are now shown in the open and close list.
@@ -110,7 +110,7 @@ Main things you can do in the 3D preview window (see [src/viewer/README.md](src/
 - **Viewing a car without a livery**: in the Viewer settings window, search a car by name and view it without a paint, choosing black, red, white, silver or a factory color of the car, the finish, and the colors for Body 2, Rims and Brakes. An open car can also be switched with **No livery** in the 3D window.
 - **Factory livery**: when a car that comes with a factory livery is opened without a paint (with the factory finish), its base pattern and logo plates are rendered. Clear the **Factory livery** check box under **No livery** in the 3D window to render the car in its plain color.
 - **Garage (game reflections)**: one of the lighting choices. Lights, floor and background are the same as Xbox style; only the reflections on the body and glass come from the game's garage environment map.
-- **Traffic cars**: traffic cars that cannot take a paint can also be opened without a livery, with the body color only.
+- **Traffic cars**: cars that players cannot use (traffic cars) can also be opened without a livery, with the body color only.
 - **Wheel size**: choose the front and rear rim diameter and tire width from the values you can pick in the game (requires the GameDB).
 - **Body kits**: kit names use the game's words, and kits switch in place in the window (a kit chosen for the first time can take a while to prepare).
 - **Window color**: the livery on parts drawn as windows is mixed into the window color in the same ratio as the game's windows.

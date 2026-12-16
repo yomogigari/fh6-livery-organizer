@@ -18,7 +18,7 @@
 - 窓の板の文字が、同じ板の後の帯に隠れていた不具合を直した（板を深さを書く形で描く）。
 - 車の書庫の中だけにある材質の値（runtime_material）が読めていなかった不具合を直した。
 - 照明の選択肢に「ガレージ（ゲームの映り込み）」を足した。光・床・露出・背景は Xbox風 と同じで、車体・ガラスの映り込みだけを、ゲームの原本にあるガレージの環境マップから作る（ファイルには書かず、キャッシュは増えない）。原本が無い・GPU が受け取れないときは Xbox風 の映り込みで描く。
-- ペイントを貼れない交通の車（15台中14台）を、車体の色だけで開けるようにした。交通の車は、車体が描かれる一番詳しい段階の形を使う。
+- ユーザーが使用できない車（交通の車。15台中14台）を、車体の色だけで開けるようにした（開ける14台：2010 Mazda 3 Traffic、1992 Mitsubishi Galant Traffic、2014 Playground Box Truck、2014 Playground Bus、2019 Playground Flatbed、2012 Jeep Wrangler Rubicon Traffic、2013 Mercedes-Benz G 65 Traffic、1994 Honda Acty Traffic、2022 Honda e Traffic、1995 Mitsubishi Montero Traffic、2022 Subaru WRX Traffic、1997 Nissan Stagea Traffic、2005 Toyota Crown Super Deluxe Taxi Traffic、2017 Toyota JPN Taxi Traffic（2005 Subaru LEGACY B4 2.0 GT Traffic は開けません））。交通の車は、車体が描かれる一番詳しい段階の形を使う。
 - PG のトラック・バス（3車種）の工場出荷色の見本が仮の値（マゼンタ）だった車体を、同じ材質のほかの交通の車の見本の色か、材質の値から求めた色で描く。
 - 開け閉めの欄で、McLaren F1 の荷室（storageM・storageL）に名前を付けた。
 - 設定画面の「ペイントを選ぶ」の一覧の元に、「場所を足す...」で足したフォルダーを足した。直下と1つ下のフォルダーのペイントとZIPを混ぜて並べ、ZIPには小さな印を付ける。バイナルグループも並べ、選ぶとバイナルグループの画面で開く。「ZIPを選ぶ...」「フォルダーを選ぶ...」は「ほかから開く...」にまとめた。

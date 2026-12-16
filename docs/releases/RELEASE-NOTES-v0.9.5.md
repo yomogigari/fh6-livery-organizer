@@ -30,7 +30,21 @@ Livery Organizer for FH6・Livery Viewer for FH6・Navigator Bridge for FH6 の3
 
 ### 交通の車
 
-- ペイントを貼れない交通の車（15台中14台）を、ペイント無しで車体の色だけで開けるようにしました。
+- ユーザーが使用できない車（交通の車。15台中14台）を、ペイント無しで車体の色だけで開けるようにしました。開ける14台は次のとおりです（2005 Subaru LEGACY B4 2.0 GT Traffic は開けません）。
+  - 2010 Mazda 3 Traffic
+  - 1992 Mitsubishi Galant Traffic
+  - 2014 Playground Box Truck
+  - 2014 Playground Bus
+  - 2019 Playground Flatbed
+  - 2012 Jeep Wrangler Rubicon Traffic
+  - 2013 Mercedes-Benz G 65 Traffic
+  - 1994 Honda Acty Traffic
+  - 2022 Honda e Traffic
+  - 1995 Mitsubishi Montero Traffic
+  - 2022 Subaru WRX Traffic
+  - 1997 Nissan Stagea Traffic
+  - 2005 Toyota Crown Super Deluxe Taxi Traffic
+  - 2017 Toyota JPN Taxi Traffic
 - PG のトラック・バスの車体がマゼンタになる不具合を修正しました。
 
 ### ペイントを選ぶ一覧・ペイントの検索
