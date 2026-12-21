@@ -358,9 +358,12 @@ Select the number and press F or use Move to Selected Design in FH6. Organizer
 passes the target, the current final real-slot number, and movement timing
 settings to Bridge.
 
-Bridge calculates the cursor moves from #001U, foregrounds the unique FH6 window
-that passed the title + process checks, and sends the fixed Left / Right / Down
-cursor sequence through the standard Windows input API.
+Bridge calculates the cursor moves from #001U and sends the fixed Left / Right /
+Down cursor sequence to the unique FH6 window that passed the title + process
+checks. In the Bridge window you can choose how keys are sent: "Send without
+bringing FH6 to the front" (default; FH6 stays behind other windows, and no key
+is sent while it is minimized) or "Bring FH6 to the front and send" (fallback,
+standard Windows input API).
 
 On first use, start Bridge by itself and run "Register integration" once
 (or run "Register Both" in Organizer's "Integration…" window).
@@ -442,8 +445,10 @@ Bridge accepts a target only when the title, after trimming outer spaces,
 exactly matches "Forza Horizon 6" and the owning process is forzahorizon6.exe.
 If multiple windows satisfy both checks, Bridge stops instead of selecting one.
 Before every Left / Right / Down / Up movement key, it revalidates that the same
-HWND is foreground, has the exact title, and belongs to the FH6 process. If any
-check fails, the next movement key is not sent.
+HWND has the exact title and belongs to the FH6 process, and that it is
+foreground (when bringing FH6 to the front) or not minimized (when sending
+without bringing it to the front). If any check fails, the next movement key is
+not sent. Keys go only to the confirmed FH6 window.
 
 Bridge does not modify game memory, executable code, game files, or GameSave,
 and does not read the game's internal paint or cursor position.

@@ -168,7 +168,7 @@ Organizer can display a position such as:
 
 After selecting a move target, press `F` or use **Move to Selected Design in FH6**. Organizer passes the target position, current final real-slot number, and movement timing settings to Navigator Bridge.
 
-Bridge calculates the required Left / Right / Down cursor inputs from `#001U`, brings the FH6 window to the foreground, verifies the foreground state, and sends the fixed cursor-key sequence using the standard Windows input API. With the optional **Move from the current position** setting on (off by default), Bridge does not reopen My Designs and sends only the difference from the current position read on the screen (see below).
+Bridge calculates the required Left / Right / Down cursor inputs from `#001U` and sends the fixed cursor-key sequence to the FH6 window. In the Bridge window you can choose how keys are sent: **Send without bringing FH6 to the front** (default; FH6 stays behind other windows, the foreground window does not change, and no key is sent while FH6 is minimized) or **Bring FH6 to the front and send** (fallback; Bridge brings FH6 to the foreground, verifies it, and uses the standard Windows input API). With the optional **Move from the current position** setting on (off by default), Bridge does not reopen My Designs and sends only the difference from the current position read on the screen (see below).
 
 There are two main uses:
 
@@ -211,7 +211,7 @@ None of Organizer, the Viewer, or Navigator Bridge has a network feature for sen
 
 Navigator Bridge does not modify the FH6 GameSave, game files, or game memory.
 
-The current Bridge accepts an FH6 target only when its title, after trimming outer spaces, **exactly matches `Forza Horizon 6`** and the owning process is **`forzahorizon6.exe`**. If more than one window satisfies both checks, Bridge stops instead of choosing one automatically. Before every Left / Right / Down / Up movement key, Bridge revalidates that the same target HWND is still foreground, has the exact title, and belongs to the FH6 process; if any check fails, the next movement key is not sent.
+The current Bridge accepts an FH6 target only when its title, after trimming outer spaces, **exactly matches `Forza Horizon 6`** and the owning process is **`forzahorizon6.exe`**. If more than one window satisfies both checks, Bridge stops instead of choosing one automatically. Before every Left / Right / Down / Up movement key, Bridge revalidates that the same target HWND still has the exact title and belongs to the FH6 process, and that it is still foreground (when bringing FH6 to the front) or not minimized (when sending without bringing it to the front); if any check fails, the next movement key is not sent.
 
 Normal position movement can send only:
 
