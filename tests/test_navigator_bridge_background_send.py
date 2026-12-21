@@ -87,7 +87,7 @@ class PostSenderTests(unittest.TestCase):
             (HWND, BRIDGE.WM_KEYUP, BRIDGE.VK_LEFT, 0xC14B0001),
         ])
         self.assertEqual(sleeps, [BRIDGE.POST_KEY_HOLD_S])
-        self.assertAlmostEqual(BRIDGE.POST_KEY_HOLD_S, 0.12)
+        self.assertAlmostEqual(BRIDGE.POST_KEY_HOLD_S, 0.03)
 
     def test_return_is_not_extended(self):
         user32, _sleeps = self.post(BRIDGE.VK_RETURN)
