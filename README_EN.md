@@ -168,7 +168,7 @@ Organizer can display a position such as:
 
 After selecting a move target, press `F` or use **Move to Selected Design in FH6**. Organizer passes the target position, current final real-slot number, and movement timing settings to Navigator Bridge.
 
-Bridge calculates the required Left / Right / Down cursor inputs from `#001U` and sends the fixed cursor-key sequence to the FH6 window. In the Bridge window you can choose how keys are sent: **Send without bringing FH6 to the front** (default; FH6 stays behind other windows, the foreground window does not change, and no key is sent while FH6 is minimized) or **Bring FH6 to the front and send** (fallback; Bridge brings FH6 to the foreground, verifies it, and uses the standard Windows input API). With the optional **Move from the current position** setting on (off by default), Bridge does not reopen My Designs and sends only the difference from the current position read on the screen (see below).
+Bridge calculates the required Left / Right / Down cursor inputs from `#001U` and sends the fixed cursor-key sequence to the FH6 window. In the Bridge window you can choose how keys are sent: **Send without bringing FH6 to the front** (default; Bridge sends key input to the FH6 window with PostMessage, FH6 keeps working even behind other windows, and no key is sent while FH6 is minimized) or **Bring FH6 to the front and send** (fallback; Bridge brings FH6 to the foreground, verifies it, and uses the standard Windows input API). With the optional **Move from the current position** setting on (off by default), Bridge does not reopen My Designs and sends only the difference from the current position read on the screen (see below).
 
 There are two main uses:
 

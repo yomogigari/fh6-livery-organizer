@@ -13,10 +13,10 @@ Microsoft、Xbox、Turn 10 Studios、Playground Games、Forzaとの提携・承�
     検出すること、
 (2) 位置移動に必要なカーソルキーを送ること、の2点を担当します。
 キーの送り方は2つあり、Bridge の画面で選びます（共通設定に保存）。
-- FH6を前面に出さずに送る（既定）：FH6 の窓へキーの知らせ（WM_KEYDOWN / WM_KEYUP）を PostMessage で置きます。
-  FH6 はほかの窓の後ろにあるままで動き、前面の窓は変わりません。FH6 が最小化されているときは送りません。
-- FH6を前面に出して送る（予備）：FH6 をフォアグラウンドへ切り替えてから、SendInput でキーを送ります。
-任意設定の「画面の確認」がONのときは、(3) マイデザインの左端の列だけを撮って、開き直した後の待ちと、
+- FH6を前面に表示せずに送る（既定）：FH6 のウィンドウへキー入力（WM_KEYDOWN / WM_KEYUP）を PostMessage で送ります。
+  FH6 はほかのウィンドウの後ろでも動作し、前面のウィンドウは変わりません。FH6 を最小化しているときは送りません。
+- FH6を前面に表示して送る（予備）：FH6 を前面に切り替えてから、SendInput でキーを送ります。
+任意設定の「画面の確認」がONのときは、(3) マイデザインの左端の列だけをキャプチャして、開き直した後の待ちと、
 着いた位置の確かめ・送り直しに使うこと、も行います（下の安全境界を見てください）。
 任意設定の「その場から移動する」（初期値は切）がONのときは、(4) 移動の前に今の選択の位置を同じ読み取りで当て、
 マイデザインを開き直さずに、行き先との差の分だけキーを送ります。
@@ -31,16 +31,16 @@ Microsoft、Xbox、Turn 10 Studios、Playground Games、Forzaとの提携・承�
 - 初期位置リセットの標準待ち時間は、Esc後 500ms / Return後 1000ms です（2026-11-21 に 800ms から変更）。
 - 上に書いた場合以外の「上」と、文字キー、ファンクションキー、その他のキーはFH6へ送信しません。
 - キーは1回送るごとに、対象HWNDが現在もタイトル完全一致・forzahorizon6.exe 所有かを直前確認します。
-  前面に出して送るときは、さらに前面であることを、前面に出さずに送るときは、最小化されていないことを確かめます。
-  前面に出さずに送るときも、送り先は確かめたFH6の窓だけです（ほかの窓へは送りません）。
+  前面に表示して送るときは前面にあることも、前面に表示せずに送るときは最小化されていないことも確かめます。
+  前面に表示せずに送るときも、送り先は確認済みのFH6のウィンドウだけです（ほかのウィンドウへは送りません）。
 - 外部連携URIから任意のキーコード・任意のキー名・任意のキー順序を指定する機能はありません。
 - 標準のWindows入力APIを使用しますが、ゲームのメモリ・実行コード・ゲームファイル・
   セーブデータを変更しません。
 - ゲーム内部のペイント位置・カーソル位置（メモリ）は読み取りません。
-- 任意設定の「画面を見て待つ」「着いた位置を確かめる」がONの場合に限り、FH6の窓のうち、マイデザインの
-  左端の列（選択の黄色の枠の辺り）だけを撮り、枠の位置と、枠の中の題名・作成者・日付を読み取ります。
+- 任意設定の「画面を見て待つ」「着いた位置を確かめる」がONの場合に限り、FH6のウィンドウのうち、マイデザインの
+  左端の列（黄色の選択枠の付近）だけをキャプチャし、枠の位置と、枠の中の題名・作成者・日付を読み取ります。
   文字の読み取りは Windows に入っている機能（Windows.Media.Ocr）を Windows PowerShell から使い、
-  撮った画像は Bridge のデータ用フォルダーに一時的に置いて、読んだら消します。外部へは送りません。
+  キャプチャした画像は Bridge のデータ用フォルダーに一時的に置いて、読んだら消します。外部へは送りません。
   比べる相手（マイデザインの順の題名・作成者・日付）は、保存データの header を読むだけで作ります。
 - 着いた位置が移動先と違うときは、差の分だけ「左」「右」「下」を送り直します（2回まで）。
   送り直しも、通常の移動と同じ関数・同じキー・同じ直前確認を通ります。「その場から移動する」がONのときだけ、
@@ -253,7 +253,7 @@ BRIDGE_EN = {
     "Organizer連携の解除はWindows専用です。": "Removing the Organizer integration works only on Windows.",
     "Organizer連携を登録しました。\nLivery Organizer for FH6 のHTMLで「FH6で選択デザインへ移動」を実行すると、このBridgeへ位置を渡せます。\n\nBridge本体を別フォルダへ移動・ファイル名変更した場合は、移動後の場所から再度「連携を登録」してください。": "The Organizer integration is registered.\nUse “Move to the selected design in FH6” in the Livery Organizer for FH6 HTML report to send the position to this Bridge.\n\nIf you move or rename Bridge, run “Register integration” again from the new location.",
     "Organizer連携を登録できませんでした。\n{0}": "Could not register the Organizer integration.\n{0}",
-    "登録する Python が窓のアプリの pythonw.exe ではないため、連携を登録できません（Organizer から移動するたびに黒い窓が出ます）。\nPython: {0}\npythonw.exe のある Python（python.org などから入れた本体）か、EXE から登録してください。": "The Python to register is not a windowed pythonw.exe, so the integration cannot be registered (a black console window would appear on every move from the Organizer).\nPython: {0}\nRegister from a Python that has pythonw.exe (a full installation, such as from python.org), or from the EXE.",
+    "登録する Python が GUI 用の pythonw.exe ではないため、連携を登録できません（Organizer から移動するたびにコンソールウィンドウが表示されます）。\nPython: {0}\npythonw.exe のある Python（python.org などから入れた本体）か、EXE から登録してください。": "The Python to register is not a windowed pythonw.exe, so the integration cannot be registered (a black console window would appear on every move from the Organizer).\nPython: {0}\nRegister from a Python that has pythonw.exe (a full installation, such as from python.org), or from the EXE.",
     "この Bridge は一時の場所の Python で動いているため、連携を登録できません（この Python は Bridge を閉じると消えることがあり、Organizer からの移動が動かなくなります）。\nPython: {0}\n.venv など残る場所の Python か、EXE から登録してください。": "This Bridge is running on a Python in a temporary location, so the integration cannot be registered (this Python may be deleted when Bridge closes, and moves from the Organizer would stop working).\nPython: {0}\nRegister from a Python in a lasting location, such as a .venv, or from the EXE.",
     "Organizer連携を解除できませんでした。\n{0}": "Could not remove the Organizer integration.\n{0}",
     "RET後の待ち時間": "Wait after RET",
@@ -265,7 +265,7 @@ BRIDGE_EN = {
     "{0} {1}/{2}（全体 {3}/{4}）": "{0} {1}/{2} (total {3}/{4})",
     "{0} が許容範囲外です。": "{0} is out of range.",
     "◀ 1/{0}：最終列への循環後 {1:.0f}ms 追加待機": "◀ 1/{0}: extra {1:.0f} ms wait after wrapping to the last column",
-    "「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に出さずに送る」（既定）では、FH6はほかの窓の後ろにあるままで動きます（FH6を最小化していると送れません）。「前面に出して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確かめられないときは、キーを1つも送らずに止めます。\n画面の確認がONのときは、FH6の窓の左端の列（選択の枠の辺り）だけを撮り、題名・日付を読みます（FH6が後ろにあっても窓の中身を撮ります。外部へは送りません）。\n画面を撮れない・読めないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}": "“Move in FH6” sends keys to FH6 in the selected way. With “Send without bringing FH6 to the front” (default), FH6 stays behind other windows while it moves (keys cannot be sent while FH6 is minimized). With “Bring FH6 to the front and send”, FH6 is brought to the front first. Normal moves use only Left, Right and Down; when reset is on, a fixed ESC → RET is sent once before moving.\nWhen “Move from the current position” is on, Bridge reads the current position on the screen before moving and sends only the difference. It sends Up once only to move from the lower row to the upper row. If Bridge cannot confirm that the FH6 screen is My Designs, it stops without sending any key.\nWhen the screen checks are on, Bridge captures only the leftmost column of the FH6 window (around the selection frame) and reads the title and date (the window contents are captured even when FH6 is behind other windows; nothing is sent anywhere).\nIf the screen cannot be captured or read, Bridge only sends keys at the set intervals, and the cursor may end up in a different slot.\nShared settings are saved automatically: {0}",
+    "「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確かめられないときは、キーを1つも送らずに止めます。\n画面の確認がONのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、題名・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}": "“Move in FH6” sends keys to FH6 using the selected method. With “Send without bringing FH6 to the front” (default), FH6 keeps working even behind other windows (keys cannot be sent while FH6 is minimized). With “Bring FH6 to the front and send”, FH6 is brought to the front first. Normal moves use only Left, Right and Down; when reset is on, a fixed ESC → RET is sent once before moving.\nWhen “Move from the current position” is on, Bridge reads the current position on the screen before moving and sends only the difference. It sends Up once only to move from the lower row to the upper row. If Bridge cannot confirm that the FH6 screen is My Designs, it stops without sending any key.\nWhen the screen checks are on, Bridge captures only the leftmost column of the FH6 window (around the selection frame) and reads the title and date (this works even when FH6 is behind other windows; nothing is sent anywhere).\nIf the screen cannot be captured or read, Bridge only sends keys at the set intervals, and the cursor may end up in a different slot.\nShared settings are saved automatically: {0}",
     "お知らせ": "Information",
     "このユーティリティはWindows専用です。": "This utility works only on Windows.",
     "なし": "none",
@@ -299,15 +299,15 @@ BRIDGE_EN = {
     "初期位置リセット前にFH6として前面確認できなくなったため、安全のため中止しました。": "Stopped for safety: FH6 was no longer the foreground window before resetting to start.",
     "初期値500": "Default 500",
     "初期値1000。再入場後の待機": "Default 1000. Wait after reopening",
-    "前面に出して送るときだけ。初期値500": "Only when bringing FH6 to the front. Default 500",
-    "FH6の窓だと確かめられなくなったため（題名・プロセスが違う、または窓が閉じられた）、安全のためキーを送らずに止めました。": "Stopped for safety without sending keys: the window could no longer be confirmed as FH6 (the title or process differs, or the window was closed).",
-    "FH6が最小化されているため、キーを送らずに止めました。\nFH6の窓を元の大きさに戻してから（ほかの窓の後ろにあってもかまいません）、もう一度実行してください。": "Stopped without sending keys because FH6 is minimized.\nRestore the FH6 window (it may stay behind other windows) and try again.",
-    "FH6の窓へキーを送れませんでした。": "Could not send the key to the FH6 window.",
-    "FH6を検出: {0}。FH6を前面に出さずにキーを送ります…": "Found FH6: {0}. Sending keys without bringing FH6 to the front…",
+    "前面に表示して送るときだけ。初期値500": "Only when bringing FH6 to the front. Default 500",
+    "FH6のウィンドウであることを確認できなくなったため（タイトルやプロセスが異なる、またはウィンドウが閉じられた）、安全のためキーを送らずに中止しました。": "Stopped for safety without sending keys: the window could no longer be confirmed as FH6 (the title or process is different, or the window was closed).",
+    "FH6が最小化されているため、キーを送らずに中止しました。\nFH6のウィンドウを元のサイズに戻してから（ほかのウィンドウの後ろにあってもかまいません）、もう一度実行してください。": "Stopped without sending keys because FH6 is minimized.\nRestore the FH6 window (it can stay behind other windows) and try again.",
+    "FH6のウィンドウへキーを送れませんでした。": "Could not send the key to the FH6 window.",
+    "FH6を検出: {0}。FH6を前面に表示せずにキーを送ります…": "Found FH6: {0}. Sending keys without bringing FH6 to the front…",
     "キーの送り方": "How to send keys",
-    "FH6を前面に出さずに送る（既定）": "Send without bringing FH6 to the front (default)",
-    "FH6を前面に出して送る（予備）": "Bring FH6 to the front and send (fallback)",
-    "キーの送り方。background: FH6を前面に出さずに送る / foreground: FH6を前面に出して送る（default: {0}）": "How to send keys. background: send without bringing FH6 to the front / foreground: bring FH6 to the front and send (default: {0})",
+    "FH6を前面に表示せずに送る（既定）": "Send without bringing FH6 to the front (default)",
+    "FH6を前面に表示して送る（予備）": "Bring FH6 to the front and send (fallback)",
+    "キーの送り方。background: FH6を前面に表示せずに送る / foreground: FH6を前面に表示して送る（default: {0}）": "How to send keys. background: send without bringing FH6 to the front / foreground: bring FH6 to the front and send (default: {0})",
     "安全のため中止: RET送信前にFH6として前面確認できなくなりました。": "Stopped for safety: FH6 was no longer the foreground window before sending RET.",
     "安全のため中止: 「{0}」をFH6として前面確認できないためキー入力を送信しませんでした。": "Stopped for safety: “{0}” could not be confirmed as FH6 in the foreground, so no keys were sent.",
     "安全のため中止: マイデザイン再入場後にFH6として前面確認できなくなりました。": "Stopped for safety: FH6 was no longer the foreground window after reopening My Designs.",
@@ -705,19 +705,19 @@ SHARED_MOVE_SETTINGS_DEFAULTS = {
     "verify_position": True,
     # その場から移動する（マイデザインを開き直さず、画面で読んだ今の位置から差の分だけ送る）。既定は切
     "inplace_move": False,
-    # キーの送り方（Bridge の画面で切り替える）。既定は FH6 を前面に出さずに送る
+    # キーの送り方（Bridge の画面で切り替える）。既定は FH6 を前面に表示せずに送る
     "send_mode": "background",
 }
 SHARED_MOVE_BOOLEAN_SETTINGS = ("reset_origin", "screen_wait", "verify_position", "inplace_move")
 
 # キーの送り方
-#   "background"：FH6 を前面に出さずに、FH6 の窓へキーの知らせ（WM_KEYDOWN・WM_KEYUP）を PostMessage で置く。
-#                 FH6 がほかの窓の後ろにあっても届く。最小化されているときは送らない。
-#   "foreground"：FH6 を前面に出してから SendInput でキーを送る（予備）。
+#   "background"：FH6 を前面に表示せずに、FH6 のウィンドウへキー入力（WM_KEYDOWN・WM_KEYUP）を PostMessage で送る。
+#                 FH6 がほかのウィンドウの後ろにあっても届く。最小化されているときは送らない。
+#   "foreground"：FH6 を前面に表示してから SendInput でキーを送る（予備）。
 SEND_MODE_BACKGROUND = "background"
 SEND_MODE_FOREGROUND = "foreground"
 SEND_MODES = (SEND_MODE_BACKGROUND, SEND_MODE_FOREGROUND)
-# 送り方の項目を持たない引数（前の版の形）は、前の版と同じ「前面に出して送る」として扱う
+# 送り方の項目を持たない引数（前の版の形）は、前の版と同じ「前面に表示して送る」として扱う
 LEGACY_SEND_MODE = SEND_MODE_FOREGROUND
 
 
@@ -728,7 +728,7 @@ def normalize_send_mode(value: object, default: str = SEND_MODE_BACKGROUND) -> s
 
 
 def send_mode_from_args(args: argparse.Namespace) -> str:
-    """引数の送り方。項目が無いときは前の版と同じ（前面に出して送る）。"""
+    """引数の送り方。項目が無いときは前の版と同じ（前面に表示して送る）。"""
     return normalize_send_mode(getattr(args, "send_mode", None), LEGACY_SEND_MODE)
 
 def shared_move_settings_path() -> Path:
@@ -765,7 +765,7 @@ def load_shared_move_settings() -> dict:
     for name in SHARED_MOVE_BOOLEAN_SETTINGS:
         if isinstance(raw.get(name), bool):
             settings[name] = raw[name]
-    # 前の版のファイルには送り方が無い。無い・知らない値のときは既定（前面に出さずに送る）
+    # 前の版のファイルには送り方が無い。無い・知らない値のときは既定（前面に表示せずに送る）
     settings["send_mode"] = normalize_send_mode(raw.get("send_mode"), SHARED_MOVE_SETTINGS_DEFAULTS["send_mode"])
     return settings
 
@@ -846,7 +846,7 @@ KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_SCANCODE = 0x0008
 MAPVK_VK_TO_VSC = 0
 SW_RESTORE = 9
-# 前面に出さずに送るときの、窓へ置くキーの知らせ
+# 前面に表示せずに送るときに、ウィンドウへ送るキー入力のメッセージ
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
 # 押してから離すまでの間。実機では 0.01 秒でも 200 回の移動を取りこぼさなかったが、
@@ -1050,7 +1050,7 @@ def find_fh6_windows() -> list[tuple[int, str]]:
 
 
 def select_unique_fh6_window(windows: list[tuple[int, str]]) -> tuple[int, str]:
-    """前面に出す前に、題名が完全に一致する FH6 の候補が、ちょうど 1 つであることを求める。
+    """前面に表示する前に、題名が完全に一致する FH6 の候補が、ちょうど 1 つであることを求める。
 
     v0.0.28 は、題名の完全一致とプロセスの確かめの決まりを保ち、さらに、
     正しい候補が 2 つ以上あるときは、任意の HWND を選ばない。選ぶと、
@@ -1073,7 +1073,7 @@ def select_unique_fh6_window(windows: list[tuple[int, str]]) -> tuple[int, str]:
 
 
 def activate_fh6_window(hwnd: int) -> None:
-    """取れる範囲で前面に出す。呼び出し元は、SendInput の前に前面であることを確かめること。"""
+    """取れる範囲で前面に表示する。呼び出し元は、SendInput の前に前面であることを確かめること。"""
     if not IS_WINDOWS or user32 is None or kernel32 is None:
         raise RuntimeError(_("FH6ウィンドウの切り替えはWindows上でのみ利用できます。"))
     if not hwnd:
@@ -1120,22 +1120,22 @@ def is_window_minimized(hwnd: int) -> bool:
 
 
 def background_target_problem(hwnd: int) -> str:
-    """前面に出さずに送るときの、送る直前の確かめ。送ってよければ空、だめなら知らせの文。
+    """前面に表示せずに送るときの、送る直前の確認。送ってよければ空文字、だめならメッセージを返す。
 
-    窓が今も FH6（題名の完全一致・forzahorizon6.exe の持ち物）であることと、最小化されていないことを求める。
+    ウィンドウが今も FH6（タイトルが完全一致し、forzahorizon6.exe のウィンドウ）であることと、最小化されていないことを確かめる。
     前面かどうかは問わない。
     """
     if not is_fh6_window_identity(hwnd):
-        return _("FH6の窓だと確かめられなくなったため（題名・プロセスが違う、または窓が閉じられた）、安全のためキーを送らずに止めました。")
+        return _("FH6のウィンドウであることを確認できなくなったため（タイトルやプロセスが異なる、またはウィンドウが閉じられた）、安全のためキーを送らずに中止しました。")
     if is_window_minimized(hwnd):
-        return _("FH6が最小化されているため、キーを送らずに止めました。\nFH6の窓を元の大きさに戻してから（ほかの窓の後ろにあってもかまいません）、もう一度実行してください。")
+        return _("FH6が最小化されているため、キーを送らずに中止しました。\nFH6のウィンドウを元のサイズに戻してから（ほかのウィンドウの後ろにあってもかまいません）、もう一度実行してください。")
     return ""
 
 
 def fh6_send_problem(hwnd: int, mode: str, foreground_message: str) -> str:
-    """送り方ごとの、送る直前の確かめ。送ってよければ空、だめなら知らせの文。
+    """送り方ごとの、送る直前の確認。送ってよければ空文字、だめならメッセージを返す。
 
-    前面に出して送るときは、今までどおり前面・題名・プロセスを確かめ、だめなら foreground_message を返す。
+    前面に表示して送るときは、今までどおり前面・題名・プロセスを確かめ、だめなら foreground_message を返す。
     """
     if mode == SEND_MODE_BACKGROUND:
         return background_target_problem(hwnd)
@@ -1586,7 +1586,7 @@ def ensure_protocol_handler_is_lasting() -> None:
     python_exe = protocol_handler_python()
     if windows_pe_subsystem(python_exe) != PE_SUBSYSTEM_WINDOWS_GUI:
         raise ConsolePythonError(
-            _("登録する Python が窓のアプリの pythonw.exe ではないため、連携を登録できません（Organizer から移動するたびに黒い窓が出ます）。\n"
+            _("登録する Python が GUI 用の pythonw.exe ではないため、連携を登録できません（Organizer から移動するたびにコンソールウィンドウが表示されます）。\n"
               "Python: {0}\n"
               "pythonw.exe のある Python（python.org などから入れた本体）か、EXE から登録してください。").format(python_exe)
         )
@@ -2041,9 +2041,9 @@ def _lparam_value(value: int) -> int:
 
 
 def _post_allowed_vk(hwnd: int, vk: int, *, hold_s: float = POST_KEY_HOLD_S) -> None:
-    """中で許した 6 つの仮想キーだけを、FH6 の窓へ PostMessage で置く（前面に出さない送り手）。
+    """許可した 6 つの仮想キーだけを、FH6 のウィンドウへ PostMessage で送る（前面に表示しない送り方）。
 
-    押す知らせを置いた後は、途中で何があっても離す知らせも置く（押したままにしない）。
+    WM_KEYDOWN を送った後は、途中で何があっても WM_KEYUP も送る（押したままにしない）。
     """
     if vk not in ALLOWED_INTERNAL_SEND_VKS:
         raise ValueError(_("安全境界により送信できない仮想キーです: 0x{0:02X}").format(int(vk)))
@@ -2057,7 +2057,7 @@ def _post_allowed_vk(hwnd: int, vk: int, *, hold_s: float = POST_KEY_HOLD_S) -> 
     ctypes.set_last_error(0)
     if not user32.PostMessageW(hwnd, WM_KEYDOWN, vk, _lparam_value(build_key_lparam(vk, scan, keyup=False))):
         err = ctypes.get_last_error()
-        raise ctypes.WinError(err) if err else RuntimeError(_("FH6の窓へキーを送れませんでした。"))
+        raise ctypes.WinError(err) if err else RuntimeError(_("FH6のウィンドウへキーを送れませんでした。"))
     try:
         if hold_s > 0:
             time.sleep(hold_s)
@@ -2065,7 +2065,7 @@ def _post_allowed_vk(hwnd: int, vk: int, *, hold_s: float = POST_KEY_HOLD_S) -> 
         ctypes.set_last_error(0)
         if not user32.PostMessageW(hwnd, WM_KEYUP, vk, _lparam_value(build_key_lparam(vk, scan, keyup=True))):
             err = ctypes.get_last_error()
-            raise ctypes.WinError(err) if err else RuntimeError(_("FH6の窓へキーを送れませんでした。"))
+            raise ctypes.WinError(err) if err else RuntimeError(_("FH6のウィンドウへキーを送れませんでした。"))
 
 
 def send_movement_key(vk: int) -> None:
@@ -2078,8 +2078,8 @@ def send_movement_key(vk: int) -> None:
 def send_fh6_movement_key(hwnd: int, vk: int, mode: str = LEGACY_SEND_MODE) -> None:
     """送る直前に FH6 を確かめ直してから、移動のキーを 1 つ送る。
 
-    前面に出して送るとき：前面・題名の完全一致・FH6 のプロセスを確かめて SendInput。
-    前面に出さずに送るとき：題名の完全一致・FH6 のプロセス・最小化されていないことを確かめて PostMessage。
+    前面に表示して送るとき：前面・題名の完全一致・FH6 のプロセスを確かめて SendInput。
+    前面に表示せずに送るとき：題名の完全一致・FH6 のプロセス・最小化されていないことを確かめて PostMessage。
     """
     if mode == SEND_MODE_BACKGROUND:
         if vk not in ALLOWED_MOVEMENT_VKS:
@@ -2099,7 +2099,7 @@ def send_fh6_movement_key(hwnd: int, vk: int, mode: str = LEGACY_SEND_MODE) -> N
 def send_origin_reset_step(step: str, hwnd: int = 0, mode: str = LEGACY_SEND_MODE) -> None:
     """決まった ESC → RETURN の始めの位置へ戻す並びを、ちょうど 1 歩だけ送る。
 
-    前面に出さずに送るときは、送る直前に FH6 の窓を確かめ直してから、その窓へ置く。
+    前面に表示せずに送るときは、送る直前に FH6 のウィンドウを確認し直してから、そのウィンドウへ送る。
     """
     key = str(step or "").upper()
     mapping = {"ESC": VK_ESCAPE, "RET": VK_RETURN}
@@ -2588,11 +2588,11 @@ class _ThreadDpiAwareness:
 
 
 class ScreenCapture:
-    """FH6 の窓の中身の一部を撮ります（読むだけ）。
+    """FH6 のウィンドウの中身の一部をキャプチャします（読むだけ）。
 
     method "screen"：FH6 が前面のとき、画面のその範囲だけを写します（BitBlt。軽い）。
-    method "window"：窓の中身を PrintWindow で撮ってから切り出します（FH6 がほかの窓の後ろにあっても撮れる。
-                     画面から写せないとき・FH6 が前面でないときに使う。最小化中は撮れない）。
+    method "window"：ウィンドウの中身を PrintWindow でキャプチャしてから切り出します（FH6 がほかのウィンドウの後ろにあってもキャプチャできる。
+                     画面からコピーできないとき・FH6 が前面でないときに使う。最小化中はキャプチャできない）。
     "screen" に決めた後で FH6 が前面でなくなったときは、その回は "window" で撮ります。
     """
 
@@ -2616,7 +2616,7 @@ class ScreenCapture:
         if method not in self.METHODS or not IS_WINDOWS or user32 is None or gdi32 is None:
             return None
         if method == "screen" and self.method == "screen" and not is_foreground_window(self.hwnd):
-            # 始めは前面だったが、今は FH6 が前面でない（前面に出さずに送るときなど）：窓の中身を撮る
+            # 始めは前面だったが、今は FH6 が前面でない（前面に表示せずに送るときなど）：ウィンドウの中身をキャプチャする
             method = "window"
         try:
             with _ThreadDpiAwareness():
@@ -4267,7 +4267,7 @@ class NavigatorApp:
         self.screen_wait_var = tk.BooleanVar(value=bool(getattr(args, "screen_wait", SHARED_MOVE_SETTINGS_DEFAULTS["screen_wait"])))
         self.verify_position_var = tk.BooleanVar(value=bool(getattr(args, "verify_position", SHARED_MOVE_SETTINGS_DEFAULTS["verify_position"])))
         self.inplace_move_var = tk.BooleanVar(value=bool(getattr(args, "inplace_move", SHARED_MOVE_SETTINGS_DEFAULTS["inplace_move"])))
-        # キーの送り方（共通設定。既定は FH6 を前面に出さずに送る）
+        # キーの送り方（共通設定。既定は FH6 を前面に表示せずに送る）
         self.send_mode_var = tk.StringVar(value=normalize_send_mode(
             getattr(args, "send_mode", None), SHARED_MOVE_SETTINGS_DEFAULTS["send_mode"]))
         # Organizer が渡した、行き先のペイントのフォルダーの名前（行き先の番号と組で持つ。手で番号を変えたら使わない）
@@ -4507,7 +4507,7 @@ class NavigatorApp:
         ttk.Separator(settings, orient="horizontal").grid(
             row=1, column=0, columnspan=4, sticky="ew", pady=8
         )
-        setting_row(2, 0, _("FH6切替後の待ち時間"), self.switch_delay_var, 10, "ms", _("前面に出して送るときだけ。初期値500"))
+        setting_row(2, 0, _("FH6切替後の待ち時間"), self.switch_delay_var, 10, "ms", _("前面に表示して送るときだけ。初期値500"))
         setting_row(2, 1, _("キー間隔"), self.interval_var, 10, "ms", _("安定性を優先した初期値50"))
         setting_row(3, 0, _("横→上下の待ち時間"), self.turn_delay_var, 10, "ms", _("例: 200"))
         setting_row(3, 1, _("左循環後の追加待ち"), self.wrap_delay_var, 10, "ms", _("001→最終列の直後だけ。初期値400"))
@@ -4549,19 +4549,19 @@ class NavigatorApp:
         self.inplace_note_var = tk.StringVar(value="")
         ttk.Label(inplace_group, textvariable=self.inplace_note_var, style="Muted.TLabel").pack(side="left", padx=(10, 0))
         self._refresh_inplace_state()
-        # キーの送り方（2026-12。既定は前面に出さずに送る。うまく届かないときの予備に、前面に出して送る）
+        # キーの送り方（2026-12。既定は前面に表示せずに送る。うまく届かないときの予備に、前面に表示して送る）
         send_group = ttk.Frame(settings)
         send_group.grid(row=9, column=0, columnspan=4, sticky="w", pady=(6, 0))
         ttk.Label(send_group, text=_("キーの送り方")).pack(side="left")
         ttk.Radiobutton(
             send_group,
-            text=_("FH6を前面に出さずに送る（既定）"),
+            text=_("FH6を前面に表示せずに送る（既定）"),
             value=SEND_MODE_BACKGROUND,
             variable=self.send_mode_var,
         ).pack(side="left", padx=(10, 0))
         ttk.Radiobutton(
             send_group,
-            text=_("FH6を前面に出して送る（予備）"),
+            text=_("FH6を前面に表示して送る（予備）"),
             value=SEND_MODE_FOREGROUND,
             variable=self.send_mode_var,
         ).pack(side="left", padx=(18, 0))
@@ -4569,7 +4569,7 @@ class NavigatorApp:
         self._follow_width(ttk.Label(
             settings,
             text=(
-                _("「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に出さずに送る」（既定）では、FH6はほかの窓の後ろにあるままで動きます（FH6を最小化していると送れません）。「前面に出して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確かめられないときは、キーを1つも送らずに止めます。\n画面の確認がONのときは、FH6の窓の左端の列（選択の枠の辺り）だけを撮り、題名・日付を読みます（FH6が後ろにあっても窓の中身を撮ります。外部へは送りません）。\n画面を撮れない・読めないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}").format(shared_move_settings_path())
+                _("「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確かめられないときは、キーを1つも送らずに止めます。\n画面の確認がONのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、題名・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}").format(shared_move_settings_path())
             ),
             style="Muted.TLabel",
             wraplength=650,
@@ -5011,7 +5011,7 @@ class NavigatorApp:
             self.status_var.set(_("FH6ウィンドウを一意に確認できなかったため、キー入力は行いませんでした。"))
             return
         if send_mode == SEND_MODE_BACKGROUND:
-            # 前面に出さない：最小化などで送れないときは、キーを 1 つも送らずに知らせる
+            # 前面に表示しない：最小化などで送れないときは、キーを 1 つも送らずに知らせる
             problem = background_target_problem(hwnd)
             if problem:
                 show_app_error(self.root, problem)
@@ -5020,7 +5020,7 @@ class NavigatorApp:
         self.abort_requested = False
         self.set_running(True)
         if send_mode == SEND_MODE_BACKGROUND:
-            self.status_var.set(_("FH6を検出: {0}。FH6を前面に出さずにキーを送ります…").format(title))
+            self.status_var.set(_("FH6を検出: {0}。FH6を前面に表示せずにキーを送ります…").format(title))
         else:
             self.status_var.set(_("FH6を検出: {0}。前面へ切り替えています…").format(title))
             try:
@@ -5122,7 +5122,7 @@ class NavigatorApp:
                 send_fh6_movement_key(hwnd, key_name_to_vk(name, allow_up=assist.inplace), send_mode)
 
             def stop_reason(foreground_message: str) -> str:
-                """送る直前の確かめ。送ってよければ空、だめなら知らせの文。"""
+                """送る直前の確認。送ってよければ空文字、だめならメッセージを返す。"""
                 return fh6_send_problem(hwnd, send_mode, foreground_message)
 
             # 並びの読み込みと文字の読み取りの係は、待ちの間に裏で用意する
@@ -5135,8 +5135,8 @@ class NavigatorApp:
                     self._finish(_("中止しました。"))
                     return
 
-            # 安全の確かめ：前面に出して送るときは、FH6 が本当に前面にならなければ、キーは送らない。
-            # 前面に出さずに送るときは、窓が FH6 で、最小化されていないことを確かめる。
+            # 安全の確かめ：前面に表示して送るときは、FH6 が本当に前面にならなければ、キーは送らない。
+            # 前面に表示せずに送るときは、ウィンドウが FH6 で、最小化されていないことを確かめる。
             problem = stop_reason(
                 _("安全のため中止: 「{0}」をFH6として前面確認できないためキー入力を送信しませんでした。").format(title))
             if problem:
@@ -5431,7 +5431,7 @@ class NavigatorApp:
     def _run_full_check(self, assist: ScreenAssist, hwnd: int, settings: dict, progress) -> CheckResult:
         """マイデザインを開き直して #1 に戻し、最後まで見て回ります。
 
-        キーは、前面に出して送るときは FH6 が前面のときだけ、前面に出さずに送るときは FH6 の窓が
+        キーは、前面に表示して送るときは FH6 が前面のときだけ、前面に表示せずに送るときは FH6 のウィンドウが
         最小化されていないときだけ送ります。
         """
         sleep = self._sleep_abortable
@@ -5625,7 +5625,7 @@ def _execute_headless_move_keys(
     # 並びの読み込みと文字の読み取りの係は、待ちの間に裏で用意する
     assist.start_background()
     if send_mode == SEND_MODE_BACKGROUND:
-        # 前面に出さない：FH6 の窓であること・最小化されていないことだけを確かめる（切り替えの待ちも無い）
+        # 前面に表示しない：FH6 のウィンドウであること・最小化されていないことだけを確かめる（切り替え後の待ちも無い）
         ensure_target("")
         bridge_log("FH6 window confirmed (send without bringing to front)")
     else:
@@ -5831,7 +5831,7 @@ def parse_args() -> argparse.Namespace:
     p.set_defaults(screen_wait=bool(shared["screen_wait"]), verify_position=bool(shared["verify_position"]),
                    inplace_move=bool(shared["inplace_move"]))
     p.add_argument("--send-mode", choices=SEND_MODES, default=shared["send_mode"],
-                   help=_("キーの送り方。background: FH6を前面に出さずに送る / foreground: FH6を前面に出して送る（default: {0}）").format(shared["send_mode"]))
+                   help=_("キーの送り方。background: FH6を前面に表示せずに送る / foreground: FH6を前面に表示して送る（default: {0}）").format(shared["send_mode"]))
     p.add_argument("--uri", help=_("Livery Organizer for FH6 連携URI"))
     # 画面の種類と、行き先のバイナルグループのフォルダー名（URI の screen・group と同じ。確かめの bat から使う）
     p.add_argument("--screen", choices=tuple(SCREEN_PROFILES), default=MY_DESIGNS_SCREEN.key, help=argparse.SUPPRESS)

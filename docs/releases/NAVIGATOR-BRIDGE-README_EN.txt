@@ -63,9 +63,9 @@ same HWND is revalidated.
 There are two ways to send keys. Choose one under "How to send keys" in the
 Bridge window (saved in the shared settings).
   - Send without bringing FH6 to the front (default)
-      Bridge posts the key messages directly to the FH6 window (Windows
-      PostMessage). FH6 stays behind other windows and the foreground window
-      does not change. No key is sent while FH6 is minimized.
+      Bridge sends key input to the FH6 window with PostMessage. FH6 keeps
+      working even behind other windows. No key is sent while FH6 is
+      minimized.
   - Bring FH6 to the front and send (fallback)
       Bridge brings FH6 to the foreground and sends keys with the standard
       Windows input API (SendInput). Use this if the default does not work.

@@ -361,8 +361,8 @@ settings to Bridge.
 Bridge calculates the cursor moves from #001U and sends the fixed Left / Right /
 Down cursor sequence to the unique FH6 window that passed the title + process
 checks. In the Bridge window you can choose how keys are sent: "Send without
-bringing FH6 to the front" (default; FH6 stays behind other windows, and no key
-is sent while it is minimized) or "Bring FH6 to the front and send" (fallback,
+bringing FH6 to the front" (default; FH6 keeps working even behind other
+windows, and no key is sent while it is minimized) or "Bring FH6 to the front and send" (fallback,
 standard Windows input API).
 
 On first use, start Bridge by itself and run "Register integration" once

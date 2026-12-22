@@ -1,4 +1,4 @@
-"""Navigator Bridge の「FH6 を前面に出さずにキーを送る」の試験。
+"""Navigator Bridge の「FH6 を前面に表示せずにキーを送る」の試験。
 
 Win32 の呼び出し（PostMessageW・MapVirtualKeyW・前面の確かめ・最小化の確かめ）は差し替えます。
 本物の FH6・窓・キーは使いません。窓も出しません。
@@ -168,7 +168,7 @@ class GuardedSenderTests(unittest.TestCase):
             self.guarded(identity=False),
             lambda: BRIDGE.send_fh6_movement_key(HWND, BRIDGE.VK_LEFT, BRIDGE.SEND_MODE_BACKGROUND))
         self.assertIsInstance(error, RuntimeError)
-        self.assertIn("FH6の窓だと確かめられなく", str(error))
+        self.assertIn("FH6のウィンドウであることを確認できなく", str(error))
         post.assert_not_called()
 
     def test_background_movement_sender_refuses_esc_and_return(self):
@@ -479,10 +479,10 @@ class SendModeTextTests(unittest.TestCase):
         source = screen_tests.BRIDGE_PATH.read_text(encoding="utf-8")
         for text in (
             "キーの送り方",
-            "FH6を前面に出さずに送る（既定）",
-            "FH6を前面に出して送る（予備）",
-            "前面に出して送るときだけ。初期値500",
-            "FH6を検出: {0}。FH6を前面に出さずにキーを送ります…",
+            "FH6を前面に表示せずに送る（既定）",
+            "FH6を前面に表示して送る（予備）",
+            "前面に表示して送るときだけ。初期値500",
+            "FH6を検出: {0}。FH6を前面に表示せずにキーを送ります…",
         ):
             with self.subTest(text=text):
                 self.assertIn(f'_("{text}")', source)
