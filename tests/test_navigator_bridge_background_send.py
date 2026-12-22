@@ -1,6 +1,6 @@
 """Navigator Bridge の「FH6 を前面に表示せずにキーを送る」の試験。
 
-Win32 の呼び出し（PostMessageW・MapVirtualKeyW・前面の確かめ・最小化の確かめ）は差し替えます。
+Win32 の呼び出し（PostMessageW・MapVirtualKeyW・前面の確認・最小化の確認）は差し替えます。
 本物の FH6・窓・キーは使いません。窓も出しません。
 """
 from __future__ import annotations
@@ -119,7 +119,7 @@ class PostSenderTests(unittest.TestCase):
 
 
 class GuardedSenderTests(unittest.TestCase):
-    """送る直前の確かめ（送り方ごと）。"""
+    """送る直前の確認（送り方ごと）。"""
 
     def guarded(self, *, identity=True, minimized=False, foreground=True):
         return (
@@ -137,7 +137,7 @@ class GuardedSenderTests(unittest.TestCase):
             try:
                 call()
                 error = None
-            except Exception as exc:  # 知らせの文を確かめる
+            except Exception as exc:  # 知らせの文を確認する
                 error = exc
             return error, started
         finally:
@@ -351,7 +351,7 @@ class BackgroundFlowTests(unittest.TestCase):
     def test_background_rechecks_window_before_every_key(self):
         game = screen_tests.WiredGame(self.entries)
         self.headless(game, 21)
-        # 送る前の確かめ（流れの中の確かめ＋送り手の中の確かめ）が、送ったキーの数より多い
+        # 送る前の確認（流れの中の確認＋送り手の中の確認）が、送ったキーの数より多い
         self.assertGreaterEqual(self.mocks["is_window_minimized"].call_count, 2 * 12)
 
     def test_foreground_mode_brings_fh6_to_front_and_uses_sendinput(self):

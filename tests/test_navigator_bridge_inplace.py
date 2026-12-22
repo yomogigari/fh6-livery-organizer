@@ -128,7 +128,7 @@ class RouteTests(unittest.TestCase):
         moves = BRIDGE.route_moves(995, 3, 999, allow_up=True)
         self.assertEqual(moves, [("UP", 1), ("RIGHT", 4), ("DOWN", 1)])
         self.assertEqual(BRIDGE.wrap_press_number(995, moves, 999), 3)
-        # 件数が偶数でも、今は上の段を通る（下の段のまま回り込むことを、まだ本物で確かめていない）
+        # 件数が偶数でも、今は上の段を通る（下の段のまま回り込むことを、まだ本物で確認していない）
         self.assertEqual(BRIDGE.route_moves(995, 3, 1000, allow_up=True), [("UP", 1), ("RIGHT", 4), ("DOWN", 1)])
         # 下の段のまま回り込んでよいと決めたら（件数が偶数のときだけ）、下の段のまま右 4
         with mock.patch.object(BRIDGE, "WRAP_ON_LOWER_ROW", True):
@@ -252,7 +252,7 @@ class IdentifyTests(unittest.TestCase):
 
 
 class InplaceFlowTests(unittest.TestCase):
-    """窓を出さない移動と、Bridge の画面からの移動の、その場からの道。"""
+    """ウィンドウを表示しない移動と、Bridge の画面からの移動の、その場からの道。"""
 
     def setUp(self):
         self.entries = screen_tests.make_entries(40)
@@ -330,7 +330,7 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertIn("verify=match", result)
 
     def test_correction_may_use_up_when_lower_row_is_read(self):
-        # 上キーが取りこぼされて下の段に着いた：確かめで下の段と読めたので、上キーで直す
+        # 上キーが取りこぼされて下の段に着いた：確認で下の段と読めたので、上キーで直す
         game = InplaceGame(self.entries, 25, drop_first=1)
         result = self.headless(game, 21)
         self.assertEqual(game.sent, ["UP", "LEFT", "LEFT", "UP"])
@@ -345,7 +345,7 @@ class InplaceFlowTests(unittest.TestCase):
         return str(caught.exception)
 
     def test_unreadable_frame_stops_without_keys(self):
-        # 枠の文字を読めない：マイデザインの画面だと確かめられないので、開き直しの ESC → RET も送らない
+        # 枠の文字を読めない：マイデザインの画面だと確認できないので、開き直しの ESC → RET も送らない
         game = InplaceGame(self.entries, 30)
         message = self.assert_stops_without_keys(game, ocr=FlakyOcr(game, fail_reads=1))
         self.assertIn("マイデザイン", message)
@@ -385,7 +385,7 @@ class InplaceFlowTests(unittest.TestCase):
         self.assert_stops_without_keys(game, last_slot=40)
 
     def test_known_start_skips_reading_for_the_next_move(self):
-        # 続けて届いた移動：前の移動で着いた位置から、文字を読み直さずに送る（確かめは残す）
+        # 続けて届いた移動：前の移動で着いた位置から、文字を読み直さずに送る（確認は残す）
         game = InplaceGame(self.entries, 30)
         ocr = screen_tests.SimOcr(game)
         chain: dict = {}
@@ -396,7 +396,7 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertEqual(game.sent, ["LEFT"] * 5 + ["RIGHT"] * 2)
         self.assertIn("verify=match", result)
         self.assertTrue(any("known start index=20" in line for line in self.logs))
-        # 読んだのは着いた後の確かめの分だけ
+        # 読んだのは着いた後の確認の分だけ
         self.assertEqual(ocr.reads - reads_before, 1)
 
     def test_known_start_is_not_used_when_the_row_differs(self):
@@ -441,7 +441,7 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertIn("route=origin", result)
 
     def test_setting_needs_position_check(self):
-        # 位置の確かめが切なら、その場からの移動は使わない（今までと同じ）
+        # 位置の確認が切なら、その場からの移動は使わない（今までと同じ）
         game = InplaceGame(self.entries, 0)
         result = self.headless(game, 22, screen_wait=False, verify_position=False)
         self.assertEqual(game.sent, ["ESC", "RET"] + ["RIGHT"] * 10 + ["DOWN"])
@@ -586,11 +586,11 @@ class InplaceSettingsTests(unittest.TestCase):
         source = screen_tests.BRIDGE_PATH.read_text(encoding="utf-8")
         for message in (
             "その場から移動する（マイデザインを開き直さない）",
-            "（「移動後に位置を確かめて直す」が切のときは使えません）",
-            "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確かめられないときは止めます）。",
+            "（「移動後に位置を確認して補正する」が切のときは使えません）",
+            "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確認できないときは止めます）。",
             "FH6 の画面で今の位置を読んでいます…",
             "安全のため中止: 移動前にFH6として前面確認できなくなりました。",
-            "マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確かめが入のときだけ）",
+            "マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確認が入のときだけ）",
             "いつも #001U から移動する",
         ):
             with self.subTest(message=message[:20]):

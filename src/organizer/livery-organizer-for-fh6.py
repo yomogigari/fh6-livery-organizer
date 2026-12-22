@@ -31,9 +31,9 @@ Bridgeはゲーム内部のペイント位置やカーソル位置を読み取�
 設定値に従って、指定された間隔で固定されたキー入力を送信する方式です。FH6ウィンドウの検出と、
 入力前に送り先がFH6のウィンドウであることの確認は行います（既定はFH6を前面に表示せずに送り、予備として前面に表示して送ることもできます）。
 Bridgeの「画面の確認」が入のときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャして題名・日付を
-読み、移動した位置を確かめて、違っていれば左・右・下を送り直します。そのために、Organizerは
+読み、移動した位置を確認して、違っていれば左・右・下を送り直します。そのために、Organizerは
 移動先のペイントのフォルダー名（Livery_*）もBridgeへ渡します。
-Bridgeの「その場から移動する」（初期値は切）が入のときは、同じ読み取りで今の位置を当て、
+Bridgeの「その場から移動する」（初期値は切）が入のときは、同じ読み取りで今の位置を特定し、
 マイデザインを開き直さずに差の分だけ送ります（下段から上段へ移るときだけ上キーを1回）。
 画面の確認が切のとき、または画面をキャプチャできない・読み取れないときは、PCやFH6の処理負荷などでキー入力が
 取りこぼされると、指定位置からカーソルがずれる場合があります。必要に応じてキー間隔や
@@ -1160,9 +1160,9 @@ def apply_child_window_theme(win) -> None:
 
 
 def show_main_window(root) -> None:
-    """組み立てて中身に合わせた主の窓を出します（2026-11-21）。
+    """組み立てて中身に合わせたメインウィンドウを出します（2026-11-21）。
 
-    起動時に小さい窓が一瞬見えてから大きくなるのを防ぐため、主の窓は Tk() の直後から隠して組み立てます
+    起動時に小さい窓が一瞬見えてから大きくなるのを防ぐため、メインウィンドウは Tk() の直後から隠して組み立てます
     （配色を当てるときの update_idletasks で、中身の無い既定の大きさの窓が出ていました）。透明にして出し、
     タイトルバーの色を当ててから見えるようにします（白い枠が一瞬見えないように）。
     """
@@ -1581,7 +1581,7 @@ def load_official_vehicle_metadata(
         model = raw.get("model")
         display_name = raw.get("display_name")
 
-        # r01 は値の表し方を確かめるだけで、実在するかどうかは確かめない。
+        # r01 は値の表し方を確認するだけで、実在するかどうかは確認しない。
         if isinstance(year, bool) or not isinstance(year, int):
             raise RuntimeError(f"Car ID {car_id}: year is not an integer: {year!r}")
         for field_name, value in (
@@ -2499,7 +2499,7 @@ def ensure_safe_output_directory(scan_root: Path, outdir: Path) -> None:
 # 保存データ全体の ZIP の控え。保存データのフォルダーの中のファイルを全部、1 つの ZIP に写します。
 # 保存データは読むだけです。ZIP からゲームへ戻す機能は持ちません。
 # 「選択→控えを残す」と同じく Documents\Livery-Organizer-for-FH6 の下に置き、
-# 書いた物を読み直して確かめてから、名前を付けて置きます（途中の物は .partial のまま消します）。
+# 書いた物を読み直して確認してから、名前を付けて置きます（途中の物は .partial のまま消します）。
 SAVE_BACKUP_DIR_NAME = "save-backups"
 # もう圧縮されている物は、圧縮し直さずにそのまま入れます（時間だけかかり、ほとんど小さくならない）。
 SAVE_BACKUP_STORED_SUFFIXES = frozenset({".webp", ".zip", ".png", ".jpg", ".jpeg"})
@@ -2585,7 +2585,7 @@ def write_save_backup(
     cancel: Optional[threading.Event] = None,
     now: Optional[datetime] = None,
 ) -> SaveBackupResult:
-    """plan のファイルを ZIP に書き、読み直して確かめてから置きます。
+    """plan のファイルを ZIP に書き、読み直して確認してから置きます。
 
     progress は (段 "write"・"verify", 済んだバイト, 全部のバイト, 済んだファイル, 全部のファイル) で呼びます。
     cancel が立つと、途中の ZIP を消して cancelled の結果を返します。読めなかったファイルは入れずに skipped に書きます。
@@ -2622,7 +2622,7 @@ def write_save_backup(
                 done_bytes += len(data)
                 if progress:
                     progress("write", done_bytes, plan.total_bytes, index, len(plan.files))
-        # 読み直して、名前・CRC が書いた物と同じかを確かめます（zipfile は読み終わりで CRC を確かめる）
+        # 読み直して、名前・CRC が書いた物と同じかを確認します（zipfile は読み終わりで CRC を確認する）
         checked_bytes = 0
         with zipfile.ZipFile(partial) as archive:
             entries = archive.infolist()
@@ -4038,7 +4038,7 @@ def report_changes(save_root: Path, outdir: Path) -> Optional[tuple[int, int]]:
 # Nuitka の EXE では、子のプロセスは EXE 自身を「--multiprocessing-fork」付きで起動し直し、Nuitka の
 # multiprocessing の扱いが、入口の主の処理（main()・Tk の窓）の代わりに子の処理だけを動かします。
 # EXE は窓のアプリ（コンソールを持たない形）なので、子のプロセスもコンソールの窓を出しません。
-# sys.frozen を付ける形（PyInstaller など）は子の起動を確かめていないので使いません。
+# sys.frozen を付ける形（PyInstaller など）は子の起動を確認していないので使いません。
 # 環境変数 FH6_ORGANIZER_ANALYSIS_PROCESSES=0 で止められます。
 ANALYSIS_PROCESS_START_AFTER = 24
 
@@ -5319,7 +5319,7 @@ def creator_link_candidates(records: list, groups: list[list[str]], *, limit: in
     """類似候補「ペイントの中身が近い」で、作成者（代表名）が違うのに中身が近い組を返します。
 
     同じ作成者が名前を変えたのかもしれない候補です。他人の作品の再投稿も当たるため、
-    自動では結び付けず、利用者が確かめてから結び付けます。
+    自動では結び付けず、利用者が確認してから結び付けます。
     戻り値は {"names": (名前A, 名前B), "score": 一致の割合, "pairs": 組の数, "cars": [Car ID],
     "examples": [(題名A, 題名B), ...]} の並びで、一致の割合の高い順です。
     """
@@ -13030,9 +13030,9 @@ body.dark-theme .creator-color-palette {{
       <p><b class="fh6-foot-label">位置・車種ジャンプ</b><b>537 / #537</b> の実スロット通し番号、<b>#269U / #269D</b> の列＋U/D 位置（U = 上段、D = 下段）、または <b>RX-7</b> のような車種名を指定できます。車種名は年式・メーカー・車名を対象に部分一致し、↑ / ↓ で候補を選択できます。候補を選ばずに Enter または「移動」を押すと、一致した各車種を1車種1位置ずつ巡回します。候補を選んで Enter すると、その1車種に属する実スロットを巡回します。検索を確定した後は <b>Shift+→</b> で次の一致、<b>Shift+←</b> で前の一致へ移動し、末尾では先頭へ循環します。<b>J</b> でジャンプ入力欄へ戻れます。</p>
       <p><b class="fh6-foot-label">重複と仮削除</b>完全一致の再ダウンロードも別ペイントとして表示し、FH6 本体の実スロット位置を維持します。FH6 で削除したデザインをカードの <b>FH6で削除済み</b> で一時的に非表示にすると、残りの実スロット番号と FH6 位置をその場で詰め直します。上部の <b>FH6削除済み（仮）</b> から、1 件ずつまたは全件を復元できます。仮削除は現在の生成 HTML 専用の localStorage に保存し、新しい HTML には引き継ぎません。再 DL 完全一致は {stats.get("fh6_exact_duplicate_groups", 0)} 組 / {stats.get("fh6_exact_duplicate_cards", 0)} 件（余分 {stats.get("fh6_exact_duplicate_instances", 0)} 件）です。「再DL重複のみ」から直接絞り込めます。</p>
       <p><b class="fh6-foot-label">FH6で選択デザインへ移動</b>カードの実スロット番号 <b>#603</b> または FH6 位置 <b>#302U</b> をクリックすると、そのデザインを Organizer 全体の FH6 移動対象に設定します。メーカー順・車名順・作成者順などの他の並び順や、類似ペイント比較・再 DL 重複整理画面からも同じ対象を選択できます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定を行いません。目的の位置へ移動した後、利用者が FH6 で「デザインを読み込み」を実行すると、現在運転しているマシンへそのペイントを適用できます。FH6 で不要なペイントを削除した場合は「FH6で削除済み（仮）」へ反映すると、残りの実スロット番号と FH6 位置を再計算して次の整理へ進めます。</p>
-      <p><b class="fh6-foot-label">#001Uへ戻す</b>このオプションを ON にした場合だけ、移動前に <b>ESC → RET</b> を各 1 回、固定順序で送って「マイデザイン」を開き直します。標準待ち時間は <b>ESC 後 500 ms / RET 後 1000 ms</b> です。任意のキーコード・キー名・キー順序は指定できず、文字キー、ファンクションキーなどは送信しません。上キーは、Bridge の「その場から移動する」が入で、FH6 の画面の選択の枠が下段にあると読めたときだけ、上段へ移るために送ります。</p>
+      <p><b class="fh6-foot-label">#001Uへ戻す</b>このオプションを ON にした場合だけ、移動前に <b>ESC → RET</b> を各 1 回、固定順序で送って「マイデザイン」を開き直します。標準待ち時間は <b>ESC 後 500 ms / RET 後 1000 ms</b> です。任意のキーコード・キー名・キー順序は指定できず、文字キー、ファンクションキーなどは送信しません。上キーは、Bridge の「その場から移動する」が入で、FH6 の画面の選択枠が下段にあると読めたときだけ、上段へ移るために送ります。</p>
       <p><b class="fh6-foot-label">プレビュー</b>FH6本体パスを確認できたレポートでは、各カードからLivery Viewer for FH6でペイントを3D表示できます。表示はゲーム内の見た目と完全には一致しません。初回だけ、Livery Viewer for FH6の設定画面で「Organizer連携を登録」を実行してください。GameSaveやFH6本体へ書き込みません。</p>
-      <p><b class="fh6-foot-label">Bridge連携</b>Navigator Bridge はシングルインスタンスで動作し、Organizer から Bridge モードで起動した場合は GUI を表示しません。初回だけ Navigator Bridge 側で「連携を登録」を実行し、ブラウザが外部アプリを開く確認を表示した場合は許可してください。Bridge 本体を別フォルダへ移動した場合やファイル名を変更した場合は、移動後の場所から再登録します。Bridge はゲーム内部のペイント位置・カーソル位置を読み取りません。Bridge の画面で「画面の確認」を入にしている間は、FH6 の窓の左端の列（選択の枠の辺り）だけを撮って題名・日付を読み、移動した位置を確かめて、違っていれば左・右・下を送り直します。Bridge の画面で「その場から移動する」（初期値は切）を入にすると、マイデザインを開き直さず、画面で読んだ今の位置から差の分だけ送ります（下段から上段へ移るときだけ上キーを 1 回。マイデザインの画面だと確かめられないときは、キーを送らずに止めます）。画面を撮れない・読めないときは、設定した間隔で固定キー入力を送信するだけになり、PC や FH6 の処理負荷で入力が取りこぼされると指定位置からずれる場合があります。その場合はキー間隔や各待ち時間を長くしてください。</p>
+      <p><b class="fh6-foot-label">Bridge連携</b>Navigator Bridge はシングルインスタンスで動作し、Organizer から Bridge モードで起動した場合は GUI を表示しません。初回だけ Navigator Bridge 側で「連携を登録」を実行し、ブラウザが外部アプリを開く確認を表示した場合は許可してください。Bridge 本体を別フォルダへ移動した場合やファイル名を変更した場合は、移動後の場所から再登録します。Bridge はゲーム内部のペイント位置・カーソル位置を読み取りません。Bridge の画面で「画面の確認」を入にしている間は、FH6 のウィンドウの左端の列（選択枠の付近）だけをキャプチャして題名・日付を読み、移動した位置を確認して、違っていれば左・右・下を送り直します。Bridge の画面で「その場から移動する」（初期値は切）を入にすると、マイデザインを開き直さず、画面で読んだ今の位置から差の分だけ送ります（下段から上段へ移るときだけ上キーを 1 回。マイデザインの画面だと確認できないときは、キーを送らずに止めます）。画面をキャプチャできない・読めないときは、設定した間隔で固定キー入力を送信するだけになり、PC や FH6 の処理負荷で入力が取りこぼされると指定位置からずれる場合があります。その場合はキー間隔や各待ち時間を長くしてください。</p>
     </div>
   </section>
 
@@ -13078,7 +13078,7 @@ body.dark-theme .creator-color-palette {{
       <ol>
         <li>車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探します。カードまたは比較画面の <b>#603 / #302U</b> などをクリックすると、FH6 移動対象として設定できます。</li>
         <li><b>F</b> キー、または <b>FH6で選択デザインへ移動</b> を実行します。</li>
-        <li>Navigator Bridge は FH6 のウィンドウへ（既定では FH6 を前面に表示せずに）設定した間隔でキー入力を送り、選択した位置までカーソルを移動します。Bridge の「画面の確認」が入のときは、マイデザインを開き直した後に選択の枠が出るまで待ち、着いた後に題名と日付を読んで位置を確かめ、ずれていれば直します（2 回まで）。到着後の読み込み・確認・削除・確定は、利用者が FH6 で行います。</li>
+        <li>Navigator Bridge は FH6 のウィンドウへ（既定では FH6 を前面に表示せずに）設定した間隔でキー入力を送り、選択した位置までカーソルを移動します。Bridge の「画面の確認」が入のときは、マイデザインを開き直した後に選択枠が出るまで待ち、着いた後に題名と日付を読んで位置を確認し、ずれていれば直します（2 回まで）。到着後の読み込み・確認・削除・確定は、利用者が FH6 で行います。</li>
       </ol>
     </section>
 
@@ -13167,7 +13167,7 @@ body.dark-theme .creator-color-palette {{
                 <p><b>表示</b><br>FH6 に近い <b>2 段の横スクロール</b>で表示します。1 列目は <b>#001U / #001D</b>、2 列目は <b>#002U / #002D</b> のように位置を示します。カード内は <b>タイトル → 作成者 → 日付</b> の順です。完全一致の再ダウンロードも別ペイントとして扱い、FH6 本体と同じ実スロット位置を保ちます。</p>
                 <p><b>横移動</b><br>横スクロール、通常のマウスホイール（縦回転）、← / → キー、「前へ / 次へ」のいずれでも 1 列ずつ移動できます。先頭から左へ移動すると最後へ、最後から右へ移動すると先頭へ循環します。</p>
                 <p><b>位置・車種ジャンプ</b><br><b>537 / #537</b> の実スロット番号、<b>#269U / #269D</b> の列＋U/D 位置、または車種名の一部を指定できます。車種候補は年式・メーカー・車名を対象に部分一致し、↑ / ↓ で選択できます。候補を選ばずに Enter または「移動」を押すと、一致した各車種を1車種1位置ずつ巡回します。候補を選んで Enter すると、その1車種に属する実スロットを巡回します。検索を確定した後は <b>Shift+← / Shift+→</b> で前後の一致へ移動し、末尾では先頭へ循環します。<b>J</b> で入力欄へ戻り、Esc で候補を閉じます。</p>
-                <p><b>FH6で選択デザインへ移動</b><br>Organizer で車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探し、カードの <b>#603</b> や <b>#302U</b> をクリックして FH6 移動対象に設定します。他の並び順、類似ペイント比較、再 DL 重複整理画面でも同じ操作ができます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定は行いません。Bridge の「画面の確認」が入なら、選択の枠が出るまで待ち、着いた後に位置を確かめて直します。切にしているときや、FH6 の画面を読めないときに位置がずれる場合は、FH6 移動設定の待ち時間を長くしてください。</p>
+                <p><b>FH6で選択デザインへ移動</b><br>Organizer で車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探し、カードの <b>#603</b> や <b>#302U</b> をクリックして FH6 移動対象に設定します。他の並び順、類似ペイント比較、再 DL 重複整理画面でも同じ操作ができます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定は行いません。Bridge の「画面の確認」が入なら、選択枠が出るまで待ち、着いた後に位置を確認して直します。切にしているときや、FH6 の画面を読めないときに位置がずれる場合は、FH6 移動設定の待ち時間を長くしてください。</p>
                 <p><b>FH6で削除済み（仮）</b><br>FH6 で利用者が不要なデザインを削除した後、同じデザインを Organizer で一時的に非表示にすると、残りの実スロット番号と列＋U/D 位置を詰め直します。再計算した位置は次の Bridge 移動にも使います。上部の <b>FH6削除済み（仮）</b> から個別復元または全件復元ができます。復元画面では、車種・タイトル・作成者・元の実スロット番号 / FH6 位置で検索でき、FH6 表示日付と取得日時も確認できます。仮削除は現在の生成 HTML 専用で、新しい HTML には引き継ぎません。</p>
                 <p><b>絞り込み中</b><br>仮削除を反映した現在位置を維持し、表示対象がない列だけを省略します。ジャンプ先が絞り込みで非表示の場合は、条件を変更せずに案内を表示します。移動先は一時的に強調します。</p>
               </div>
@@ -13288,7 +13288,7 @@ body.dark-theme .creator-color-palette {{
           <b>選択を外す</b>：カードを選んでいる間は、画面の下に「選択解除」が出ます。押すか、何も開いていないときに Esc キーを押すと、選択をすべて外します。
         </p>
         <p>
-          <b>控えを残す</b>：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果の知らせを確かめてから、FH6 で消してください。
+          <b>控えを残す</b>：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果のメッセージを確認してから、FH6 で消してください。
         </p>
         <p>
           <b>車に使用中</b>：今の車に貼ってあるペイントの印です。FH6 がこのパソコンに作る、車の縮小画像の一覧から調べます（読むだけです）。レポートを作った時点の状態なので、貼り替えた後はレポートを作り直してください。一覧が無いときは印を付けず、絞り込みも使えません。
@@ -13583,7 +13583,7 @@ body.dark-theme .creator-color-palette {{
           FH6 側のペイントや GameSave を削除する操作ではありません。
         </p>
         <p>
-          Navigator Bridge の「画面の確認」は、FH6 の窓のうち選択の枠の辺りだけを撮り、Windows の文字の読み取りで題名と日付を読みます。撮った画像は保存も送信もしません。
+          Navigator Bridge の「画面の確認」は、FH6 のウィンドウのうち選択枠の付近だけをキャプチャし、Windows の文字の読み取りで題名と日付を読みます。キャプチャした画像は保存も送信もしません。
         </p>
       </section>
     </div>
@@ -13779,7 +13779,7 @@ body.dark-theme .creator-color-palette {{
 <script>
 const FH6_BUILD = "v{VERSION}";
 const REPORT_LOCALE = {json.dumps(report_locale, ensure_ascii=False)};
-// Excel（livery-organizer-for-fh6.xlsx）を作ったか（主の窓の「Excel（.xlsx）も作る」）
+// Excel（livery-organizer-for-fh6.xlsx）を作ったか（メインウィンドウの「Excel（.xlsx）も作る」）
 const REPORT_EXCEL_EXPORTED = {json.dumps(bool(export_excel))};
 {report_date_format_script(report_language)}const REPORT_FALLBACK_UNKNOWN_ERROR = {json.dumps(report_fallback_unknown_error, ensure_ascii=False)};
 const REPORT_FALLBACK_PROMISE_ERROR = {json.dumps(report_fallback_promise_error, ensure_ascii=False)};
@@ -14780,7 +14780,7 @@ function getState(card) {{
   return storageGet(stateKey(card)) || "undecided";
 }}
 
-// 車に使用中のペイントを新しく削除候補にするときだけ確かめる。やめたら false
+// 車に使用中のペイントを新しく削除候補にするときだけ確認する。やめたら false
 function confirmAppliedDelete(targets) {{
   const used = targets.filter(card => card.dataset.applied === "applied" && getState(card) !== "delete");
   return !used.length || confirm(`車に使用中のペイントが ${{used.length}}件あります。削除候補にしますか？`);
@@ -16173,7 +16173,7 @@ function launchFh6NavigatorForCurrent() {{
   const params = new URLSearchParams({{
     target:String(slotNumber),
     last_slot:String(total),
-    // 行き先のペイントのフォルダー名。Bridge が、着いた位置の題名・日付を確かめるために使います。
+    // 行き先のペイントのフォルダー名。Bridge が、着いた位置の題名・日付を確認するために使います。
     livery:String(instance.livery_id || ""),
     interval_ms:String(settings.intervalMs),
     switch_delay_ms:String(settings.switchDelayMs),
@@ -21821,7 +21821,7 @@ class App:
             self.master.after(300, self.show_quick_start_guide)
 
     def _build_main_ui(self) -> None:
-        """主の窓の部品（ボタン・見出し・説明の文・ログの欄など）を、今の言語で作ります。
+        """メインウィンドウの部品（ボタン・見出し・説明の文・ログの欄など）を、今の言語で作ります。
 
         言語を変えたときは、作った部品を消してからこれを呼び直します。入力の値・選んでいる状態は
         部品の外の変数（root_var など）に持つので、作り直しても残ります。
@@ -22102,7 +22102,7 @@ class App:
     def apply_ui_language(self, code: str) -> None:
         """画面の言語をその場で変えます（起動し直さない）。
 
-        主の窓の部品を新しい言語で作り直し、入力の値・チェックの状態・ログの欄の中身は残します。
+        メインウィンドウの部品を新しい言語で作り直し、入力の値・チェックの状態・ログの欄の中身は残します。
         開いている小さな窓（初回利用ガイド・サポート情報・連携・作成者のまとめ）は、閉じて新しい言語で
         開き直します。窓の大きさは、作り直した中身に合わせます（日本語と英語で幅が変わるため）。
         """
@@ -22136,7 +22136,7 @@ class App:
         for open_again in reopen:
             try:
                 open_again()
-            except Exception as exc:  # 開き直せなくても、主の窓の切り替えは済ませる
+            except Exception as exc:  # 開き直せなくても、メインウィンドウの切り替えは済ませる
                 self.log(tr("settings.save_warning", error=exc))
 
     def _on_theme_selected(self, *_):
@@ -23201,8 +23201,8 @@ class App:
             self.vehicle_metadata_update_btn.configure(state="normal")
         except Exception:
             pass
-        # 確かめの途中で選ばれた言語は、この処理を抜けた後の空き時間に反映します（結果の知らせの窓は、
-        # 確かめたときの言語のまま出します）
+        # 確認の途中で選ばれた言語は、この処理を抜けた後の空き時間に反映します（結果のメッセージの窓は、
+        # 確認したときの言語のまま出します）
         self.master.after_idle(self._apply_pending_language)
 
     def _finish_vehicle_metadata_download(self, state, error):
@@ -23830,7 +23830,7 @@ def integration_state(target: dict) -> tuple:
 def run_integration(action: str, targets: Optional[dict] = None) -> list:
     """Viewer と Bridge の Organizer 連携を、まとめて登録（register）・解除（unregister）します。
 
-    それぞれの物を、登録・解除の命令（窓を出さない）で動かし、結果（成功・理由）を 1 つずつ返します。
+    それぞれの物を、登録・解除の命令（ウィンドウを表示しない）で動かし、結果（成功・理由）を 1 つずつ返します。
     """
     import subprocess
     results = []

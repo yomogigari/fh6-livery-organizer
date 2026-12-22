@@ -11,7 +11,7 @@ ORG = ROOT / 'src' / 'organizer'
 METADATA = ORG / 'fh6-vehicle-metadata.json'
 MANIFEST = ORG / 'fh6-vehicle-metadata-manifest-current.json'
 
-# 公式の車の一覧に載り、手元の FH6 の車の資産（carclips_<Car ID>.clipd）で ID を確かめた 14 車種。
+# 公式の車の一覧に載り、手元の FH6 の車の資産（carclips_<Car ID>.clipd）で ID を確認した 14 車種。
 ADDED = {
     '1460': '2011 Ford F-150 SVT Raptor',
     '2656': '2007 Toyota Hilux Arctic Trucks AT38',

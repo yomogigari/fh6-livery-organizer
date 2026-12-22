@@ -1,8 +1,8 @@
-"""Navigator Bridge の Organizer 連携の登録で、残らない Python・黒い窓を出す Python を登録しないことの確認。
+"""Navigator Bridge の Organizer 連携の登録で、残らない Python・コンソールウィンドウを出す Python を登録しないことの確認。
 
 - 登録する Python は、venv の起動役（Scripts\\pythonw.exe。uv が作った venv ではコンソールのプログラム）ではなく、
   本体の Python（sys._base_executable）の隣の pythonw.exe を先に選ぶ。
-- 選んだ Python が窓のアプリ（PE の subsystem 2）でなければ登録しない（起動のたびに黒い窓が出る）。
+- 選んだ Python が窓のアプリ（PE の subsystem 2）でなければ登録しない（起動のたびにコンソールウィンドウが出る）。
 - uv run --with などが作る使い捨ての環境（uv のキャッシュの下）や一時フォルダーの Python は登録しない（消えた後は
   Organizer からの移動が動かなくなる）。
 - 画面の「連携を登録」と --register-integration の両方で同じ判定。EXE で動いているときは今のまま。
@@ -105,7 +105,7 @@ def written_commands(registry) -> list:
 
 
 def write_fake_pe(path: Path, subsystem: int, pe32_plus: bool = True) -> None:
-    """subsystem だけを持つ最小の PE の見出し（中身は動かない。読み取りの確かめ用）。"""
+    """subsystem だけを持つ最小の PE の見出し（中身は動かない。読み取りの確認用）。"""
     pe_offset = 0x80
     data = bytearray(pe_offset + 24 + 240)
     data[0:2] = b"MZ"

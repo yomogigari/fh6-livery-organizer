@@ -1,6 +1,6 @@
 """言語を変えると、起動し直さずにその場で画面の言葉が変わることの試験（Organizer・Navigator Bridge）。
 
-窓は出しません。主の窓は withdraw したまま組み立て、小さな窓は表に出す処理（deiconify など）を
+窓は出しません。メインウィンドウは withdraw したまま組み立て、小さな窓は表に出す処理（deiconify など）を
 何もしない物に差し替えます。設定のファイルは一時の場所だけを使います。
 """
 from __future__ import annotations
@@ -117,7 +117,7 @@ class OrganizerLiveLanguageTests(unittest.TestCase):
         self.root.update_idletasks()
 
     def test_excel_export_option_defaults_off_and_is_saved(self) -> None:
-        # 「Excel（.xlsx）も作る」：既定は切。主の窓に並び、入にすると設定に保存する（窓は出さない）
+        # 「Excel（.xlsx）も作る」：既定は切。メインウィンドウに並び、入にすると設定に保存する（窓は出さない）
         self.assertIs(self.app.excel_var.get(), False)
         self.assertIs(self.app.current_settings()[organizer.EXPORT_EXCEL_SETTINGS_KEY], False)
         self.assertIn(organizer.tr("option.export_excel"), widget_texts(self.app.master))
@@ -172,7 +172,7 @@ class OrganizerLiveLanguageTests(unittest.TestCase):
         # 共有の設定と settings.json に保存する決まりは今までどおり
         self.assertEqual(self.suite_saved[-1], "en")
         self.assertEqual(self.saved_settings[-1]["language"], "en")
-        # 古い部品は残っていない（主の窓の子は、作り直した枠 1 つだけ）
+        # 古い部品は残っていない（メインウィンドウの子は、作り直した枠 1 つだけ）
         frames = [child for child in self.root.winfo_children() if child.winfo_class() == "TFrame"]
         self.assertEqual(frames, [self.app._main_frame])
 
@@ -456,7 +456,7 @@ class BridgeLiveLanguageTests(unittest.TestCase):
         self.assertFalse(self.app.running)
         self.assertEqual(str(self.app.abort_button.cget("state")), "disabled")
         self.assertEqual(str(self.app.start_button.cget("state")), "normal")
-        # 移動の結果の知らせは消さずに残す
+        # 移動の結果のメッセージは消さずに残す
         self.assertEqual(self.app.status_var.get(), "移動完了")
 
     def test_note_no_longer_says_next_launch(self) -> None:

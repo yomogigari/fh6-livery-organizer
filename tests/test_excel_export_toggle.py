@@ -147,7 +147,7 @@ class ExcelExportToggleTests(unittest.TestCase):
         self.assertIn("EXPORT_EXCEL_SETTINGS_KEY: bool(self.excel_var.get()),", source)
         self.assertIn("default_excel = bool(saved.get(EXPORT_EXCEL_SETTINGS_KEY, EXPORT_EXCEL_DEFAULT))", source)
         self.assertIn("            self.excel_var,\n            self.content_threshold_var,", source)
-        # 切のときは、残っている古い xlsx を完了の知らせに出さない
+        # 切のときは、残っている古い xlsx を完了のメッセージに出さない
         self.assertIn("if export_excel and excel_path.exists():", source)
 
     def test_texts_in_both_languages(self) -> None:

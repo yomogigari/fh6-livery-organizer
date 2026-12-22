@@ -51,7 +51,7 @@ class ContentThresholdTests(unittest.TestCase):
 
 
 class ImageNearSourceTests(unittest.TestCase):
-    """レポートの「画像が近い」候補の作り（JavaScript）を、生成元のソースで確かめます。"""
+    """レポートの「画像が近い」候補の作り（JavaScript）を、生成元のソースで確認します。"""
 
     @classmethod
     def setUpClass(cls):

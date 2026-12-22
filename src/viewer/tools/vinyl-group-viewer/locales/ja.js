@@ -57,7 +57,7 @@ export default {
   'view.hint': 'ホイールで拡大・縮小、ドラッグで移動、ダブルクリックで全体を表示',
 
   'error.not-found': 'バイナルグループが見つかりません。一覧を読み直してください。',
-  'error.game-folder': 'FH6 のフォルダー（Vinyls.zip）が見つかりません。Viewer の設定画面で FH6 フォルダーを確かめてください。',
+  'error.game-folder': 'FH6 のフォルダー（Vinyls.zip）が見つかりません。Viewer の設定画面で FH6 フォルダーを確認してください。',
   'error.decode': 'このバイナルグループを読み取れませんでした：{detail}',
   'error.stream': '図形の一覧を描画用に直せませんでした：{detail}',
   'error.geometry': 'ゲームの図形の形（Vinyls.zip）を読めませんでした：{detail}',

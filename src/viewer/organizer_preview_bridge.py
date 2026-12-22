@@ -747,7 +747,7 @@ def _ensure_uri_runtime() -> Path:
         raise ValueError(f"URI runtime did not create python/pythonw under: {runtime_root}")
     if _windows_subsystem(runtime_pythonw) != _PE_SUBSYSTEM_WINDOWS_GUI:
         raise ValueError(
-            "Viewer 専用の Python の環境の pythonw.exe が窓用ではありません（起動のたびに黒い窓が出ます）: "
+            "Viewer 専用の Python の環境の pythonw.exe が GUI 用ではありません（起動のたびにコンソールウィンドウが表示されます）: "
             + str(runtime_pythonw))
     subprocess.run(
         [

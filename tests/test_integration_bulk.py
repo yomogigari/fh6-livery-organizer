@@ -3,7 +3,7 @@
 本物の Windows の登録（レジストリ）は書き換えない（登録を読み書きする所と、命令を動かす所は差し替える）。
 
 - Bridge：--register-integration / --unregister-integration で、窓を出さずに登録・解除して終わる
-  （二重起動の確かめより前。画面の「連携を登録」「解除」と同じ register_protocol・unregister_protocol）。
+  （二重起動の確認より前。画面の「連携を登録」「解除」と同じ register_protocol・unregister_protocol）。
 - Organizer：配布の EXE では同じフォルダーの EXE、ソースでは同じリポジトリの台本（Viewer は uv、Bridge は今の Python）
   を、登録・解除の引数で動かす。今の登録の状態（この Organizer と同じ配布の物か）を出す。
 """

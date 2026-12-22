@@ -271,7 +271,7 @@ class AnalysisProcessPoolTests(unittest.TestCase):
             self.assertEqual(o._analysis_process_count(), 2)
 
     def test_other_frozen_exe_does_not_use_processes(self):
-        # sys.frozen を付ける形（PyInstaller など）は、子の起動を確かめていないので並べない。
+        # sys.frozen を付ける形（PyInstaller など）は、子の起動を確認していないので並べない。
         with mock.patch.dict(os.environ, {"FH6_ORGANIZER_ANALYSIS_PROCESSES": "2"}), \
                 mock.patch.object(sys, "frozen", True, create=True):
             self.assertEqual(self.organizer._analysis_process_count(), 0)

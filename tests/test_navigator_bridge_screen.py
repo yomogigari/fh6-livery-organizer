@@ -1,4 +1,4 @@
-"""Navigator Bridge の「画面を見て待つ・着いた位置を確かめる」の試験。
+"""Navigator Bridge の「画面を見て待つ・着いた位置を確認する」の試験。
 
 画面の画像は、この試験の中で作った架空の物だけを使います（題名・作成者・日付も架空）。
 窓は出しません。キーも送りません（送る係は、位置を数えるだけの見せかけに差し替えます）。
@@ -42,7 +42,7 @@ WHITE = bytes((255, 255, 255, 255))
 
 def make_screen(width: int, height: int, row: str | None, *, layout_index: int = 0,
                 popular: bool = True, yellow_car: bool = True):
-    """マイデザインの画面に似せた架空の画像。row は選択の枠の段（U・D）。None なら枠なし。"""
+    """マイデザインの画面に似せた架空の画像。row は選択枠の段（U・D）。None なら枠なし。"""
     layout = BRIDGE.tile_layouts(width, height)[layout_index]
     scale = layout.scale
     thick = max(2, int(round(3 * scale)))
@@ -57,7 +57,7 @@ def make_screen(width: int, height: int, row: str | None, *, layout_index: int =
     for y in range(height):
         line = bytearray(BACKGROUND * width)
         if popular and band_top <= y < band_bottom:
-            # 左の欄の「人気」の帯（黄色。選択の枠と間違えないこと）
+            # 左の欄の「人気」の帯（黄色。選択枠と間違えないこと）
             line[band_left * 4:band_right * 4] = YELLOW * (band_right - band_left)
         if frame and frame[1] <= y < frame[3]:
             left, top, right, bottom = frame
@@ -230,7 +230,7 @@ class SelectionFrameTests(unittest.TestCase):
         self.assertIsNone(BRIDGE.look_for_selection(None, layout, rect))
 
     def test_capture_area_is_only_the_left_column(self):
-        # 画面の全体は撮らない：開き直した後の待ちは #001U の辺りだけ、確かめは左端の列だけ
+        # 画面の全体は撮らない：開き直した後の待ちは #001U の辺りだけ、確認は左端の列だけ
         for width, height in ((1600, 913), (1920, 1080), (3840, 2160)):
             layout = BRIDGE.tile_layouts(width, height)[0]
             with self.subTest(size=(width, height)):
@@ -285,7 +285,7 @@ class WaitAfterReopenTests(unittest.TestCase):
 
     def test_waits_until_frame_is_stable_on_origin(self):
         fake_time = FakeTime()
-        # 始めの 1 枚（枠あり）で窓を確かめ、開き直した後は 30 枚の間 枠が無く、その後に出る
+        # 始めの 1 枚（枠あり）で窓を確認し、開き直した後は 30 枚の間 枠が無く、その後に出る
         assist, capture = self.assist_for([self.upper] + [self.blank] * 30 + [self.upper], fake_time)
         self.assertTrue(assist.probe())
         self.assertEqual(capture.method, "screen")
@@ -642,7 +642,7 @@ class SettingsAndHandoffTests(unittest.TestCase):
 
     def test_corrections_go_through_the_guarded_sender(self):
         source = BRIDGE_PATH.read_text(encoding="utf-8")
-        # 送り直しも、移動と同じ「FH6 を確かめてから送る」関数と、決まったキーだけの変換を通す（送り方も同じ）
+        # 送り直しも、移動と同じ「FH6 を確認してから送る」関数と、決まったキーだけの変換を通す（送り方も同じ）
         self.assertEqual(source.count("send_fh6_movement_key(hwnd, key_name_to_vk(name, allow_up=assist.inplace), send_mode)"), 2)
         self.assertEqual(source.count("lambda name: send_fh6_movement_key(hwnd, key_name_to_vk(name), send_mode)"), 1)
         section = source[source.index("class ScreenAssist"):source.index("def _work_area_rect")]
@@ -657,7 +657,7 @@ class SettingsAndHandoffTests(unittest.TestCase):
 
     def test_every_new_message_has_english(self):
         source = BRIDGE_PATH.read_text(encoding="utf-8")
-        section = source[source.index("# 画面を見て待つ・着いた位置を確かめる"):source.index("def _work_area_rect")]
+        section = source[source.index("# 画面を見て待つ・着いた位置を確認する"):source.index("def _work_area_rect")]
         import re
         for message in re.findall(r'_\("((?:[^"\\]|\\.)*)"\)', section):
             text = message.encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8") if "\\" in message else message
@@ -666,7 +666,7 @@ class SettingsAndHandoffTests(unittest.TestCase):
 
 
 class WiredGame(SimGame):
-    """ESC・RET も受ける見せかけの FH6。RET の後、何回か撮る間は選択の枠が出ない。"""
+    """ESC・RET も受ける見せかけの FH6。RET の後、何回か撮る間は選択枠が出ない。"""
     NAMES = {0x25: "LEFT", 0x27: "RIGHT", 0x28: "DOWN"}
 
     def __init__(self, entries, *, blank_after_ret: int = 5, **kwargs):
@@ -697,7 +697,7 @@ class WiredGame(SimGame):
 
 
 class MoveFlowTests(unittest.TestCase):
-    """移動の流れ（Organizer からの窓を出さない移動と、Bridge の画面からの移動）に、画面の確かめが組み込まれていること。"""
+    """移動の流れ（Organizer からのウィンドウを表示しない移動と、Bridge の画面からの移動）に、画面の確認が組み込まれていること。"""
 
     def setUp(self):
         self.entries = make_entries(40)
