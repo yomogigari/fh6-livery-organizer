@@ -1,12 +1,14 @@
-Navigator Bridge for FH6 v0.9.5
+Navigator Bridge for FH6 v1.0.0
 
-公開日: 2026-12-16
+公開日: 2026-12-25
 
-Navigator Bridge for FH6 v0.9.5 は、Livery Organizer for FH6・Livery Viewer for FH6 と
+Navigator Bridge for FH6 v1.0.0 は、Livery Organizer for FH6・Livery Viewer for FH6 と
 同じ版の番号です（3つのツールは、v0.5.0から同じ版の番号で公開しています。v0.5.0の前の公開は v0.0.28）。
 Livery Viewer for FH6 と同じ版で使ってください。
 
-v0.9.5では、Bridgeの機能の変更はありません（バージョンナンバーの更新のみです）。
+v1.0.0から、FH6を前面に表示せずにキー入力を送れます（初期値。FH6がほかのウィンドウの後ろに
+あっても移動できます。FH6を最小化しているときは送りません）。これまでどおり前面に表示して送る方法も、
+Bridgeの画面の「キーの送り方」で選べます。
 v0.9.0から、マイデザインを開き直さずに、画面で読んだ今の位置から移動する「その場から移動する」
 （任意。初期値は切）があります（下の「その場から移動する」）。v0.8.2から、FH6のマイデザインを
 #1 から最後まで見て回る「マイデザインの全件確認」があります。v0.8.0から、FH6の画面を見て、RETの後に選択枠が出るまで待ち、
@@ -383,8 +385,8 @@ navigatorbridgeforfh6:// のWindows登録にはBridge本体の絶対パスが保
 通常は再登録不要:
 - 同じフォルダー・同じファイル名のEXEを新しい版で上書きした
 
-例: v0.9.5の配布ZIP（Livery-Organizer-for-FH6-v0.9.5-preview.zip）は、展開すると
-版の名前のフォルダー（Livery-Organizer-for-FH6-v0.9.5-preview\）ができ、その中にBridgeが入ります。
+例: v1.0.0の配布ZIP（Livery-Organizer-for-FH6-v1.0.0.zip）は、展開すると
+版の名前のフォルダー（Livery-Organizer-for-FH6-v1.0.0\）ができ、その中にBridgeが入ります。
 フォルダーの名前は版ごとに変わります（v0.4.62までの配布ZIPには、このフォルダーはありませんでした）。
 そのため、前の版と同じ場所に展開しても、Bridgeの場所が変わります。新しいフォルダーのNavigator-Bridge-for-FH6.exeを単独起動し、
 「連携を登録」をやり直してください。

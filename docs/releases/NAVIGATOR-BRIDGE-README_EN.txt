@@ -1,14 +1,16 @@
-Navigator Bridge for FH6 v0.9.5
+Navigator Bridge for FH6 v1.0.0
 ===============================
-Release date: 2026-12-16
+Release date: 2026-12-25
 
-Navigator Bridge for FH6 v0.9.5 shares the version number with Livery
+Navigator Bridge for FH6 v1.0.0 shares the version number with Livery
 Organizer for FH6 and Livery Viewer for FH6 (the three tools have shared one
 version number since v0.5.0; the release before v0.5.0 was v0.0.28). Use it
 with Livery Viewer for FH6 of the same version.
 
-v0.9.5 does not change Bridge's features (only the version number is updated). Since
-v0.9.0, "Move from the current position" (optional, off by default) moves from
+Since v1.0.0, Bridge can send key input without bringing FH6 to the front (the
+default), so the cursor moves even when FH6 is behind other windows. No key is
+sent while FH6 is minimized. You can still choose to bring FH6 to the front under
+"How to send keys" in the Bridge window. Since v0.9.0, "Move from the current position" (optional, off by default) moves from
 the current position read on the screen without reopening My Designs (see
 below). Since v0.8.2, "Check all My Designs" goes through My
 Designs in FH6 from #1 to the end. Since v0.8.0, Bridge watches
@@ -383,9 +385,9 @@ If an EXE is replaced by a newer version at the same folder and filename, the
 absolute path does not change and registration normally does not need to be
 repeated.
 
-Example: the v0.9.5 release ZIP (Livery-Organizer-for-FH6-v0.9.5-preview.zip)
+Example: the v1.0.0 release ZIP (Livery-Organizer-for-FH6-v1.0.0.zip)
 extracts into a folder named after the version
-(Livery-Organizer-for-FH6-v0.9.5-preview\), and Bridge is inside that folder.
+(Livery-Organizer-for-FH6-v1.0.0\), and Bridge is inside that folder.
 The folder name changes with each version from v0.5.0 on, and release ZIPs up to
 v0.4.62 did not have this folder, so Bridge's path changes even
 if you extract the new ZIP to the same place as before. Start

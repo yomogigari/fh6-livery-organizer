@@ -14,32 +14,33 @@ This repository and the release package contain three tools:
 | **Livery Viewer for FH6** (optional) | Shows a report's livery in 3D on the FH6 car body. Bundled starting with v0.5.0. |
 | **Navigator Bridge for FH6** (optional) | Moves the FH6 My Designs cursor to a livery position selected in Organizer. It also moves in My Vinyl Groups to a vinyl group selected in the Viewer. |
 
-**v0.9.5 Preview** (release date 2026-12-16) is now available. In **Livery Viewer for FH6**, cars opened without a paint now show the factory livery (base pattern and logos), the "Garage (game reflections)" lighting has been added, and traffic cars can now be opened. The paint picker now lists the paints in the folders and ZIPs you have registered, as well as vinyl groups, and you can search the **Paint** field by entering text. A message is shown when the view is slow. In **Livery Organizer for FH6**, the paint count in the report now counts only the paints in My Designs (purchased paints are shown separately). Navigator Bridge only has its version number updated.
+**v1.0.0** (release date 2026-12-25) is the first official release. It brings many fixes that make **Livery Viewer for FH6** look closer to the game, and adds the "Studio (game)" lighting with the reflections and backdrop of the game's studio. **Navigator Bridge for FH6** can now move the cursor without bringing FH6 to the front. The kit for building the Windows EXEs yourself is now also published in this repository.
 
 > [!IMPORTANT]
-> This is a Preview release. FH6's internal save-data and asset formats are not public specifications, and some parsing behavior is based on observations from real data. The 3D rendering of Livery Viewer for FH6 does not exactly match the in-game appearance.
+> FH6's internal save-data and asset formats are not public specifications, and some parsing behavior is based on observations from real data. The 3D rendering of Livery Viewer for FH6 does not exactly match the in-game appearance.
 
-## What's new in v0.9.5 Preview
+## What's new in v1.0.0
 
 > [!IMPORTANT]
-> **Replace the three tools with v0.9.5 together.** After replacing them, run "Register all" in Organizer's integration window.
+> **Replace the three tools with v1.0.0 together.** After replacing them, run "Register Both" in Organizer's "Integration…" window.
 
-### Livery Viewer for FH6: factory livery, garage reflections, traffic cars
+### Livery Viewer for FH6: studio lighting and visual fixes
 
-- **Factory livery**: when a car that comes with a factory livery (such as a race car) is opened without a paint (with the factory finish), its base pattern and logo plates are rendered. Patterns on items other than Body (stripes, second color and so on) are also applied, with the metallic look and roughness taken from the original images. Clear the **Factory livery** check box under **No livery** in the 3D window to render the car in its plain color.
-- **"Garage (game reflections)" lighting**: lights, floor and background are the same as Xbox style; only the reflections on the body and glass come from the game's garage environment map. When the original cannot be read, the Xbox style reflections are used.
-- **Traffic cars**: cars that players cannot use (traffic cars, 14 of 15) can now be opened with the body color only. The issue where the PG trucks and bus were shown with a magenta body has been fixed.
-- **Paint picker**: the paints in folders registered with **Add a location...** (directly inside and one folder deep, including ZIPs) are now listed. Vinyl groups are also listed and open in the vinyl group window. In the settings window, you can search the **Paint** field by entering a title, creator or car name.
-- **When the view is slow**: a message is shown at the bottom of the window when the view is not rendered on the GPU or the frame rate stays low (image quality is not changed automatically). The GPU name and FPS are recorded in the log.
-- The names of the McLaren F1's storage compartments are now shown in the open and close list.
+- **"Studio (game)" lighting**: shows the car with the lights, reflections and backdrop of the game's Autoshow studio. Deep paint colors, mirror-like metal wheels and dark windows look closer to the game than with the other lighting choices. **Reflect the car on the floor** mirrors the car on the floor (Off, When still or Always).
+- **Reflections and gloss**: fixed an issue where the surface direction was off on some parts, so that reflections on doors and other parts looked different from the rest of the body (674 vehicles). Lamp lenses now reflect the surroundings, and the strength of the window reflections now matches the game.
+- **Factory colors and factory liveries**: fixed valve covers and other parts shown in the wrong color, and factory patterns shown as black blocks or hiding their text. Single-color stripes and number circles are now shown.
 
-### Livery Organizer for FH6: paint count in the report
+### Navigator Bridge for FH6: moving without bringing FH6 to the front
 
-- The "Paints" count in the report, the count in the smartphone layout, and the paint count in Report Information now count only the paints in My Designs (`Livery_*` in the save data). Purchased paints (`SoulBoundLivery_*`) are not listed in My Designs, so they are shown separately as "+ purchased" under the paint count and in the "Purchased" row of Report Information. The number of cards and the organization progress still count all paints.
+- Bridge can now move the cursor even when FH6 is behind other windows (default). No key is sent while FH6 is minimized. You can still choose to bring FH6 to the front under "How to send keys" in the Bridge window.
+
+### Build kit
+
+- The kit for building the Windows EXEs and the release ZIP yourself is now available in [build-kit/](build-kit/README_EN.md).
 
 ### Version number
 
-Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v0.9.5** (since v0.5.0, the three tools share the same version number). Navigator Bridge only has its version number updated (its features are the same as v0.9.0). The bundled vehicle metadata is the **2026-11 update / 681 vehicles / package revision 5** (same as v0.9.0).
+v1.0.0 is the first official release. Starting with this version, "Preview" is no longer part of the version name. Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v1.0.0**. The bundled vehicle metadata is the **2026-11 update / 681 vehicles / package revision 5** (same as v0.9.5).
 
 See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the detailed change history.
 
@@ -99,7 +100,7 @@ You can also choose a `Livery_*` folder in the Viewer settings window. **Choose*
 
 The Windows integration registration stores the Viewer's **absolute path**. If you move the Viewer folder, run "Register Organizer integration" again from the moved Viewer. Before removing the Viewer, run "Remove Organizer integration" in the settings window.
 
-At the top right of the preview window, the frequently used controls (Auto rotate, Lights, image saving, Quit Viewer) are always shown, and **Body & parts** (body kit, parts, wheel size, open and close, flip the car), **Display** (Image quality, Auto-rotate speed, Language), **Lighting** (Game style, Xbox style, Studio style, Garage (game reflections), Light color, Match HDR display look, Show garage walls), **No livery**, and **Demo privacy** are grouped into collapsible sections. The settings chosen in the window and the window size and position are used again the next time.
+At the top right of the preview window, the frequently used controls (Auto rotate, Lights, image saving, Quit Viewer) are always shown, and **Body & parts** (body kit, parts, wheel size, open and close, flip the car), **Display** (Image quality, Auto-rotate speed, Language), **Lighting** (Game style, Xbox style, Garage (game reflections), Studio (game), Studio style, Light color, Reflect the car on the floor, Match HDR display look, Show garage walls), **No livery**, and **Demo privacy** are grouped into collapsible sections. The settings chosen in the window and the window size and position are used again the next time.
 
 Main things you can do in the 3D preview window (see [src/viewer/README.md](src/viewer/README.md) for details):
 
@@ -110,6 +111,7 @@ Main things you can do in the 3D preview window (see [src/viewer/README.md](src/
 - **Viewing a car without a livery**: in the Viewer settings window, search a car by name and view it without a paint, choosing black, red, white, silver or a factory color of the car, the finish, and the colors for Body 2, Rims and Brakes. An open car can also be switched with **No livery** in the 3D window.
 - **Factory livery**: when a car that comes with a factory livery is opened without a paint (with the factory finish), its base pattern and logo plates are rendered. Clear the **Factory livery** check box under **No livery** in the 3D window to render the car in its plain color.
 - **Garage (game reflections)**: one of the lighting choices. Lights, floor and background are the same as Xbox style; only the reflections on the body and glass come from the game's garage environment map.
+- **Studio (game)**: one of the lighting choices. It shows the lights, reflections and backdrop of the game's Autoshow studio, read from the game files on your PC (the Xbox style room is used when they cannot be read). Reflect the car on the floor can be Off, When still or Always; Always can make movement less smooth. The car is not reflected while it is flipped upside down or when viewed from below the floor.
 - **Traffic cars**: cars that players cannot use (traffic cars) can also be opened without a livery, with the body color only.
 - **Wheel size**: choose the front and rear rim diameter and tire width from the values you can pick in the game (requires the GameDB).
 - **Body kits**: kit names use the game's words, and kits switch in place in the window (a kit chosen for the first time can take a while to prepare).
@@ -234,10 +236,10 @@ It also does not inspect the FH6 screen with image recognition, read the game's 
 
 ## Release package
 
-GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v0.9.5-preview.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
+GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v1.0.0.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
 
 ```text
-Livery-Organizer-for-FH6-v0.9.5-preview\
+Livery-Organizer-for-FH6-v1.0.0\
   Livery-Organizer-for-FH6.exe
   Navigator-Bridge-for-FH6.exe
   Livery-Viewer-for-FH6\
@@ -258,7 +260,7 @@ Livery Viewer for FH6 uses the files inside the `Livery-Viewer-for-FH6` folder. 
 
 Livery Viewer for FH6 and Navigator Bridge for FH6 are optional. If you do not use them, you do not need to start them.
 
-The release ZIP does not include the source code or a Python version. The source code is published in this repository. The Build Kit and detailed instructions for building the Windows EXEs are not included in the distribution or in this repository.
+The release ZIP does not include the source code or a Python version. The source code is published in this repository. The kit for building the Windows EXEs and the release ZIP yourself is in [build-kit/](build-kit/README_EN.md).
 
 ## Repository layout
 
@@ -268,6 +270,7 @@ The release ZIP does not include the source code or a Python version. The source
 | `src/navigator_bridge/` | Navigator Bridge for FH6 (Python) |
 | `src/viewer/` | Livery Viewer for FH6 (Python, JavaScript, Rust) |
 | `docs/` | Internationalization policy, 3D preview and GameDB, release documents (`docs/releases/`) |
+| `build-kit/` | Build kit for the Windows EXEs and the release ZIP ([description](build-kit/README_EN.md)) |
 | `tests/` | Tests |
 
 `src/viewer/tools/livery/native/lo4fh6_native/` is the Rust source of a component that speeds up some of the Viewer's computations. The release Viewer includes the component (DLL) built from this source. When running from source, the component is not present and the same computations run in Python (they take longer).
@@ -391,7 +394,7 @@ These values are not written back to the FH6 GameSave.
 
 Deleted in FH6 (temporary) is local to that generated HTML and is not carried into a newly generated report. Use the built-in backup functions for organization data you want to preserve.
 
-## Preview limitations
+## Limitations
 
 FH6 save-data and game-asset structures are not controlled by this project. Game updates, format/location changes, or environment differences can cause parsing failures or misidentification.
 

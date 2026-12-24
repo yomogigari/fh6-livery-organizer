@@ -1,7 +1,7 @@
-Livery Organizer for FH6 v0.9.5 Preview
-=======================================
+Livery Organizer for FH6 v1.0.0
+===============================
 
-Release date: 2026-12-16
+Release date: 2026-12-25
 
 Livery Organizer for FH6 is a Windows tool for listing, searching, and organizing
 paint designs (liveries) downloaded in the PC version of Forza Horizon 6.
@@ -16,25 +16,19 @@ This distribution contains three tools:
   Moves the FH6 My Designs cursor to a livery position selected in Organizer.
   It also moves in My Vinyl Groups to a vinyl group selected in the Viewer.
 
-This release is a preview version.
+v1.0.0 is the first official release. Starting with this version, "Preview" is no
+longer part of the version name.
 
-In v0.9.5, Livery Viewer for FH6 now renders the factory livery (base pattern
-and logos) on cars opened without a paint, the "Garage (game reflections)"
-lighting has been added, and traffic cars can now be opened. The paint picker
-now lists the paints in the folders and ZIPs you have registered, as well as
-vinyl groups, and you can search the "Paint" field in the settings window by
-entering text. A message is shown when the view is slow. The rendering of
-Livery Viewer for FH6 does not exactly match the in-game appearance.
+v1.0.0 brings many fixes that make Livery Viewer for FH6 look closer to the game,
+and adds the "Studio (game)" lighting with the lights, reflections and backdrop
+of the game's studio. The rendering of Livery Viewer for FH6 does not exactly
+match the in-game appearance.
 
-In Livery Organizer for FH6, the paint count in the report now counts only the
-paints in My Designs (Livery_*). Purchased paints (SoulBoundLivery_*) are shown
-separately as "+ purchased" and in the "Purchased" row of Report Information.
-The number of cards and the organization progress still count all paints.
+Navigator Bridge for FH6 can now move the cursor without bringing FH6 to the
+front (no key is sent while FH6 is minimized; bringing FH6 to the front can still
+be chosen).
 
-Navigator Bridge only has its version number updated (the features are the
-same as v0.9.0).
-
-All three tools are v0.9.5. They share settings such as the language, theme
+All three tools are v1.0.0. They share settings such as the language, theme
 (Follow system / Light / Dark), and the FH6 installation and GameSave folders.
 Replace the three tools together.
 
@@ -43,14 +37,14 @@ version (python folder) is not included. The source code is published in the
 GitHub repository.
 
 The bundled vehicle metadata is the 2026-11 update with 681 vehicles and metadata
-package revision 5 (adds the 14 cars from the December 2026 FH6 update). See the bundled CHANGELOG.md
-(Japanese) for the detailed change history.
+package revision 5 (same as v0.9.5). See the bundled CHANGELOG.md (Japanese) for
+the detailed change history.
 
 
 ■ Release files
 
-Extracting the release ZIP (Livery-Organizer-for-FH6-v0.9.5-preview.zip) creates
-a folder named after the version (Livery-Organizer-for-FH6-v0.9.5-preview) that
+Extracting the release ZIP (Livery-Organizer-for-FH6-v1.0.0.zip) creates
+a folder named after the version (Livery-Organizer-for-FH6-v1.0.0) that
 contains the following files:
 
 Livery-Organizer-for-FH6.exe
@@ -77,8 +71,8 @@ listing, search, organization, CSV, and Excel features do not require them.
 
 The source code (Python and Rust) is published in the GitHub repository:
 https://github.com/yomogigari/fh6-livery-organizer
-The Build Kit and detailed instructions for building the Windows EXEs are not
-included in the distribution or in the repository.
+The kit for building the Windows EXEs and the release ZIP yourself is in the
+build-kit folder of the same repository.
 
 
 ■ Language, theme, and documentation
@@ -149,9 +143,16 @@ on the FH6 car body. It reads the FH6 game assets and the GameSave livery
 - At the top right of the preview window, the frequently used controls (Auto
   rotate, Lights, image saving, Quit Viewer) are always shown, and "Body &
   parts", "Display" (Image quality, Auto-rotate speed, Language), "Lighting"
-  (Game style, Xbox style, Studio style, Garage (game reflections), Match HDR
-  display look), and "Demo privacy" are grouped into collapsible sections. The settings chosen in the
-  window and the window size and position are used again the next time.
+  (Game style, Xbox style, Garage (game reflections), Studio (game), Studio
+  style, Light color, Reflect the car on the floor, Match HDR display look, Show
+  garage walls), "No livery", and "Demo privacy" are grouped into collapsible
+  sections. The settings chosen in the window and the window size and position
+  are used again the next time.
+- The "Studio (game)" lighting shows the lights, reflections and backdrop of the
+  game's Autoshow studio, read from the game files on your PC. "Reflect the car on
+  the floor" can be Off, When still or Always (Always can make movement less
+  smooth). The car is not reflected while it is flipped upside down or when viewed
+  from below the floor.
 - The rendering does not exactly match the in-game appearance. It has not been
   verified to match the Xbox or PC game screen.
 
@@ -740,7 +741,7 @@ to the internet only to download three.js from the official npm distribution
 (registry.npmjs.org) the first time you open a 3D preview.
 
 
-■ Preview notice / unofficial project
+■ Limitations / unofficial project
 
 FH6 internal data formats are not public specifications, and some parsing behavior
 is based on observations from real data. Game updates, format/location changes,
