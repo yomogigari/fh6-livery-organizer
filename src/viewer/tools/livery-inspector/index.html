@@ -223,6 +223,11 @@
               <label class="wheel-toggle" data-i18n-title="lighting.garage_walls_title" title="Xbox風 の照明で、車に映っているガレージの壁と天井を周りに表示します">
                 <input id="garage-walls" type="checkbox"> <span data-i18n="lighting.garage_walls">ガレージの壁を表示</span>
               </label>
+              <!-- 車体への映り込み（2026-12-24）。切にすると、ペイントの色と模様だけを見られる。どの照明でも使える。
+                   設定 viewer_car_reflection に覚える。既定は入 -->
+              <label class="wheel-toggle" data-i18n-title="lighting.car_reflection_title" title="切にすると、車体・ガラス・ホイールに周りの景色や光が映らなくなり、ペイントの色と模様だけを見られます。どの照明でも使えます">
+                <input id="car-reflection" type="checkbox" checked> <span data-i18n="lighting.car_reflection">車体への映り込み</span>
+              </label>
               <!-- 床に車を映す（2026-12-23）。スタジオ（ゲーム）の照明の床に、車を鏡のように映す。描く量が増えるので選べる。
                    ほかの照明では選べない。設定 viewer_studio_floor_mirror に覚える。既定は止まっているとき -->
               <label class="setting-control" data-i18n-title="lighting.studio_floor_mirror_title" title="スタジオ（ゲーム）の照明で、床に車を鏡のように映します。「常に」は視点を動かしている間も映します。動きが重いときは「止まっているとき」か「切」にしてください。車体をひっくり返しているときと、床より下から見ているときは映しません">

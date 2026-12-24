@@ -347,6 +347,8 @@ button[aria-pressed="true"], button.active {
 #viewport.demo-vehicle-pending #canvas, #viewport.demo-vehicle-failed #canvas { visibility: hidden; }
 /* 初めて開く車は、全部そろうまで途中の段を画面に出さない（裏で描いて温めるだけ。2026-11-28） */
 #viewport.progressive-stage-hidden #canvas { visibility: hidden; }
+/* 開いてから車の最初の 1 枚を描くまで（車の無い壁や床だけを見せない。2026-12-25） */
+#viewport.first-view-pending #canvas { visibility: hidden; }
 /* 別の車へ段に分けて入れ替える間の、前の車の最後の 1 枚（高さを窓に合わせ、横は中央。比率は写した画面のまま） */
 .progressive-freeze-frame {
   position: absolute;

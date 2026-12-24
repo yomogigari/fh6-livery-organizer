@@ -534,6 +534,8 @@ VIEWER_DISPLAY_SETTINGS: dict[str, tuple[str, Any, Callable[[Any], bool]]] = {
     "hdr_look": ("viewer_hdr_look", False, lambda v: isinstance(v, bool)),
     # 照明の欄の「ガレージの壁を表示」（2026-12-07、既定は切）。壁を出すのは照明が Xbox風 のときだけ
     "garage_walls": ("viewer_garage_walls", False, lambda v: isinstance(v, bool)),
+    # 照明の欄の「車体への映り込み」（2026-12-24、既定は入）。切にするとペイントの色と模様だけを見られる
+    "car_reflection": ("viewer_car_reflection", True, lambda v: isinstance(v, bool)),
     # 照明の欄の「床に車を映す」（2026-12-23）。映すのは照明が スタジオ（ゲーム）のときだけ
     "studio_floor_mirror": ("viewer_studio_floor_mirror", "still",
                             lambda v: isinstance(v, str) and v in VIEWER_FLOOR_MIRROR_CHOICES),

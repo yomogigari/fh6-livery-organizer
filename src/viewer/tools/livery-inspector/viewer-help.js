@@ -8,7 +8,7 @@ const HELP_SECTIONS = {
   view: ['help.view.drag', 'help.view.reset', 'help.view.driver', 'help.view.rotate', 'help.view.resize', 'help.view.lights', 'help.view.quit'],
   save: ['help.save.current', 'help.save.six', 'help.save.caption'],
   menus: ['help.menus.body_parts', 'help.menus.wheel_size', 'help.menus.body_kit_names', 'help.menus.open_parts', 'help.menus.flip', 'help.menus.display',
-    'help.menus.lighting', 'help.menus.light_color', 'help.menus.hdr', 'help.menus.garage', 'help.menus.floor_mirror', 'help.menus.plain_paint', 'help.menus.demo', 'help.menus.close'],
+    'help.menus.lighting', 'help.menus.light_color', 'help.menus.hdr', 'help.menus.garage', 'help.menus.car_reflection', 'help.menus.floor_mirror', 'help.menus.plain_paint', 'help.menus.demo', 'help.menus.close'],
   settings: ['help.settings.open', 'help.settings.places', 'help.settings.plain', 'help.settings.integration', 'help.settings.cache',
     'help.settings.gamedb', 'help.settings.vinyl'],
   vinyl_list: ['help.vinyl_list.order', 'help.vinyl_list.layout', 'help.vinyl_list.position',

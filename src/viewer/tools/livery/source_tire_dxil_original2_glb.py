@@ -304,8 +304,10 @@ def cached_original2_research_glb(source_glb:Path, source_model_zip:Path,
                             place_materialized, write_delta_file)
     delta_file=result/'feow-original2-dxil-sidewall-RESEARCH.glbdelta'
     store=output_root/MATERIALIZED_DIR
+    # 土台（車体の形の GLB）は圧縮して置いてあることがあるので、展開した中身を読む（2026-12-24）
+    from .bytes_memo import read_file
     base=delta_base_for(source_glb.name)
-    if result.exists():
+    if result.exists() and any(result.iterdir()):  # 空のフォルダー（途中で止まった跡）は作り直す
         if not (proof_file.is_file() and (target.is_file() or delta_file.is_file())):
             raise SourceTextError('Incomplete research cache; no overwrite')
         proof=json.loads(proof_file.read_text(encoding='utf-8'))
@@ -327,14 +329,14 @@ def cached_original2_research_glb(source_glb:Path, source_model_zip:Path,
         if sha(payload)!=proof.get('research_glb_sha256'):
             raise SourceTextError('Research cache signature mismatch; no overwrite')
         if base is not None:
-            write_delta_file(delta_file,payload,base.read_bytes())
+            write_delta_file(delta_file,payload,read_file(base))
             return place_materialized(store,payload,sha(payload),base)
         target.write_bytes(payload)
         return target
     payload,evidence=build_from_originals(source_glb,source_model_zip,source_report,source_extracted_zip,shader_source_zip)
-    result.mkdir(parents=True,exist_ok=False)
+    result.mkdir(parents=True,exist_ok=True)
     if base is not None:
-        manifest=write_delta_file(delta_file,payload,base.read_bytes())
+        manifest=write_delta_file(delta_file,payload,read_file(base))
         evidence=dict(evidence,stored_as_glb_delta=True,glb_delta_base_sha256=manifest['base_sha256'])
         proof_file.write_text(json.dumps(evidence,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
         return place_materialized(store,payload,sha(payload),base)

@@ -294,8 +294,8 @@ def transform_source_geometry(decoded, *, bone_matrix: np.ndarray, instance_matr
     # 法線は PositionScale で割らない（2026-12-22）。元の法線（詰めた形式 37 の、位置の W と 2 つの 16 ビット）は
     # すでに大きさを掛けた後の部品の空間の向きで、広げた位置から求めた面の法線と 0.5 度以内で合う（2992 のドアの外板
     # doorHandleLF_a・車体 body_a）。割ると、PositionScale が軸ごとに違う部品ほど法線が傾き（2992 のドアは中央 20 度・
-    # 車体は 13 度）、ドアの映り込みが平らに、車体の映り込みが強く見えていた。今の参照製品（ForzaTechStudio の
-    # ModelImporter.ReadNormal と ViewportPage.Transforms）も法線を大きさで割らない。PositionScale の形の確かめは残す。
+    # 車体は 13 度）、ドアの映り込みが平らに、車体の映り込みが強く見えていた。今の参照製品の
+    # モデルの読み込みと表示の処理も、法線を大きさで割らない。PositionScale の形の確かめは残す。
     normals=normals.copy()
     if not np.isfinite(normals).all():
         raise DecodeError('original Mesh PositionScale produced invalid normal')

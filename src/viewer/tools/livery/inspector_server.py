@@ -337,8 +337,10 @@ class LiveryInspectorServer:
         if source.get("lighting") in ("standard", "xbox", "studio", "garage", "showroom"):
             self._viewer_preferences["lighting"] = source["lighting"]
         # 自動回転の入・切とデモ用保護（2026-11-28）。真偽と、モザイクの強さは決まった数だけを渡す
-        # 照明の欄の「HDR の見え方に寄せる」（2026-11-29）・「ガレージの壁を表示」（2026-12-07）も真偽だけを渡す
-        for key in ("auto_rotate", "demo_hide_title", "demo_hide_source", "demo_mosaic", "hdr_look", "garage_walls"):
+        # 照明の欄の「HDR の見え方に寄せる」（2026-11-29）・「ガレージの壁を表示」（2026-12-07）・
+        # 「車体への映り込み」（2026-12-24）も真偽だけを渡す
+        for key in ("auto_rotate", "demo_hide_title", "demo_hide_source", "demo_mosaic", "hdr_look", "garage_walls",
+                    "car_reflection"):
             if isinstance(source.get(key), bool):
                 self._viewer_preferences[key] = source[key]
         if source.get("language") in ("ja", "en"):

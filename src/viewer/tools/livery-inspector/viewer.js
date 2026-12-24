@@ -136,6 +136,41 @@ vec3 lo4BoxProjectedDirection( const in vec3 direction ) {
   return true;
 }
 const studioBoxProjectionInstalled = installStudioBoxProjection();
+
+// ---- 車体への映り込みの入・切（2026-12-24） ----
+// 切にすると、車（車体・ガラス・ホイールなど、標準・物理の材質）に周りの景色と光の筋が映らなくなり、ペイントの色と模様
+// だけを見られる。全材質が共有する値 1 つ（lo4CarReflection.x。1 が入、0 が切）で選ぶので、シェーダーも材質も作り直さない。
+// 切のとき：
+//  (1) 環境の映り込みは、面の向きのいちばんぼけた色で引く（金属は黒くならず、一様な色の面になる）。
+//  (2) 上塗りの透明な層は無い物として描く（映り込みも、斜めの面で下の色を暗くする分も掛けない）。
+//  (3) 映り込みの光は、材質の金属の割合だけ残す（ペイント・樹脂・ガラスは映り込み無し）。
+// 値は studioBoxProjection と同じく、写されない普通の物にして共有する。床は対象にしない（keepFloorReflection）。
+const carReflectionState = {x: 1, y: 0, z: 0, w: 0};
+function installCarReflectionSwitch() {
+  const radiance = 'vec3 getIBLRadiance( const in vec3 viewDir, const in vec3 normal, const in float roughness ) {';
+  const specular = 'vec3 totalSpecular = reflectedLight.directSpecular + reflectedLight.indirectSpecular;';
+  const coat = 'outgoingLight = outgoingLight * ( 1.0 - material.clearcoat * Fcc ) + ( clearcoatSpecularDirect + clearcoatSpecularIndirect ) * material.clearcoat;';
+  const anchors = [radiance, specular, coat];
+  const libraries = [THREE.ShaderLib.standard, THREE.ShaderLib.physical];
+  // 映り込みの部品（envmap_physical_pars_fragment）は installStudioBoxProjection が文に開いてある
+  if (!studioBoxProjectionInstalled || libraries.some(library => anchors.some(anchor => !library.fragmentShader.includes(anchor)))) {
+    console.warn('LO4FH6: Three.js の映り込みの部品の形が違うため、車体への映り込みの入・切は使えません。');
+    return false;
+  }
+  for (const library of new Set(libraries)) {
+    library.fragmentShader = 'uniform vec4 lo4CarReflection;\n' + library.fragmentShader
+      .replace(radiance, 'vec3 getIBLRadiance( const in vec3 viewDir, const in vec3 normal, const in float sourceRoughness ) {\n'
+        + '\t\tfloat roughness = mix( 1.0, sourceRoughness, lo4CarReflection.x );')
+      .replace(specular, `${specular}\n\ttotalSpecular *= mix( clamp( metalnessFactor, 0.0, 1.0 ), 1.0, lo4CarReflection.x );`)
+      .replace(coat, `if ( lo4CarReflection.x > 0.5 ) ${coat}`);
+    library.uniforms.lo4CarReflection = {value: carReflectionState};
+  }
+  return true;
+}
+const carReflectionInstalled = installCarReflectionSwitch();
+// 入・切。既定は入。URL の car-reflection（1／0）は試しの上書きで、あれば保存した値より先に使う
+const carReflectionUrlParam = new URLSearchParams(window.location.search).get('car-reflection');
+carReflectionState.x = carReflectionInstalled && carReflectionUrlParam === '0' ? 0 : 1;
 // 「HDR の見え方に寄せる」の入・切。既定は切。Viewer の窓では保存した値（viewer_preferences.hdr_look）を最初の 1 回だけ
 // 受け取る。URL の hdr-look（1／0）は試しの上書きで、あれば保存した値より先に使う。
 const hdrLookUrlParam = new URLSearchParams(window.location.search).get('hdr-look');
@@ -208,6 +243,8 @@ const studioFloorMirrorSelect = document.querySelector('#studio-floor-mirror');
 const lightColorSelect = document.querySelector('#light-color');
 // 照明の欄の「ガレージの壁を表示」（設定 viewer_garage_walls。既定は切）と「車体をひっくり返す」（覚えない。2026-12-07）
 const garageWallsCheckbox = document.querySelector('#garage-walls');
+// 照明の欄の「車体への映り込み」（設定 viewer_car_reflection。既定は入）
+const carReflectionCheckbox = document.querySelector('#car-reflection');
 const flipVehicleCheckbox = document.querySelector('#flip-vehicle');
 const reflectionAngleControl = document.querySelector('#reflection-angle-control');
 const reflectionAngleInput = document.querySelector('#reflection-angle');
@@ -237,6 +274,8 @@ const viewerParams = new URLSearchParams(window.location.search);
 // 2 つのペイントを並べて比べる窓（compare.html）の片側として開いたか（2026-12-05）
 const sideBySide = viewerParams.get('side-by-side') === '1' && window.parent !== window;
 document.body.classList.toggle('side-by-side', sideBySide);
+// 開いてから車の最初の 1 枚を描くまで、描画の画面を出さない（車の無いスタジオの壁や床だけが先に見えていた。2026-12-25）
+viewport.classList.add('first-view-pending');
 // 開発用撮影時のみ同一Viewer完成材質処理後のWheel/Tireへ可視対象を制限。
 const wheelTireInspectionScope = wheelTireInspectionRequest(viewerParams);
 // 明示した研究受入URLだけで4K実フレームと原本Wheel全提出を評価。通常保存は不変。
@@ -1218,6 +1257,8 @@ function renderHealthNotice(kind) {
   if (!box || renderHealthNoticeShown[kind]) return;
   // GPU で描けていない知らせを出したら、低い FPS の知らせは重ねて出さない（原因は同じ）
   if (kind === 'lowFps' && renderHealthNoticeShown.software) return;
+  // 並べて比べる窓には「表示の調整」（画質）が無いので、開けない設定の案内は出さない（2026-12-24）
+  if (kind === 'lowFps' && sideBySide) return;
   renderHealthNoticeShown[kind] = true;
   const text = box.querySelector('[data-render-health-text]');
   const settingsButton = box.querySelector('[data-render-health-settings]');
@@ -2303,6 +2344,12 @@ scene.add(contactShadowCatcher);
 // 明るさは、見る角度による反射の強さ（Schlick の式。F0 と強さは照明の組の floorMirror）を掛けて床の色に足す。
 // 床の材質の映り込み（PMREM）は (1) と重なるので使わない（envMapIntensity 0）。
 const floorBaseMaterial = floor.material;
+// 床の映り込みは「車体への映り込み」の入・切に関わらず今までどおり（入の値を床だけに渡す）
+function keepFloorReflection(shader) {
+  if (shader.uniforms.lo4CarReflection) shader.uniforms.lo4CarReflection = {value: {x: 1, y: 0, z: 0, w: 0}};
+}
+floorBaseMaterial.onBeforeCompile = keepFloorReflection;
+floorBaseMaterial.customProgramCacheKey = () => 'lo4fh6-floor-base';
 const studioFloorUniforms = {
   lo4MirrorMap: {value: null},
   lo4MirrorMatrix: {value: new THREE.Matrix4()},
@@ -2326,6 +2373,7 @@ studioFloorMaterial.name = 'lo4fh6-studio-floor';
 studioFloorMaterial.customProgramCacheKey = () => 'lo4fh6-studio-floor';
 studioFloorMaterial.onBeforeCompile = shader => {
   Object.assign(shader.uniforms, studioFloorUniforms);
+  keepFloorReflection(shader);
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>
 uniform mat4 lo4MirrorMatrix;
@@ -2633,6 +2681,21 @@ function applyStudioFloorMirror(mode = studioFloorMirrorMode) {
   }
   requestRender();
   return studioFloorMirrorMode;
+}
+// 車体への映り込みの入・切を欄と共有の値に入れて描き直す（床の鏡写しに映る車も同じ材質なのでそろう）
+function applyCarReflection(on = carReflectionState.x > 0.5) {
+  carReflectionState.x = on || !carReflectionInstalled ? 1 : 0;
+  if (carReflectionCheckbox) {
+    carReflectionCheckbox.checked = carReflectionState.x > 0.5;
+    carReflectionCheckbox.disabled = !carReflectionInstalled;
+  }
+  requestRender();
+  return carReflectionState.x > 0.5;
+}
+function changeCarReflection() {
+  const on = applyCarReflection(carReflectionCheckbox.checked === true);
+  saveViewerDisplaySetting('car_reflection', on);
+  viewerEvent('car-reflection', '', {on});
 }
 function changeStudioFloorMirror() {
   const mode = applyStudioFloorMirror(studioFloorMirrorSelect.value);
@@ -5717,7 +5780,23 @@ function resetTargetOrDefault(target) {
 // すると、本当の場面の光と影を数えて照明の状態だけを用意する（材質は作らず、描く物・影の結果は変わらない）。
 const shadowLightPrimingScene = new THREE.Scene();
 
+// カメラの近い面を、車と床までの近い方の距離の半分以下で選ぶ（2026-12-25）。0.01 m に固定していたので、離れるほど奥行きの
+// 精度が落ち（11 m で約 0.7 mm）、ホイールの模様とその下の金属のように重なった面の前後が入れ替わって、模様が黒く欠けた。
+// 段にして、視点を少し動かすたびに投影が変わらないようにする。運転席の視点は専用の値（DRIVER_VIEW_NEAR）のまま
+const CAMERA_NEAR_STEPS = Object.freeze([0.2, 0.1, 0.05, 0.02]);
+const CAMERA_NEAR_MIN = 0.01;
+function updateCameraNear() {
+  if (driverViewState || !modelBounds) return;
+  const room = 0.5 * Math.min(displayedVehicleBounds(modelBounds).distanceToPoint(camera.position),
+    Math.abs(camera.position.y - floor.position.y));
+  const near = CAMERA_NEAR_STEPS.find(step => step <= room) || CAMERA_NEAR_MIN;
+  if (camera.near === near) return;
+  camera.near = near;
+  camera.updateProjectionMatrix();
+}
+
 function renderSceneVariant(variantMode, target = null) {
+  updateCameraNear();
   const firstPass = modelReady && !firstFrameReady;
   const begin = firstPass ? performance.now() : 0;
   setVariantVisibility(variantMode);
@@ -7624,6 +7703,8 @@ function applyViewerDisplayPreferences(preferences) {
   if (typeof prefs.hdr_look === 'boolean' && hdrLookUrlParam === null) applyHdrDisplayLook(prefs.hdr_look);
   // 照明の色（2026-12-09）。URL の light-color（試しの上書き）があるときは、保存した値を使わない
   if (LIGHT_COLOR_NAMES.includes(prefs.light_color) && lightColorUrlParam === null) applyLightColor(prefs.light_color);
+  // 車体への映り込み（2026-12-24）。URL の car-reflection（試しの上書き）があるときは、保存した値を使わない
+  if (typeof prefs.car_reflection === 'boolean' && carReflectionUrlParam === null) applyCarReflection(prefs.car_reflection);
   // ガレージの壁を表示（2026-12-07）。URL の garage-walls（試しの上書き）があるときは、保存した値を使わない
   // 床に車を映す（2026-12-23）。URL の floor-mirror（試しの上書き）があるときは、保存した値を使わない
   if (studioFloorMirrorModeOf(prefs.studio_floor_mirror) && studioFloorMirrorUrlParam === null) {
@@ -7669,6 +7750,7 @@ const LAMP_LENS_LAYERS_GLSL = `
   vec3 lo4LensInner = 1.0 - lo4LensBack * F_Schlick( vec3( 0.04 ), 1.0, saturate( dot( normal, geometryViewDir ) ) );
   vec3 lo4LensSpecular = clearcoatSpecularDirect + clearcoatSpecularIndirect
     + lo4LensOuter * lo4LensTint * totalSpecular * lo4LensBack;
+${carReflectionInstalled ? '  lo4LensSpecular *= lo4CarReflection.x;  // 車体への映り込みが切のときは映さない' : ''}
   gl_FragColor = vec4( totalDiffuse * diffuseColor.a + totalEmissiveRadiance, 1.0 );
 #ifndef TONE_MAPPING
   gl_FragColor.rgb += lo4LensSpecular;
@@ -16726,6 +16808,8 @@ lightColorSelect?.addEventListener('change', changeLightColor);
 if (lightColorSelect) lightColorSelect.value = lightColor;
 garageWallsCheckbox?.addEventListener('change', changeGarageWalls);
 studioFloorMirrorSelect?.addEventListener('change', changeStudioFloorMirror);
+carReflectionCheckbox?.addEventListener('change', changeCarReflection);
+applyCarReflection();
 flipVehicleCheckbox?.addEventListener('change', changeVehicleFlip);
 if (flipVehicleCheckbox) flipVehicleCheckbox.checked = vehicleFlipped;
 if (hdrLookCheckbox) {
@@ -16754,8 +16838,22 @@ if (sideBySide) {
     const bounds = cameraFrameBounds || modelBounds;
     return bounds && {center: bounds.getCenter(new THREE.Vector3()), size: bounds.getSize(new THREE.Vector3()).length()};
   };
+  // この側を操作している間（つかんでいる間と、ホイール・キーの直後）は、もう一方の視点を受け取らない。もう一方が離した後の
+  // 流れ（damping）で動いている間にこの側をつかむと、届いた視点で操作の印が消え、左右の向きがずれたままになった（2026-12-24）
+  let held = false;
+  let lastInput = -Infinity;
   for (const name of ['pointerdown', 'wheel', 'keydown']) {
-    window.addEventListener(name, () => { leading = true; }, {capture: true, passive: true});
+    window.addEventListener(name, () => {
+      leading = true;
+      lastInput = performance.now();
+      if (name !== 'pointerdown') return;
+      held = true;
+      const car = frame();
+      if (car) sendPose(car);  // もう一方の流れを、つかんだときの視点で止める
+    }, {capture: true, passive: true});
+  }
+  for (const name of ['pointerup', 'pointercancel', 'blur']) {
+    window.addEventListener(name, () => { held = false; }, {capture: true, passive: true});
   }
   controls.addEventListener('change', () => {
     const car = leading && frame();
@@ -16780,12 +16878,19 @@ if (sideBySide) {
     }
     const pose = event.source === window.parent && event.data?.lo4fh6Camera;
     const car = pose && frame();
-    if (!car) return;
+    if (!car || held || performance.now() - lastInput < 300) return;
     leading = false;
+    // この側に残っている流れを消してから合わせる
+    const damping = controls.enableDamping;
+    controls.enableDamping = false;
+    controls.update();
     const absolute = values => new THREE.Vector3().fromArray(values).multiplyScalar(car.size).add(car.center);
     camera.position.copy(absolute(pose.position));
     controls.target.copy(absolute(pose.target));
+    // もう一方と同じ割合の距離にする（ガレージの壁を出していても、壁の内側へ寄せ直さない）
+    garageFramedDistance = camera.position.distanceTo(controls.target);
     controls.update();
+    controls.enableDamping = damping;
     clearCameraViewSelection();
     requestRender();
   });
@@ -16916,6 +17021,7 @@ function renderFrame(timestamp) {
     else renderSelectedMode(timestamp);
     setVariantVisibility(null);
     lastRenderableMaterialMode = materialMode;
+    if (modelReady) viewport.classList.remove('first-view-pending');
   } catch (error) {
     setVariantVisibility(null);
     if (demoMosaicBody.checked) {
