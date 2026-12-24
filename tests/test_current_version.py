@@ -13,7 +13,7 @@ PYPROJECT = ROOT / "pyproject.toml"
 # 版の元は Organizer の VERSION の1か所。版を上げるときは、ここと Organizer の VERSION を直してから試験を動かし、
 # 失敗した試験が示す所（Bridge の APP_VERSION・pyproject・文書の題と配布ZIPの名前）を直す。
 # Viewer の EXE の版は、作るときに Organizer の VERSION から付ける。
-EXPECTED_VERSION = "0.9.5"
+EXPECTED_VERSION = "1.0.0"
 BRIDGE_SOURCE = ROOT / "src" / "navigator_bridge" / "navigator-bridge-for-fh6.py"
 RELEASES = ROOT / "docs" / "releases"
 CHANGELOG = RELEASES / "CHANGELOG.md"
@@ -26,7 +26,7 @@ CURRENT_VERSION_DOCS = (
     RELEASES / "NAVIGATOR-BRIDGE-README.txt",
     RELEASES / "NAVIGATOR-BRIDGE-README_EN.txt",
 )
-RELEASE_ZIP_RE = re.compile(r"Livery-Organizer-for-FH6-v(\d+\.\d+\.\d+)-preview")
+RELEASE_ZIP_RE = re.compile(r"Livery-Organizer-for-FH6-v(\d+\.\d+\.\d+)")
 BRIDGE_VERSION_MENTION_RE = re.compile(r"Navigator Bridge(?: for FH6)? v(\d+\.\d+\.\d+)")
 REVISION_FEATURE_TESTS = tuple(sorted((ROOT / "tests").glob("test_*_r[0-9][0-9].py")))
 VERSION_AUDIT_TESTS = tuple(
@@ -108,8 +108,8 @@ class SuiteVersionTests(unittest.TestCase):
 
     def test_release_text_titles_use_current_version(self) -> None:
         titles = {
-            RELEASES / "README.txt": f"Livery Organizer for FH6 v{EXPECTED_VERSION} Preview",
-            RELEASES / "README_EN.txt": f"Livery Organizer for FH6 v{EXPECTED_VERSION} Preview",
+            RELEASES / "README.txt": f"Livery Organizer for FH6 v{EXPECTED_VERSION}",
+            RELEASES / "README_EN.txt": f"Livery Organizer for FH6 v{EXPECTED_VERSION}",
             RELEASES / "NAVIGATOR-BRIDGE-README.txt": f"Navigator Bridge for FH6 v{EXPECTED_VERSION}",
             RELEASES / "NAVIGATOR-BRIDGE-README_EN.txt": f"Navigator Bridge for FH6 v{EXPECTED_VERSION}",
         }
@@ -122,8 +122,8 @@ class SuiteVersionTests(unittest.TestCase):
 
     def test_readme_current_release_headings(self) -> None:
         expected = {
-            ROOT / "README.md": (f"**v{EXPECTED_VERSION} Preview**", f"## v{EXPECTED_VERSION} Previewの主な更新"),
-            ROOT / "README_EN.md": (f"**v{EXPECTED_VERSION} Preview**", f"## What's new in v{EXPECTED_VERSION} Preview"),
+            ROOT / "README.md": (f"**v{EXPECTED_VERSION}**", f"## v{EXPECTED_VERSION}の主な更新"),
+            ROOT / "README_EN.md": (f"**v{EXPECTED_VERSION}**", f"## What's new in v{EXPECTED_VERSION}\n"),
         }
         for path, needles in expected.items():
             text = path.read_text(encoding="utf-8")
@@ -132,7 +132,7 @@ class SuiteVersionTests(unittest.TestCase):
                     self.assertIn(needle, text)
 
     def test_changelog_top_section_is_current_version(self) -> None:
-        self.assertTrue(changelog_current_section().startswith(f"## v{EXPECTED_VERSION} Preview"))
+        self.assertTrue(changelog_current_section().startswith(f"## v{EXPECTED_VERSION} — "))
 
     def test_release_zip_names_and_bridge_mentions_use_current_version(self) -> None:
         sources = [(path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8"))
