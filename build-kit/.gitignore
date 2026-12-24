@@ -1,0 +1,4 @@
+# build-suite.bat の既定の出力（EXE・ZIP・作成用の環境）と、Python の一時ファイル。リポジトリには入れない。
+out/
+__pycache__/
+*.pyc
