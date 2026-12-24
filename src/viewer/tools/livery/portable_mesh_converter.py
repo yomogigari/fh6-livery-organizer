@@ -62,7 +62,10 @@ MAX_CONVERTER_RESIDENT_BYTES = 2 * 1024 * 1024 * 1024
 # 引く（source_static_preview_selection.original_material_binding_hash・Rust の binding_hash）。Car 4162 のドアの外板
 # carpaint|doorlf_a が、同じ語の CarPaint|mirrorbasel_a の Mirror に結び付いていた（全 705 車種で 126 車種・178 組）。
 # 古い GLB は結び付けが違うので上げた（並行の担当とぶつかったら、まとめで番号を上げ直す）。
-LOCAL_CHASSIS_FORMAT_REVISION = 33
+# 34（2026-12-22）：頂点の法線を PositionScale で割らないようにした（source_skeleton_pose.transform_source_geometry・
+# Rust の mesh.rs）。割ると軸ごとの大きさが違う部品ほど法線が傾いていた（2992 のドアは中央 20 度）。古い GLB は法線が
+# 違うので上げた（並行の担当とぶつかったら、まとめで番号を上げ直す）。
+LOCAL_CHASSIS_FORMAT_REVISION = 34
 # ボディーキットの重ね合わせの GLB（…-bodykit-<番号>.overlay-firstparty-v<版>.glb）の版。同じ変換で作るので、
 # 車体の変換（許可面など）を変えて LOCAL_CHASSIS_FORMAT_REVISION を上げたら、これも上げる（名前の鍵はゲームの
 # ファイルの SHA だけで、上げないと古い変換の結果を使い続ける）。2026-11-20 にトランクの許可面の直しで 2 → 3。
@@ -72,7 +75,8 @@ LOCAL_CHASSIS_FORMAT_REVISION = 33
 # 2026-12-07 に、メッシュの記録に骨の名前を足して 8 → 9（LOCAL_CHASSIS_FORMAT_REVISION の 31 と同じ理由）。
 # 2026-12-08 に、スキンで動くメッシュの骨の名前を付け先の骨にして 9 → 10（同じく 32 と同じ理由）。
 # 2026-12-10 に、部品の結び付けの値を上書きの名前全体の一致を先に引くようにして 10 → 11（同じく 33 と同じ理由）。
-BODY_KIT_OVERLAY_FORMAT_REVISION = 11
+# 2026-12-22 に、頂点の法線を PositionScale で割らないようにして 11 → 12（同じく 34 と同じ理由）。
+BODY_KIT_OVERLAY_FORMAT_REVISION = 12
 GLB_JSON_CHUNK = 0x4E4F534A
 GLB_BINARY_CHUNK = 0x004E4942
 ROLE_NAMES = {"paint", "glass", "hidden", "dark", "trim"}

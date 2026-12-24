@@ -30,7 +30,7 @@ import threading
 from pathlib import Path
 
 DLL_NAME = "lo4fh6_native.dll"
-NATIVE_VERSION = 18  # 1 は C の版、2 は Rust の BC4 だけの版、3 は C_livery の解読を足した版（2026-11-20）、
+NATIVE_VERSION = 19  # 1 は C の版、2 は Rust の BC4 だけの版、3 は C_livery の解読を足した版（2026-11-20）、
 #                     4 は車体の変換のメッシュ 1 つ分の数値の処理を足した版（2026-11-21）、
 #                     5 は画像（SwatchBin）と材質の値の読み取りを足した版（2026-11-22）、
 #                     6 は GLB の文書（JSON）の読み書きと、車体・ホイール・タイヤの段の GLB の処理を足した版（2026-11-22）、
@@ -48,14 +48,15 @@ NATIVE_VERSION = 18  # 1 は C の版、2 は Rust の BC4 だけの版、3 は 
 #                     16 は車体の形の GLB の区画を EXT_meshopt_compression の形に詰める・戻す処理（lo4_glb_view_pack・
 #                     lo4_glb_view_unpack）を足した版（2026-12-05）、
 #                     17 は車の動きの記録（clipd）の圧縮した骨の動きの塊の展開（lo4_clip_decode）を足した版（2026-12-07）、
-#                     18 は変換の場の記録の骨の名前を塊ごとに差し替える関数（lo4_stock_bone_alias）を足した版（2026-12-08）
+#                     18 は変換の場の記録の骨の名前を塊ごとに差し替える関数（lo4_stock_bone_alias）を足した版（2026-12-08）、
+#                     19 は車体の変換のメッシュの姿勢で法線を PositionScale で割らないようにした版（2026-12-22）
 # C_livery の解読の出力の図形 1 つ（Rust の RECORD_SIZE と同じ並び）
 LIVERY_RECORD = struct.Struct("<6dIIIHBB4B")
 # 作った DLL の SHA-256（build_lo4fh6_native.py が書き込む）。違う DLL は読み込まない。
-DLL_SHA256 = "98677971e2ae60b5d51b3c9e745f131895a15049e021bbeb901c422355cd39c8"
+DLL_SHA256 = "bef5cd9266259e2a13023a658fdc2842a005af87ded1669aea8dd62ff2dc1a8f"
 # 上の DLL を作ったときの Rust のソース（native/lo4fh6_native の中の全部）の照合値（2026-12-10。build_lo4fh6_native.py が
 # 書き込む）。試験で今のソースの照合値と比べ、ソースだけ直して DLL を作り直していないことを見つける。読み込みには使わない。
-DLL_SOURCE_SHA256 = "93b7a3ba05126cedceee8fc6485f71193f50f00ff3bc08c608c11dc67e0d870d"
+DLL_SOURCE_SHA256 = "1488e34ed08e01790dad49bbafb0d8ad2d700869a00a29ed7433efdcc44582ac"
 
 # 車体の変換のメッシュ 1 つ分の入力（Rust の mesh.rs の MeshParams・MeshElement と同じ並び。2026-11-21）
 class MeshElement(ctypes.Structure):

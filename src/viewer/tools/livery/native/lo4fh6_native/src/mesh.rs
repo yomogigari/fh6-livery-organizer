@@ -413,16 +413,12 @@ fn transform(decoded: &mut Decoded, params: &MeshParams, n: usize) -> Result<boo
         positions[k * 3 + 1] = py as f32;
         positions[k * 3 + 2] = pz as f32;
     }
-    // 法線（PositionScale で割る → 逆転置 → 長さで割る、短すぎれば上向き → X を反転）。元の法線が無い影のメッシュは 0。
+    // 法線（逆転置 → 長さで割る、短すぎれば上向き → X を反転）。元の法線が無い影のメッシュは 0。
+    // PositionScale では割らない（2026-12-22。source_skeleton_pose.transform_source_geometry の説明）。
     let source = decoded.normals.take().unwrap_or_else(|| vec![0.0f32; n * 3]);
     let mut normals = vec![0.0f32; n * 3];
     for k in 0..n {
-        let mut v = [source[k * 3] as f64, source[k * 3 + 1] as f64, source[k * 3 + 2] as f64];
-        for (axis, value) in v.iter_mut().enumerate() {
-            if abs64(scale[axis]) > 1.0e-6 {
-                *value /= scale[axis];
-            }
-        }
+        let v = [source[k * 3] as f64, source[k * 3 + 1] as f64, source[k * 3 + 2] as f64];
         if !(v[0].is_finite() && v[1].is_finite() && v[2].is_finite()) {
             return Err(8);
         }

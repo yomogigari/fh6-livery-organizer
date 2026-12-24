@@ -6,6 +6,8 @@
 const HEX64 = /^[\da-f]{64}$/i;
 const HASH = /^[\da-f]{16}$/i;
 const COLOR = /^#[\da-f]{8}$/i;
+// 純正の模様の板のファイル（Scene/Exterior/Hood/hoodLivery_a.modelbin 等）
+const PLATE_ENTRY = /(^|\/)[^/]*livery[^/]*\.modelbin$/i;
 const SCHEMA = 'lo4fh6.firstparty.source-mesh-paint-group-binding.v1';
 export function validateSourceMeshFinishEvidence(proof, actualGlbSha) {
   if (!proof || proof.schema !== SCHEMA
@@ -46,6 +48,13 @@ export function validateSourceMeshFinishEvidence(proof, actualGlbSha) {
     if (resolved.has(key)) throw new Error('元Mesh仕上げ研究: 原本材質ID重複');
     resolved.set(key, Object.freeze({...row, originalMaterialBindingHash:key}));
   }
+  // 名前が塗装に見えなくても MatI の親の材質が車体の塗装の部品（4197 のヘッドカバー等。2026-12-22）。
+  // 部品の lo4fh6_original_material_sha256 がこの集まりにあれば carPaint の仲間として扱う。
+  const parents = proof.carpaint_family_material_sha256s;
+  if (parents !== undefined && (!Array.isArray(parents) || !parents.every(value => HEX64.test(String(value))))) {
+    throw new Error('元Mesh仕上げ研究: 親の材質で仲間にした MatI の SHA が不正です');
+  }
+  resolved.paintParentMaterials = new Set((parents || []).map(value => String(value).toLowerCase()));
   return resolved;
 }
 /**
@@ -53,7 +62,7 @@ export function validateSourceMeshFinishEvidence(proof, actualGlbSha) {
  * GLBシーン識別子による互換alias接続の有無に左右されない。
  * 値が双方にある場合は一致必須。欠損/矛盾を代表色で補完しない。
  */
-export function sourceMeshFinishPaintIdentity(userData) {
+export function sourceMeshFinishPaintIdentity(userData, paintParentMaterials = null) {
   const values = userData && typeof userData === 'object' ? userData : {};
   const materialNames = ['lo4_material_name', 'lo4fh6_material_name']
     .map(key => values[key])
@@ -73,7 +82,15 @@ export function sourceMeshFinishPaintIdentity(userData) {
   // ペイントの板（carpaint_livery）・載せない材質（nolivery）・内装は除く。
   const base = materialNames.length > 0
     ? materialNames[0].trim().toLowerCase().split('|')[0].replace(/^id\d+_/, '') : '';
-  const isFamily = !isCarPaint && base.startsWith('carpaint')
+  // MatI の親の材質が車体の塗装の部品（Python の paint_parent_material_sha256s が見分けた物）も仲間にする。
+  const materialSha = String(values.lo4fh6_original_material_sha256 || '').toLowerCase();
+  const byParent = paintParentMaterials instanceof Set && HEX64.test(materialSha) && paintParentMaterials.has(materialSha);
+  // 板のファイル（*livery*.modelbin）の部品で、材質名が純正の模様（livery・sticker）でない物（2026-12-22。Python の
+  // source_paint_mesh_descriptor_stage の by_plate_slot と同じ見分け）。2992 のボンネット・ドアの丸（metal_smooth）は
+  // Stripes の工場出荷色の項目の材質（smoke_solid_for）で塗られる。
+  const entry = String(values.lo4fh6_source_entry || '').replace(/\\/g, '/');
+  const byPlateSlot = PLATE_ENTRY.test(entry) && !base.includes('sticker');
+  const isFamily = !isCarPaint && (base.startsWith('carpaint') || byParent || byPlateSlot)
     && !base.includes('livery') && !base.includes('interior');
   if (!isCarPaint && !isFamily) return {carPaint:false,unassigned:false,binding:null};
   const binding = bindings[0];
@@ -86,7 +103,7 @@ export function sourceMeshFinishPaintIdentity(userData) {
 
 export function sourceMeshFinishForPaintMesh(userData, verifiedGroups) {
   if (!(verifiedGroups instanceof Map)) throw new Error('元Mesh仕上げ研究: 原本GLBと契約が未検証です');
-  const identity = sourceMeshFinishPaintIdentity(userData);
+  const identity = sourceMeshFinishPaintIdentity(userData, verifiedGroups.paintParentMaterials || null);
   if (!identity.carPaint || identity.unassigned) return null;
   // 元Carbin ID=0は「未割当」。他グループの色を流用しない。
   if (!verifiedGroups.has(identity.binding)) {

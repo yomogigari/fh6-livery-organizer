@@ -274,10 +274,9 @@ def transform_source_geometry(decoded, *, bone_matrix: np.ndarray, instance_matr
                               source_position_scale: tuple[float, float, float, float]):
     """元データの大きさを正しく扱った法線、固い骨、Carbin のインスタンスをかける。
 
-    参照製品の ModelImporter.ReadNormal は、詰めた法線を生の
-    モデルの空間に読み解く。参照製品の Program.TransformNormals は、元の Mesh の
-    PositionScale の 0 でない成分ごとの逆数を、固い変換の逆転置の *前に* かける。
-    PositionScale は元の Mesh の値で、車ごとの直しではない。
+    参照製品の ModelImporter.ReadNormal は、詰めた法線を部品の空間の向きに読み解く。法線は PositionScale で
+    割らず（2026-12-22 に直した。以前は成分ごとの逆数を掛けていた）、固い変換の逆転置だけを掛ける。
+    PositionScale は形の確かめだけに使う。
     この段は、GPU・Windows・Xbox で認めるまで研究だけ。
     """
     if decoded['space_proof']!='SOURCE_VERTEX_ONLY_NOT_BONE_INSTANCED':
@@ -292,14 +291,12 @@ def transform_source_geometry(decoded, *, bone_matrix: np.ndarray, instance_matr
         raise DecodeError('missing or invalid original ModelBin PositionScale') from exc
     if scale.shape!=(4,) or not np.isfinite(scale).all():
         raise DecodeError('missing or invalid original ModelBin PositionScale')
-    # 元の読み込みの法線は、まだ *大きさをかけていない* 詰めたメッシュの空間にある。
-    # POSITION のバッファーは、extract_raw_geometry で mesh.scale を使って広げた。
-    # 見本の変換の道具と同じく、PositionScale の軸が 0 のときの許容を保つ。
-    # 0 に近い値では割らない。勝手な法線は作らない。
+    # 法線は PositionScale で割らない（2026-12-22）。元の法線（詰めた形式 37 の、位置の W と 2 つの 16 ビット）は
+    # すでに大きさを掛けた後の部品の空間の向きで、広げた位置から求めた面の法線と 0.5 度以内で合う（2992 のドアの外板
+    # doorHandleLF_a・車体 body_a）。割ると、PositionScale が軸ごとに違う部品ほど法線が傾き（2992 のドアは中央 20 度・
+    # 車体は 13 度）、ドアの映り込みが平らに、車体の映り込みが強く見えていた。今の参照製品（ForzaTechStudio の
+    # ModelImporter.ReadNormal と ViewportPage.Transforms）も法線を大きさで割らない。PositionScale の形の確かめは残す。
     normals=normals.copy()
-    for axis in range(3):
-        if abs(scale[axis]) > 1.e-6:
-            normals[:,axis] /= scale[axis]
     if not np.isfinite(normals).all():
         raise DecodeError('original Mesh PositionScale produced invalid normal')
     matrices=[np.asarray(m,dtype=np.float64) for m in (bone_matrix,instance_matrix)]

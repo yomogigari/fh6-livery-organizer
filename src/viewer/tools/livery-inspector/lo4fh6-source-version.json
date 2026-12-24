@@ -1,6 +1,6 @@
 {
   "schema": "lo4fh6.viewer.source-version-stamp.v1",
-  "commit": "53f542db8915edd690c6e532d2949990b2db556d",
-  "committed": "2026-12-16T19:09:00+09:00",
+  "commit": "e24b16c5abd517a7da77dd32fe9ab30892ee4321",
+  "committed": "2026-12-24T22:17:49+09:00",
   "note": "git archive が取り出すときに $Format の所をコミットの番号と日付に置き換える（.gitattributes の export-subst）。作業ツリーでは置き換わらない。"
 }

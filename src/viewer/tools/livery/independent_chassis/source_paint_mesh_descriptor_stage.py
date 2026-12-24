@@ -60,9 +60,18 @@ def _glb_json(raw: bytes, spec=None):
         document = json.loads(chunk)
     return document, sha256(raw[28 + size:]).hexdigest()
 
-# 照合が GLB の部品から使うのは、extras のこの 4 つ（材質の名前と結び付けの番号）だけ。
+# 照合が GLB の部品から使うのは、extras のこの 6 つ（材質の名前と結び付けの番号、MatI の SHA と元の ModelBin）だけ。
+# MatI の SHA と元の ModelBin は、親の材質が車体の塗装の部品を見分けるのに使う（paint_parent_material_sha256s。2026-12-22）。
 _FINISH_EXTRAS_KEYS = ('lo4_material_name', 'lo4fh6_material_name',
-                       'lo4_material_binding_hash', 'lo4fh6_material_binding_hash')
+                       'lo4_material_binding_hash', 'lo4fh6_material_binding_hash',
+                       'lo4fh6_original_material_sha256', 'lo4fh6_source_entry')
+_SHA256 = re.compile(r'[0-9a-f]{64}\Z')
+# 純正の模様の板のファイル（Scene/Exterior/Hood/hoodLivery_a.modelbin 等。窓の板 glassFLivery_a も）
+_PLATE_ENTRY = re.compile(r'(^|/)[^/]*livery[^/]*\.modelbin\Z', re.IGNORECASE)
+# 車体の塗装の親の材質（cars/_library/Materials.zip の _fmnext/carpaint_default/<名前>.materialbin）。この名前の親を持つ
+# MatI はシェーダーが車体の塗装（car_automotive_paint 系）で、ゲームは結び付いた塗る場所の色・材質で描く。
+# 同じ場所の livery_sticker（シェーダー car_livery）は塗装でないので入れない。
+_PAINT_PARENT_STEMS = frozenset(('carpaint', 'carpaint_secondary'))
 
 
 def _finish_mesh_facts(mesh):
@@ -137,26 +146,116 @@ def glb_sha256_for_file(path) -> str:
     return _file_facts(path)[2]
 
 
-def audit_source_mesh_finish_bindings(glb: bytes, yrvl: dict, catalog: dict[int, dict]) -> dict:
+def audit_source_mesh_finish_bindings(glb: bytes, yrvl: dict, catalog: dict[int, dict], *,
+                                      paint_parent_shas=frozenset()) -> dict:
     """元データの確かめの報告だけ。メッシュのバイト・製品の既定・シェーダーは変えない。
 
     無い・知らない材質の結び付けは報告し、一番多い仕上げで
     置き換えない。1 台の中の違う Carbin の結び付けは、別々のまま。
+    paint_parent_shas は、親の材質が車体の塗装の MatI の SHA-256（paint_parent_material_sha256s）。
     """
-    return _audit_finish_bindings(lambda: _glb_finish_facts(glb), yrvl, catalog)
+    return _audit_finish_bindings(lambda: _glb_finish_facts(glb), yrvl, catalog, paint_parent_shas)
 
 
-def audit_source_mesh_finish_bindings_for_file(path, yrvl: dict, catalog: dict[int, dict]) -> dict:
+def audit_source_mesh_finish_bindings_for_file(path, yrvl: dict, catalog: dict[int, dict], *,
+                                               paint_parent_shas=frozenset()) -> dict:
     """audit_source_mesh_finish_bindings と同じ照合を GLB のファイルで行う（同じファイルの事実は覚えて使い回す）。
 
     照合（_audit_finish_bindings）は事実を読むだけで、結果には事実の中の変えられる物（一覧・辞書）を入れない。
     そのため覚えた事実を写さずに渡す（以前は照合のたびに copy.deepcopy していた。差し替えの準備で 2 回。
     2026-11-20）。照合を変えるときも、事実を書き換えないこと。
     """
-    return _audit_finish_bindings(lambda: _file_facts(path), yrvl, catalog)
+    return _audit_finish_bindings(lambda: _file_facts(path), yrvl, catalog, paint_parent_shas)
 
 
-def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> dict:
+def _is_paint_parent_materialbin(parent: str) -> bool:
+    """MatI の親の材質の場所が、車体の塗装の材質（_PAINT_PARENT_STEMS）か。"""
+    text = str(parent or '').replace('\\', '/').casefold()
+    if '/carpaint_default/' not in text or not text.endswith('.materialbin'):
+        return False
+    return text.rsplit('/', 1)[-1][:-len('.materialbin')] in _PAINT_PARENT_STEMS
+
+
+def _family_base(name: str) -> str:
+    """材質名の語（「|」の前、先頭の ID<番号>_ を除いた小文字）。"""
+    return re.sub(r'^id\d+_', '', str(name).strip().casefold().split('|')[0])
+
+
+# 親の材質の調べの覚え（GLB の SHA と車の ZIP の識別ごと。2026-12-22）
+_PAINT_PARENT_MEMO: dict = {}
+_PAINT_PARENT_MEMO_LIMIT = 16
+
+
+def paint_parent_material_sha256s(path, vehicle_archive) -> frozenset:
+    """GLB の部品のうち、塗る場所に結び付き、材質名は carPaint の仲間でないが、MatI の親の材質が車体の塗装の物の
+    MatI の SHA-256 の集まり（2026-12-22）。
+
+    原本の ModelBin の MatI は、材質名（例 Valve_Covers・plastic_smooth）と親の MaterialBin（MaterialResource）を持つ。
+    名前が塗装に見えなくても、親が carpaint_default/carpaint・carpaint_secondary なら、シェーダーは車体の塗装で、
+    ゲームは Carbin の結び付けの塗る場所（Hood_TertiaryColor 等）の色・材質で描く（4197 のヘッドカバーは
+    Hood_TertiaryColor の pantherpink）。材質名だけで仲間を決めていたので、車体の地の色で塗っていた。
+    MatI は GLB の部品の元の ModelBin（lo4fh6_source_entry）を車の ZIP から読み、SHA が一致する物だけを見る。
+    読めない・見つからない部品は入れない（今までどおり）。カーボン・樹脂など親が塗装でない部品も入れない。
+    """
+    if vehicle_archive is None:
+        return frozenset()
+    meshes, _bin_sha, glb_sha = _file_facts(path)
+    wanted: dict[str, set[str]] = {}
+    for mesh in meshes if isinstance(meshes, list) else []:
+        extras = mesh.get('extras') if isinstance(mesh, dict) else None
+        if not isinstance(extras, dict):
+            continue
+        name = extras.get('lo4fh6_material_name') or extras.get('lo4_material_name')
+        binding = extras.get('lo4fh6_material_binding_hash') or extras.get('lo4_material_binding_hash')
+        sha = str(extras.get('lo4fh6_original_material_sha256') or '').casefold()
+        entry = extras.get('lo4fh6_source_entry')
+        if (not isinstance(name, str) or not isinstance(binding, str) or not _HASH.fullmatch(binding)
+                or int(binding, 16) == 0 or not _SHA256.fullmatch(sha) or not isinstance(entry, str) or not entry):
+            continue
+        base = _family_base(name)
+        if base.startswith('carpaint') or 'livery' in base or 'interior' in base:
+            continue
+        wanted.setdefault(entry.replace('\\', '/'), set()).add(sha)
+    if not wanted:
+        return frozenset()
+    archive = Path(vehicle_archive)
+    try:
+        stat = archive.stat()
+    except OSError:
+        return frozenset()
+    key = (glb_sha, os.path.normcase(os.path.abspath(archive)), stat.st_size, stat.st_mtime_ns)
+    found = _PAINT_PARENT_MEMO.get(key)
+    if found is not None:
+        return found
+    import zipfile
+    from .modelbin_geometry_decoder import parse_bundle
+    from .source_material_stage import original_materials
+    result = set()
+    try:
+        with zipfile.ZipFile(archive) as source:
+            index = {name.replace('\\', '/').casefold(): name for name in source.namelist()}
+            for entry, shas in wanted.items():
+                member = index.get(entry.casefold())
+                if member is None:
+                    continue
+                try:
+                    raw = source.read(member)
+                    materials = original_materials(raw, parse_bundle(raw))
+                except Exception:  # noqa: BLE001  読めない ModelBin の部品は今までどおり（名前だけで決める）
+                    continue
+                for material in materials.values():
+                    if material.source_blob_sha256 in shas and _is_paint_parent_materialbin(material.parent_materialbin):
+                        result.add(material.source_blob_sha256)
+    except (OSError, zipfile.BadZipFile):
+        return frozenset()
+    found = frozenset(result)
+    while len(_PAINT_PARENT_MEMO) >= _PAINT_PARENT_MEMO_LIMIT:
+        _PAINT_PARENT_MEMO.pop(next(iter(_PAINT_PARENT_MEMO)))
+    _PAINT_PARENT_MEMO[key] = found
+    return found
+
+
+def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict], paint_parent_shas=frozenset()) -> dict:
     descriptor = yrvl.get('candidate_material_yrvl')
     if yrvl.get('format') != 'lo4fh6_yrvl_research_v1' or not isinstance(descriptor, dict):
         raise OriginalPaintMeshBindingError('FH6 source Yrvl parser result required')
@@ -180,6 +279,9 @@ def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> d
     manufacturer_palette_groups = {}
     manufacturer_carpaint_counts = {}
     manufacturer_family_counts = {}
+    used_parent_shas = set()
+    paint_parent_shas = frozenset(str(value).casefold() for value in paint_parent_shas or ()
+                                  if _SHA256.fullmatch(str(value).casefold()))
     for mesh in meshes:
         extras = mesh.get('extras') if isinstance(mesh, dict) else None
         if not isinstance(extras, dict):
@@ -194,9 +296,27 @@ def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> d
             raise OriginalPaintMeshBindingError('conflicting original GLB material names')
         is_carpaint = bool(names and names[0].strip().casefold() == 'carpaint')
         # carPaint の仲間（carpaint_secondary・carPaint|doorLF_a・ID01_carpaint 等）。ペイントの板・nolivery・内装は除く。
-        family_base = re.sub(r'^id\d+_', '', names[0].strip().casefold().split('|')[0]) if names else ''
-        is_carpaint_family = (not is_carpaint and family_base.startswith('carpaint')
+        family_base = _family_base(names[0]) if names else ''
+        # 名前が塗装に見えなくても、MatI の親の材質が車体の塗装の部品（4197 の Valve_Covers 等。2026-12-22）も仲間
+        material_sha = str(extras.get('lo4fh6_original_material_sha256') or '').casefold()
+        by_parent = (not family_base.startswith('carpaint') and bool(material_sha)
+                     and material_sha in paint_parent_shas)
+        # 板のファイル（*livery*.modelbin）の部品で、材質名が純正の模様（livery・sticker）でない物（2026-12-22）。
+        # 2992 Lightweight E-Type のボンネット・左右のドアの丸（材質 metal_smooth、親 livery_sticker、画像も色も無い）は
+        # Stripes に結び付き、ゲームでは工場出荷色の Stripes の項目の材質（smoke_solid_for、クリーム色）で塗られる。
+        # 仲間に数えないと集まりが作られず、ページは車体の地の色で塗っていた。ページはこの部品を板にしない
+        # （viewer.js の plateByEntryOnColorSlot と同じ見分け）。項目の材質が livery_sticker・NoDraw の塗る場所なら、
+        # 集まりの行は manufacturer_slot_material_kind になり、今までどおり描かない・ステッカーだけになる。
+        entry = str(extras.get('lo4fh6_source_entry') or '').replace('\\', '/')
+        by_plate_slot = (not family_base.startswith('carpaint') and bool(_PLATE_ENTRY.search(entry))
+                         and 'sticker' not in family_base)
+        if by_plate_slot and 'livery' not in family_base:
+            count['carpaint_family_mesh_by_plate_slot'] += 1
+        is_carpaint_family = (not is_carpaint and (family_base.startswith('carpaint') or by_parent or by_plate_slot)
                               and 'livery' not in family_base and 'interior' not in family_base)
+        if is_carpaint_family and by_parent:
+            count['carpaint_family_mesh_by_paint_parent'] += 1
+            used_parent_shas.add(material_sha)
         if is_carpaint:
             count['carpaint_mesh_total'] += 1
         # 元実車GLBには参照製品由来のlo4_*と第一者Converterのlo4fh6_*
@@ -326,6 +446,8 @@ def _audit_finish_bindings(glb_facts, yrvl: dict, catalog: dict[int, dict]) -> d
             'manufacturer_palette_groups_unresolved': dict(sorted(manufacturer_palette_groups.items())),
             'manufacturer_palette_carpaint_mesh_counts': dict(sorted(manufacturer_carpaint_counts.items())),
             'manufacturer_palette_carpaint_family_mesh_counts': dict(sorted(manufacturer_family_counts.items())),
+            # 親の材質で仲間にした MatI の SHA-256（ページは部品の lo4fh6_original_material_sha256 で同じ物を仲間にする）
+            'carpaint_family_material_sha256s': sorted(used_parent_shas),
             'manufacturer_palette_rgb_substituted': False,
             'original_glb_modified': False,
             'shader_or_finish_equations_approximated': False,

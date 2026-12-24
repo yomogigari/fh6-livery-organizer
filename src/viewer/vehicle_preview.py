@@ -865,9 +865,10 @@ def _factory_livery_sticker_contract(diagnostics: dict) -> dict:
     }
 
 
-def _manufacturer_color_slot_bindings(diagnostics: dict, asset: "VehicleAsset") -> list[str]:
+def _manufacturer_color_slot_bindings(diagnostics: dict, asset: "VehicleAsset", *, kind: str = "") -> list[str]:
     """記録がメーカー指定の塗る場所のうち、その工場出荷色の項目の材質が色の塗装（純正の模様・NoDraw でない）の
-    結び付き（大文字 16 桁）。読めなければ空。"""
+    結び付き（大文字 16 桁）。kind に "nodraw" を渡すと、材質が NoDraw（シェーダー car_nodraw）の結び付き
+    （2026-12-22。ページは NoDraw の塗る場所の純正の模様の板を描かない）。読めなければ空。"""
     from tools.livery.manufacturer_colors import ManufacturerColorError, read_vehicle_manufacturer_colors, slot_entry
     records = ((diagnostics.get("candidate_material_yrvl") or {}).get("records") or []
                if isinstance(diagnostics, dict) else [])
@@ -885,7 +886,7 @@ def _manufacturer_color_slot_bindings(diagnostics: dict, asset: "VehicleAsset") 
         color = by_selector.get(selector)
         binding = bytes.fromhex(identifier)[::-1].hex().upper()
         entry = slot_entry(color, binding_hex=binding, non_color=True) if color is not None else None
-        if entry is not None and not entry.get("slot_material_kind"):
+        if entry is not None and (entry.get("slot_material_kind") or "") == kind:
             result.add(binding)
     return sorted(result)
 
@@ -5062,6 +5063,10 @@ def _main() -> int:
             # その結び付きをページへ渡し、ページはそれらの部品を板にしない（2026-12-13）。
             contract["factory_livery_stickers"]["color_slot_bindings"] = _manufacturer_color_slot_bindings(
                 yrvl_diagnostics, asset)
+            # 選んだ工場出荷色の項目の材質が NoDraw の塗る場所（4147 の Stripes は色 1〜4 で NoDraw）。ゲームでは
+            # その塗る場所の部品を描かないので、純正の模様の板も描かない（2026-12-22）
+            contract["factory_livery_stickers"]["nodraw_slot_bindings"] = _manufacturer_color_slot_bindings(
+                yrvl_diagnostics, asset, kind="nodraw")
             from tools.livery.stock_livery import stock_livery_contract
             contract["stock_livery"] = stock_livery_contract(
                 base_paint_material, contract["factory_livery_stickers"],
@@ -5467,13 +5472,18 @@ def _main() -> int:
                 OriginalPaintMeshBindingError,
                 apply_finish_display_colors,
                 audit_source_mesh_finish_bindings_for_file,
+                paint_parent_material_sha256s,
                 resolve_manufacturer_carpaint_groups,
             )
             try:
                 finish_catalog = _load_embedded_livery_material_catalog()
-                # 同じ GLB のファイルの事実（目次・SHA）は同じプロセスで覚えて使い回す（2026-11-20）
+                # 同じ GLB のファイルの事実（目次・SHA）は同じプロセスで覚えて使い回す（2026-11-20）。
+                # 名前が塗装に見えなくても MatI の親の材質が車体の塗装の部品（4197 のヘッドカバー等）は、
+                # 車の ZIP の ModelBin で見分けて carPaint の仲間にする（2026-12-22）。
                 finish_source_proof = audit_source_mesh_finish_bindings_for_file(
                     mesh_path, yrvl_diagnostics, finish_catalog,
+                    paint_parent_shas=paint_parent_material_sha256s(
+                        mesh_path, asset.archive_path if asset is not None else None),
                 )
                 # メーカー指定色の記録に結び付いた塗装部品は車種の工場出荷色で補い、カーボン・色の入力の
                 # 無い仕上げの部品には描画用の色を付ける（_source_paint_binding_palette_color・_display_color）。

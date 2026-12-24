@@ -889,13 +889,24 @@ PLATE_SOURCE_ENTRY = re.compile(r"(^|/)(?!glass)[^/]*livery[^/]*\.modelbin$", re
 # 原本の材質が car_livery の記録があれば模様を描く（viewer.js の isGlassLiverySheetMesh）
 GLASS_SHEET_SOURCE_ENTRY = re.compile(r"(^|/)glass[^/]*livery[^/]*\.modelbin$", re.IGNORECASE)
 FACTORY_LIVERY_TEXTURE_PARAMETER = "BaseColorAlphaTexture_Texture"
+# 純正の模様の板の、別の透明度の画像（Alpha_Texture。車の ZIP の Textures/Symbols/Swatches/*_OPAC_*.swatchbin 等、
+# BC4 の 1 チャンネル）。car_livery のシェーダーは、色の画像（BaseColorAlphaTexture）と同じ UV（TEXCOORD0）でこれを
+# 読み、R × 色の画像の A を板の透明度にする（ShadowDepth・FPlusPlus の PSO で、t16 の .x と t17 の .w を掛けて 0.5 で
+# 切っている。2026-12-22）。4354 Jaguar XJ-S Forza Edition は色の画像（BC7）の A がほぼ 255 で、透明度はこの画像に
+# だけあるので、読まないと板が四角い黒い塊になっていた。
+FACTORY_LIVERY_ALPHA_PARAMETER = "Alpha_Texture"
 FACTORY_LIVERY_TEXTURE_MAX_SIZE = 2048
 
 
-def _export_factory_livery_png(reader: _TextureReader, game_ref: str, output_dir: Path | None) -> str | None:
+def _export_factory_livery_png(reader: _TextureReader, game_ref: str, output_dir: Path | None,
+                               alpha_ref: str | None = None, color_hex: str | None = None) -> str | None:
     """純正の模様の画像を透明度つきの PNG で書き出し、ファイル名を返す。
 
     名前は、普通の部品の画像（透明度を捨てた PNG・BC7 のまま）と重ならないよう、印を足した SHA-256。
+    alpha_ref（別の透明度の画像 Alpha_Texture）が読めれば、その R を色の画像の A に掛ける（シェーダーと同じ）。
+    参照があっても ZIP に無い画像（4147 Giulia の *_Alpha_*.swatchbin 等）は、今までどおり色の画像の A だけにする。
+    color_hex（sRGB の #rrggbb..）を渡すと、色は画像でなくその一色にする（BaseColorTextureSwitchBool＝偽の板。
+    シェーダーは色だけを BaseColorColorParam に替え、透明度は画像の A × Alpha_Texture の R のまま）。
     """
     if output_dir is None:
         return None
@@ -904,7 +915,14 @@ def _export_factory_livery_png(reader: _TextureReader, game_ref: str, output_dir
     data = reader.read(game_ref)
     if data is None:
         return None
-    name = hashlib.sha256(b"lo4fh6-factory-livery-rgba\0" + decode_revision(data) + data).hexdigest() + ".png"
+    alpha_data = reader.read(alpha_ref) if alpha_ref else None
+    if alpha_data is None and color_hex is None:
+        name = hashlib.sha256(b"lo4fh6-factory-livery-rgba\0" + decode_revision(data) + data).hexdigest() + ".png"
+    else:
+        # 透明度の画像・一色の指定を含む物は、別の印で名前を作る（今までの画像と重ならない）
+        name = hashlib.sha256(b"lo4fh6-factory-livery-rgba-opacity\0" + decode_revision(data, alpha_data) + data
+                              + b"|" + (alpha_data or b"") + b"|" + (color_hex or "").encode("ascii")
+                              ).hexdigest() + ".png"
     target = output_dir / name
     with _target_lock(target):
         if target.is_file():
@@ -912,6 +930,14 @@ def _export_factory_livery_png(reader: _TextureReader, game_ref: str, output_dir
         image, _meta = decode_swatch_image(data, mode="RGBA")
         if image is None:
             return None
+        if alpha_data is not None:
+            image = _apply_factory_livery_opacity(image, alpha_data)
+        if color_hex is not None:
+            from PIL import Image
+            image = image.convert("RGBA")
+            flat = Image.new("RGBA", image.size, tuple(int(color_hex[i:i + 2], 16) for i in (1, 3, 5)) + (255,))
+            flat.putalpha(image.getchannel("A"))
+            image = flat
         if max(image.size) > FACTORY_LIVERY_TEXTURE_MAX_SIZE:
             from PIL import Image
             scale = FACTORY_LIVERY_TEXTURE_MAX_SIZE / max(image.size)
@@ -924,21 +950,118 @@ def _export_factory_livery_png(reader: _TextureReader, game_ref: str, output_dir
         return name
 
 
+def _apply_factory_livery_opacity(image, alpha_data: bytes):
+    """色の画像（RGBA）の A に、別の透明度の画像の R を掛けた画像を返す。読めなければ元の画像のまま。
+
+    大きさが違えば、小さい方を大きい方に合わせる（シェーダーは同じ UV で読むので、伸ばして重ねるのと同じ）。
+    色の画像が一色の小さな画像（flat_texture_*、4×4 等）で、形が透明度の画像にだけある板（POR_65_911Desert_85 等）でも、
+    形がつぶれない。大きすぎる物は呼び出し元で FACTORY_LIVERY_TEXTURE_MAX_SIZE に縮める。
+    """
+    from PIL import Image, ImageChops
+
+    from .fh6_swatch import decode_swatch_image
+
+    opacity, _meta = decode_swatch_image(alpha_data, mode="RGBA")
+    if opacity is None:
+        return image
+    coverage = opacity.getchannel("R")
+    image = image.convert("RGBA")
+    size = (max(image.width, coverage.width), max(image.height, coverage.height))
+    if image.size != size:
+        image = image.resize(size, Image.BILINEAR)
+    if coverage.size != size:
+        coverage = coverage.resize(size, Image.BILINEAR)
+    image.putalpha(ImageChops.multiply(image.getchannel("A"), coverage))
+    return image
+
+
+FACTORY_LIVERY_RMAO_PARAMETER = "RoughMetalAO_Texture"
+FACTORY_LIVERY_ROUGHNESS_SHIFT = "Roughness_Shift_floatVal"
+# car_livery の Roughness_Shift の既定（ShaderBin。livery_sticker の親は上書きしない）
+FACTORY_LIVERY_DEFAULT_SHIFT = -0.85
+
+
+def _rmao_means(reader: _TextureReader | None, game_ref: str) -> tuple[float, float] | None:
+    """光り方の画像（RoughMetalAO。R＝粗さ・G＝金属度、色でない値）の R・G の平均（0〜1）。読めなければ None。"""
+    if reader is None or not game_ref:
+        return None
+    key = "rmao-mean:" + game_ref.replace("\\", "/").casefold()
+    if key in reader.alpha_means:
+        return reader.alpha_means[key]
+    found = None
+    data = reader.read(game_ref)
+    if data is not None:
+        try:
+            from .fh6_swatch import decode_swatch_image
+            image, _meta = decode_swatch_image(data, mode="RGBA")
+            if image is not None:
+                import numpy as np
+                rgba = np.asarray(image, dtype=np.float64).reshape(-1, 4)
+                found = (float(rgba[:, 0].mean() / 255.0), float(rgba[:, 1].mean() / 255.0))
+        except Exception:  # noqa: BLE001  読めない画像は使わない（艶を推測しない）
+            found = None
+    reader.alpha_means[key] = found
+    return found
+
+
+def _factory_livery_surface(runtime: dict, effective: dict | None, reader: _TextureReader | None) -> dict | None:
+    """純正の模様の板（car_livery）の粗さ・金属度を、シェーダーの式で求める（2026-12-22）。
+
+    car_livery の PSO（FPlusPlus、dxc で読んだ）は、RoughMetalAO の R を r、Roughness_Shift を s として、
+    s > 0 なら 1 − (1 − s)(1 − r)（粗い側へ）、s < 0 なら (1 + s)·r（艶の側へ）、s = 0 なら r を粗さにする。金属度は G。
+    上塗りの層（ClearCoat の引数）は無い。光り方の画像の割当は MatI（無ければ親）の物で、既定の
+    pg_rmao_default_rmao は R＝0・G＝0（4147 の帯は s＝0.02 で粗さ 0.02、割当も上書きも無い板は s＝−0.85 で 0）。
+    画像が読めなければ None（ページは今までの近似のまま）。
+    """
+    textures = {row.get("parameter_name"): str(row.get("path"))
+                for row in runtime.get("material_texture_bindings") or [] if row.get("path")}
+    rmao_ref = textures.get(FACTORY_LIVERY_RMAO_PARAMETER, "")
+    if rmao_ref:
+        means = _rmao_means(reader, rmao_ref)
+        if means is None:
+            return None
+    else:
+        means = (0.0, 0.0)
+    shift = (effective or {}).get(FACTORY_LIVERY_ROUGHNESS_SHIFT, {}).get("value") if effective else None
+    if not isinstance(shift, (int, float)) or isinstance(shift, bool):
+        shift = FACTORY_LIVERY_DEFAULT_SHIFT
+    shift = max(-1.0, min(1.0, float(shift)))
+    rough, metal = means
+    if shift > 0:
+        roughness = 1.0 - (1.0 - shift) * (1.0 - rough)
+    elif shift < 0:
+        roughness = (1.0 + shift) * rough
+    else:
+        roughness = rough
+    return {"roughness": round(max(0.0, min(1.0, roughness)), 4), "metalness": round(max(0.0, min(1.0, metal)), 4),
+            "roughness_shift": round(shift, 4), "rmao_texture": rmao_ref or None}
+
+
 def _factory_livery_record(runtime: dict, reader: _TextureReader, entry: str, material_id: int, mati_sha: str,
-                           texture_output_dir: Path | None) -> tuple[dict | None, str]:
+                           texture_output_dir: Path | None, effective: dict | None = None) -> tuple[dict | None, str]:
     """純正の模様の板の記録：模様の画像（色と透明度）を、UV の CH1（GLB の TEXCOORD_0）でそのまま貼る。
 
     見せるかどうかはペイントごとに決まる（描画の契約 factory_livery_stickers）。ここは車種ごとの画像の情報だけ。
+    effective（MatI・親・シェーダーの既定を重ねた値）で BaseColorTextureSwitchBool が偽なら、色は画像でなく
+    BaseColorColorParam の一色にする（2026-12-22。POR_65_911Desert_85 の「Desert Flyer」・SUB_ForesterSTI_05 の
+    赤いバッジ等は、色の画像が白一色で、形は Alpha_Texture にだけある）。
     """
     textures = {row.get("parameter_name"): str(row.get("path"))
                 for row in runtime.get("material_texture_bindings") or [] if row.get("path")}
     texture_ref = textures.get(FACTORY_LIVERY_TEXTURE_PARAMETER)
     if not texture_ref:
         return None, "factory-livery-texture-missing"
-    texture_file = _export_factory_livery_png(reader, texture_ref, texture_output_dir)
+    # 別の透明度の画像（Alpha_Texture）があれば、その R を色の画像の A に掛けて書き出す（2026-12-22。4354 の黒い塊）
+    alpha_ref = textures.get(FACTORY_LIVERY_ALPHA_PARAMETER)
+    color_hex = None
+    if effective is not None and (effective.get("BaseColorTextureSwitchBool") or {}).get("value") is False:
+        color = _parameter_rgb(effective, "BaseColorColorParam")
+        if color is not None:
+            color_hex = _hex_from_linear(color)
+    texture_file = _export_factory_livery_png(reader, texture_ref, texture_output_dir, alpha_ref, color_hex)
     if not texture_file:
         return None, "factory-livery-texture-unavailable"
-    return {
+    record = {
         "color_origin": ORIGIN,
         "surface": "factory_livery",
         "emissive": False,
@@ -952,7 +1075,49 @@ def _factory_livery_record(runtime: dict, reader: _TextureReader, entry: str, ma
         "texture": {"file": texture_file, "uv_channel": 0, "repeat": [1.0, 1.0],
                     "tint_rgba_hex": "#ffffffff", "alpha": True},
         "base_color_texture": texture_ref,
-    }, ""
+    }
+    if alpha_ref:
+        record["alpha_texture"] = alpha_ref
+    if color_hex is not None:
+        record["base_color_hex"] = color_hex
+    surface = _factory_livery_surface(runtime, effective, reader)
+    if surface is not None:
+        record["factory_livery_surface"] = surface
+    return record, ""
+
+
+def _factory_livery_color_record(runtime: dict, effective: dict, entry: str, material_id: int,
+                                 mati_sha: str, reader: _TextureReader | None = None) -> tuple[dict | None, str]:
+    """画像の割当が無い純正の模様の板で、MatI の値が一色に塗る指定の物の記録（2026-12-22）。
+
+    car_livery のシェーダーは、BaseColorTextureSwitchBool が偽なら地の色を画像でなく BaseColorColorParam（線形）に
+    する。4147 Giulia GTAm のボンネット・屋根・トランク・前後のバンパーの三色の帯（hoodLivery_a 等の材質
+    Green・Red・White、Stripes に結び付く）は、どれも親が livery_sticker で、MatI の上書きは
+    BaseColorColorParam・BaseColorTextureSwitchBool＝偽・Roughness_Shift だけ。画像の割当が無いので、今までは
+    記録を作らず、帯が出ていなかった。印が偽でない（既定の真）なら、今までどおり記録を作らない。
+    """
+    switch = (effective.get("BaseColorTextureSwitchBool") or {}).get("value")
+    if switch is not False:
+        return None, "factory-livery-texture-missing"
+    color = _parameter_rgb(effective, "BaseColorColorParam")
+    if color is None:
+        return None, "factory-livery-color-missing"
+    record = {
+        "color_origin": ORIGIN,
+        "surface": "factory_livery",
+        "emissive": False,
+        "shader_family": FACTORY_LIVERY_FAMILY,
+        "material_path": str(runtime.get("resolved_material_path") or ""),
+        "source_material_instance_sha256": mati_sha,
+        "source_modelbin": entry,
+        "source_material_id": material_id,
+        "rgba_hex": _hex_from_linear(color),
+        "method": "factory-livery-sticker-color",
+    }
+    surface = _factory_livery_surface(runtime, effective, reader)
+    if surface is not None:
+        record["factory_livery_surface"] = surface
+    return record, ""
 
 
 LABEL_TEXTURE_MAX_SIZE = 1024
@@ -1036,6 +1201,179 @@ def _export_label_texture_png(reader: _TextureReader, base_ref: str | None, alph
         image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
         temporary.replace(target)
         return name
+
+
+# 交通の車の文字・エンブレムのシェーダー（2026-12-22）。cars/_library/shaders/traffic.zip の中に
+# <系統>/<系統>.shaderbin と .shaderbin.xml がまとまっている（ふつうの部品のように系統ごとの ZIP ではない）。
+# - car_traffic_detail_alphamaskgloss：色は ColorColorParam、形は AlphaMaskTexture（1 チャンネル。R を使う）。
+#   例：MIT_GalantVR4_Traffic_92 の扉の下の「2.0i DOHC 16V INTERCOOLER TURBO 4WS」（色 0.913 の白）。
+# - car_traffic_detail_diffalphamaskgloss：色と形は DiffuseTexture（RGBA）。例：同じ車の後ろの窓の「Galant」。
+# - car_traffic_detail_diffalphaglossnorm：色は DiffuseTexture、形は NormalAlphaTexture の A。例：トランクの「GALANT」。
+#   色の画像が黒一色（flatcolor_black）で反射率（F0aVector4）が高いエンブレムは、反射率の色で描く（鏡のような
+#   めっきの近似。シェーダーの式は再現しない）。
+TRAFFIC_SHADER_ARCHIVE = "traffic.zip"
+TRAFFIC_DETAIL_FAMILIES = frozenset((
+    "car_traffic_detail_alphamaskgloss", "car_traffic_detail_diffalphamaskgloss",
+    "car_traffic_detail_diffalphaglossnorm"))
+_TRAFFIC_SHADER_MEMO: dict = {}
+
+
+def _traffic_shader_parameters(content_root: Path, family: str) -> tuple[dict[str, str], dict]:
+    """traffic.zip の系統のシェーダーの、引数の名前（CRC32 の 16 進 → 名前）と DFPR の既定の値（名前 → 値）。"""
+    path = Path(content_root) / "media" / "cars" / "_library" / "shaders" / TRAFFIC_SHADER_ARCHIVE
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}, {}
+    key = (os.path.normcase(str(path)), stat.st_size, stat.st_mtime_ns, family)
+    saved = _TRAFFIC_SHADER_MEMO.get(key)
+    if saved is not None:
+        return saved
+    import zlib
+    names: dict[str, str] = {}
+    defaults: dict = {}
+    try:
+        with zipfile.ZipFile(path) as archive:
+            index = {name.casefold(): name for name in archive.namelist()}
+            xml = index.get(f"{family}/{family}.shaderbin.xml".casefold())
+            shader = index.get(f"{family}/{family}.shaderbin".casefold())
+            if xml is not None and shader is not None:
+                for name in re.findall(r'parametername="([^"]+)"', archive.read(xml).decode("utf-8", "replace")):
+                    names[f"{zlib.crc32(name.encode('ascii', 'replace')):08x}"] = name
+                dfpr = [b for b in wm._parse_blobs(archive.read(shader))
+                        if b.tag == 0x44465052 and (b.major, b.minor) == (2, 1)]
+                if len(dfpr) == 1:
+                    for row in pmf.decode_dfpr_records(bytes(dfpr[0].data)):
+                        name = names.get(row["parameter_crc32"])
+                        if name and row["value"] is not None and row["type"] != 6:
+                            defaults[name] = row["value"]
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        return {}, {}
+    if len(_TRAFFIC_SHADER_MEMO) >= 32:
+        _TRAFFIC_SHADER_MEMO.pop(next(iter(_TRAFFIC_SHADER_MEMO)))
+    _TRAFFIC_SHADER_MEMO[key] = (names, defaults)
+    return names, defaults
+
+
+def _traffic_detail_values(content_root: Path, family: str, runtime: dict, mati_data: bytes,
+                           vehicle_archive: Path) -> dict:
+    """交通の車の文字の材質の値（ShaderBin の既定 → 親の MaterialBin の MTPR → MatI の MTPR の順に重ねる）。"""
+    names, defaults = _traffic_shader_parameters(content_root, family)
+    values = dict(defaults)
+    try:
+        base_data, _ = _material_source(content_root, str(runtime.get("resolved_material_path") or ""), vehicle_archive)
+    except Exception:  # noqa: BLE001  親の材質が読めなければ MatI だけを重ねる
+        base_data = None
+    for blob in (_mtpr_blobs(base_data) if base_data else []) + _mtpr_blobs(mati_data):
+        for row in _read_parameters_tolerant(blob):
+            name = names.get(row.get("parameter_crc32"))
+            if name and row.get("type") != 6 and row.get("value") is not None:
+                values[name] = row["value"]
+    return values
+
+
+def compose_traffic_detail_image(color_data: bytes | None, mask_data: bytes | None, mask_channel: str,
+                                 override_srgb8: list[int] | None):
+    """交通の車の文字の RGBA の画像（PIL。最大 LABEL_TEXTURE_MAX_SIZE）。読めなければ None。
+
+    色：override_srgb8 があればその色、無ければ color_data の画像の色。
+    透明度：color_data の画像の α × mask_data の画像の mask_channel（"R" か "A"）。片方が無ければ有る方だけ。
+    """
+    from PIL import Image, ImageChops
+
+    from .fh6_swatch import decode_swatch_image
+
+    color = decode_swatch_image(color_data, mode="RGBA")[0] if color_data is not None else None
+    mask = decode_swatch_image(mask_data, mode="RGBA")[0] if mask_data is not None else None
+    if color is None and mask is None:
+        return None
+    width, height = label_size([image.size for image in (color, mask) if image is not None])
+    color = (color.convert("RGBA").resize((width, height), Image.LANCZOS) if color is not None
+             else Image.new("RGBA", (width, height), (255, 255, 255, 255)))
+    red, green, blue, alpha = color.split()
+    if override_srgb8 is not None:
+        red, green, blue = (Image.new("L", (width, height), int(value)) for value in override_srgb8[:3])
+    if mask is not None:
+        shape = mask.convert("RGBA").getchannel(mask_channel).resize((width, height), Image.LANCZOS)
+        alpha = ImageChops.multiply(alpha, shape)
+    return Image.merge("RGBA", (red, green, blue, alpha))
+
+
+def _export_traffic_detail_png(reader: _TextureReader, color_ref: str | None, mask_ref: str | None,
+                               mask_channel: str, override_linear: list[float] | None,
+                               output_dir: Path | None) -> str | None:
+    """交通の車の文字を RGBA の PNG で書き出し、ファイル名（入力の SHA-256）を返す。"""
+    if output_dir is None or (color_ref is None and mask_ref is None):
+        return None
+    color_data = reader.read(color_ref) if color_ref else None
+    mask_data = reader.read(mask_ref) if mask_ref else None
+    if color_data is None and mask_data is None:
+        return None
+    digest = hashlib.sha256(b"lo4fh6-traffic-detail\0" + mask_channel.encode("ascii") + b"\0"
+                            + _label_key(color_data, mask_data, override_linear).encode("ascii"))
+    name = digest.hexdigest() + ".png"
+    target = output_dir / name
+    with _target_lock(target):
+        if target.is_file():
+            return name
+        image = compose_traffic_detail_image(color_data, mask_data, mask_channel, label_override_srgb8(override_linear))
+        if image is None:
+            return None
+        output_dir.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(".png.tmp")
+        image.save(temporary, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
+        temporary.replace(target)
+        return name
+
+
+def _traffic_detail_record(record: dict, family: str, runtime: dict, values: dict, reader: _TextureReader,
+                           texture_output_dir: Path | None) -> tuple[dict | None, str]:
+    """交通の車の文字・エンブレムの記録（色・透明度つきの画像。UV は CH1＝GLB の TEXCOORD_0）。"""
+    textures = {row.get("parameter_name"): str(row.get("path"))
+                for row in runtime.get("material_texture_bindings") or [] if row.get("path")}
+
+    def rgb(name: str) -> list[float] | None:
+        value = values.get(name)
+        if isinstance(value, list) and len(value) >= 3 and all(isinstance(v, (int, float)) for v in value[:3]):
+            return [max(0.0, float(v)) for v in value[:3]]
+        return None
+
+    override = None
+    if family == "car_traffic_detail_alphamaskgloss":
+        color_ref, mask_ref, channel = None, textures.get("AlphaMaskTexture"), "R"
+        override = rgb("ColorColorParam")
+        if override is None or mask_ref is None:
+            return None, "traffic-detail-inputs-missing"
+    elif family == "car_traffic_detail_diffalphamaskgloss":
+        color_ref, mask_ref, channel = textures.get("DiffuseTexture"), None, "A"
+        if color_ref is None:
+            return None, "traffic-detail-inputs-missing"
+    else:
+        color_ref, mask_ref, channel = textures.get("DiffuseTexture"), textures.get("NormalAlphaTexture"), "A"
+        if color_ref is None:
+            return None, "traffic-detail-inputs-missing"
+        mean = _texture_mean_linear(reader, color_ref)
+        reflectance = rgb("F0aVector4")
+        if mean is not None and max(mean) < 0.02 and reflectance is not None and max(reflectance) >= 0.2:
+            override = reflectance
+            record["approximation"] = "traffic-emblem-reflectance-as-color"
+    try:
+        file = _export_traffic_detail_png(reader, color_ref, mask_ref, channel, override, texture_output_dir)
+    except (OSError, ValueError, KeyError):
+        file = None
+    if override is not None:
+        color = override
+    else:
+        mean = _texture_mean_linear(reader, color_ref) if color_ref else None
+        color = mean or [1.0, 1.0, 1.0]
+    record.update({"rgba_hex": _hex_from_linear(color), "method": "traffic-detail-texture-alpha"})
+    if file:
+        record["texture"] = {"file": file, "uv_channel": 0, "repeat": [1.0, 1.0], "tint_rgba_hex": "#ffffffff",
+                             "alpha": True}
+    else:
+        # 画像が作れなければ描かない（文字の板を色の四角で塗らない）
+        return None, "traffic-detail-texture-unavailable"
+    return record, ""
 
 
 def _label_passthrough(reader: _TextureReader, base_ref: str | None, alpha_ref: str | None,
@@ -1341,8 +1679,6 @@ def _resolve_base(archive: zipfile.ZipFile, index: dict[str, str], entry: str, m
     if not runtime.get("available"):
         return None, "material-runtime-unavailable"
     family = str(runtime.get("shader_family") or "")
-    if family == FACTORY_LIVERY_FAMILY:
-        return _factory_livery_record(runtime, reader, entry, material_id, mati_sha, texture_output_dir)
     effective = dict(runtime.get("effective_focus") or {})
     context.update({"runtime": runtime, "family": family, "effective": effective, "layered": False})
     try:
@@ -1362,8 +1698,22 @@ def _resolve_base(archive: zipfile.ZipFile, index: dict[str, str], entry: str, m
         effective = layered
         context.update({"effective": effective, "layered": True})
     except Exception:  # noqa: BLE001  原本の読取に失敗したら補わない（推測しない）
+        if family == FACTORY_LIVERY_FAMILY:
+            # 純正の模様の板は、値が重ねられなくても画像の板は今までどおり作る（一色の指定は使わない）
+            record, reason = _factory_livery_record(runtime, reader, entry, material_id, mati_sha, texture_output_dir)
+            if record is not None or reason != "factory-livery-texture-missing":
+                return record, reason
+            return None, "material-parameter-layering-failed"
         if not family.startswith(GLASS_FAMILY_PREFIX):
             return None, "material-parameter-layering-failed"
+    if family == FACTORY_LIVERY_FAMILY:
+        # 画像の板（色の画像の A × Alpha_Texture の R。印が偽なら色は BaseColorColorParam）。画像の割当が無い板は、
+        # MatI の値で一色に塗る板かを見る（2026-12-22。_factory_livery_color_record）
+        record, reason = _factory_livery_record(runtime, reader, entry, material_id, mati_sha, texture_output_dir,
+                                                effective)
+        if record is not None or reason != "factory-livery-texture-missing":
+            return record, reason
+        return _factory_livery_color_record(runtime, effective, entry, material_id, mati_sha, reader)
     if family.startswith(GLASS_FAMILY_PREFIX):
         # ランプのカバー等のガラス（GLBの役割はtrim）。ガラスの色合いは GlassColorColorParam（線形、
         # MatI→親MaterialBin→ShaderBin DFPR）。型12（3成分ベクトル）を読めるようになり取得できた
@@ -1399,6 +1749,10 @@ def _resolve_base(archive: zipfile.ZipFile, index: dict[str, str], entry: str, m
         "source_modelbin": entry,
         "source_material_id": material_id,
     }
+    if family.casefold() in TRAFFIC_DETAIL_FAMILIES:
+        # 交通の車の文字・エンブレム（2026-12-22。以前は色を解けず no-base-color-tint で、文字が描かれていなかった）
+        values = _traffic_detail_values(content_root, family.casefold(), runtime, data, vehicle_archive)
+        return _traffic_detail_record(record, family.casefold(), runtime, values, reader, texture_output_dir)
     material_path = str(runtime.get("resolved_material_path") or "").replace("\\", "/").casefold()
     if family in BLACK_SPECIAL_FAMILIES or material_path.endswith(BLACK_SPECIAL_MATERIALS):
         record.update({"rgba_hex": "#000000ff", "method": "special-black-material"})
@@ -2406,7 +2760,14 @@ def carbin_placement_overrides(document: dict, vehicle_archive: Path
 #      （2026-12-13。4145 FURSTY のロゴ）。
 # r17：窓の純正の模様の板のファイル（glass*Livery*.modelbin、役割 glass）の部品の材質も板として調べるようにした
 #      （2026-12-15。4145 FURSTY のフロントガラスの「12」）。
-BODY_TRIM_CACHE_REVISION = "r17-20261215-glass-livery-sheet"
+# r18：交通の車の文字・エンブレム（car_traffic_detail_*。traffic.zip のシェーダー）を、色と透明度つきの画像で
+#      描くようにした（2026-12-22。MIT_GalantVR4_Traffic_92 の扉の下の文字）。
+# r19：画像の割当が無い純正の模様の板で、MatI が一色に塗る指定（BaseColorTextureSwitchBool＝偽・BaseColorColorParam）の
+#      物の記録（factory-livery-sticker-color）を足した（2026-12-22。4147 Giulia GTAm の三色の帯）。
+# r20：純正の模様の板の画像に、別の透明度の画像（Alpha_Texture の R）を色の画像の A に掛けるようにした（2026-12-22。
+#      4354 Jaguar XJ-S Forza Edition の紫の模様のまわりの黒い塊。記録に alpha_texture を足し、画像の名前も変わる）。
+# r21：純正の模様の板の記録に、シェーダーの式で求めた艶（粗さ・金属度。factory_livery_surface）を足した（2026-12-22）。
+BODY_TRIM_CACHE_REVISION = "r21-20261222-factory-livery-surface"
 BODY_TRIM_CACHE_KIND = "body-trim-colors"
 _TEXTURE_FILE = re.compile(r"[0-9a-f]{64}\.png")
 

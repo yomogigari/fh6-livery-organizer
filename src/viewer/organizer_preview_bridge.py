@@ -490,11 +490,11 @@ def _viewer_lights(settings: dict[str, Any] | None) -> bool:
     return value if isinstance(value, bool) else VIEWER_LIGHTS_DEFAULT
 
 
-# 場面の照明の組（照明：ゲーム風＝standard／Xbox風＝xbox／スタジオ風＝studio／ガレージ＝garage（2026-12-13）。2026-11-28）。初めはゲーム風。ライトの
+# 場面の照明の組（照明：ゲーム風＝standard／Xbox風＝xbox／スタジオ風＝studio／ガレージ＝garage（2026-12-13）／スタジオ（ゲーム）＝showroom（2026-12-23）。2026-11-28）。初めはゲーム風。ライトの
 # 入・切と同じく、Viewer の窓で選んだ組を保存し、次に開いたときも使う（ページへ渡すのは Viewer の窓で開くときだけ。
 # 撮影の道具はゲーム風で撮る）。研究・診断用の照明（反射帯など）は保存しない。
 VIEWER_LIGHTING_KEY = "viewer_lighting"
-VIEWER_LIGHTING_CHOICES = ("standard", "xbox", "studio", "garage")
+VIEWER_LIGHTING_CHOICES = ("standard", "xbox", "studio", "garage", "showroom")
 VIEWER_LIGHTING_DEFAULT = "standard"
 
 
@@ -520,6 +520,8 @@ def _viewer_show_research_menu(settings: dict[str, Any] | None) -> bool:
 VIEWER_LANGUAGE_CHOICES = ("ja", "en")
 # 照明の欄の「照明の色」（2026-12-09、既定は標準）。標準・朝・昼・夕方・夕暮れ・薄明・夜
 VIEWER_LIGHT_COLOR_CHOICES = ("standard", "morning", "day", "afternoon", "dusk", "twilight", "night")
+# 照明の欄の「床に車を映す」（2026-12-24、既定は止まっているとき）。切・止まっているとき・常に
+VIEWER_FLOOR_MIRROR_CHOICES = ("off", "still", "always")
 DEMO_MOSAIC_STRENGTH_CHOICES = (12, 24, 40)
 VIEWER_DISPLAY_SETTINGS: dict[str, tuple[str, Any, Callable[[Any], bool]]] = {
     "language": ("viewer_language", "ja", lambda v: isinstance(v, str) and v in VIEWER_LANGUAGE_CHOICES),
@@ -532,9 +534,16 @@ VIEWER_DISPLAY_SETTINGS: dict[str, tuple[str, Any, Callable[[Any], bool]]] = {
     "hdr_look": ("viewer_hdr_look", False, lambda v: isinstance(v, bool)),
     # 照明の欄の「ガレージの壁を表示」（2026-12-07、既定は切）。壁を出すのは照明が Xbox風 のときだけ
     "garage_walls": ("viewer_garage_walls", False, lambda v: isinstance(v, bool)),
+    # 照明の欄の「床に車を映す」（2026-12-23）。映すのは照明が スタジオ（ゲーム）のときだけ
+    "studio_floor_mirror": ("viewer_studio_floor_mirror", "still",
+                            lambda v: isinstance(v, str) and v in VIEWER_FLOOR_MIRROR_CHOICES),
     # 照明の欄の「照明の色」（2026-12-09、既定は標準）。どの照明の組（ゲーム風・Xbox風・スタジオ風）にも重ねる
     "light_color": ("viewer_light_color", "standard", lambda v: isinstance(v, str) and v in VIEWER_LIGHT_COLOR_CHOICES),
 }
+
+
+# 前の版が保存した値の読み替え（2026-12-24）。「床に車を映す」は入・切だった：入→止まっているとき、切→切
+VIEWER_DISPLAY_LEGACY_VALUES: dict[str, dict[bool, str]] = {"studio_floor_mirror": {True: "still", False: "off"}}
 
 
 def _viewer_display_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
@@ -542,6 +551,8 @@ def _viewer_display_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name, (key, default, valid) in VIEWER_DISPLAY_SETTINGS.items():
         value = (settings or {}).get(key)
+        if isinstance(value, bool):
+            value = VIEWER_DISPLAY_LEGACY_VALUES.get(name, {}).get(value, value)
         result[name] = value if valid(value) else default
     return result
 
@@ -2930,7 +2941,10 @@ def _recheck_source_finish(mesh_path: Path, summary: dict[str, Any],
                         "id": code, "material_name": name, "num_input_colors": inputs}):
                 raise OriginalPaintMeshBindingError("元CarPaint仕上げ署名の整合性がありません")
             catalog[code] = {"id": code, "material_name": name, "num_input_colors": inputs}
-        refreshed = audit_source_mesh_finish_bindings_for_file(mesh_path, yrvl_source, catalog)
+        # 親の材質で carPaint の仲間にした部品（2026-12-22）は、元の車体の監査で見分けた MatI の SHA をそのまま使う
+        refreshed = audit_source_mesh_finish_bindings_for_file(
+            mesh_path, yrvl_source, catalog,
+            paint_parent_shas=frozenset(source_finish.get("carpaint_family_material_sha256s") or ()))
         refreshed = resolve_manufacturer_carpaint_groups(
             refreshed, lambda selector, key="": palette_rows.get((selector, str(key))))
         refreshed = apply_finish_display_colors(refreshed, display_rows.get)

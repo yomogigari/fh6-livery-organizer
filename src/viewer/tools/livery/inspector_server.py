@@ -333,8 +333,8 @@ class LiveryInspectorServer:
         # 研究・診断用の欄の表示の入・切（2026-11-28）。真偽だけを渡す
         if isinstance(source.get("show_research_menu"), bool):
             self._viewer_preferences["show_research_menu"] = source["show_research_menu"]
-        # 照明の組（照明：ゲーム風／Xbox風／スタジオ風／ガレージ（2026-12-13）。2026-11-28）は決まった名前だけを渡す
-        if source.get("lighting") in ("standard", "xbox", "studio", "garage"):
+        # 照明の組（照明：ゲーム風／Xbox風／スタジオ風／ガレージ（2026-12-13）／スタジオ（ゲーム）（2026-12-23）。2026-11-28）は決まった名前だけを渡す
+        if source.get("lighting") in ("standard", "xbox", "studio", "garage", "showroom"):
             self._viewer_preferences["lighting"] = source["lighting"]
         # 自動回転の入・切とデモ用保護（2026-11-28）。真偽と、モザイクの強さは決まった数だけを渡す
         # 照明の欄の「HDR の見え方に寄せる」（2026-11-29）・「ガレージの壁を表示」（2026-12-07）も真偽だけを渡す
@@ -346,6 +346,9 @@ class LiveryInspectorServer:
         # 照明の欄の「照明の色」（2026-12-09）は決まった名前だけを渡す
         if source.get("light_color") in ("standard", "morning", "day", "afternoon", "dusk", "twilight", "night"):
             self._viewer_preferences["light_color"] = source["light_color"]
+        # 照明の欄の「床に車を映す」（2026-12-24 に 3 つから選ぶ形にした）は決まった名前だけを渡す
+        if source.get("studio_floor_mirror") in ("off", "still", "always"):
+            self._viewer_preferences["studio_floor_mirror"] = source["studio_floor_mirror"]
         strength = source.get("demo_mosaic_strength")
         if type(strength) is int and strength in (12, 24, 40):
             self._viewer_preferences["demo_mosaic_strength"] = strength
@@ -1658,12 +1661,14 @@ class LiveryInspectorServer:
                 return
             self._send(request, served[0], served[1])
             return
-        if relative == "api/garage-environment":
-            # ゲームのガレージの映り込み（照明の「ガレージ」。2026-12-13）。利用者の PC の原本から読み、BC6H のまま渡す
+        if relative in ("api/garage-environment", "api/studio-environment"):
+            # ゲームのガレージの映り込み（照明の「ガレージ」。2026-12-13）と、オートショーのスタジオの映り込み（照明の
+            # 「スタジオ（ゲーム）」。2026-12-23）。利用者の PC の原本から読み、BC6H のまま渡す
             from .garage_environment import garage_cube
             with self._body_trim_bc7_lock:
                 source = self._body_trim_source
-            served = garage_cube(source[0] if source else None)
+            served = garage_cube(source[0] if source else None,
+                                 "autoshow" if relative == "api/studio-environment" else "garage")
             if served is None:
                 self._error(request, HTTPStatus.NOT_FOUND, "The garage environment is unavailable.")
                 return

@@ -34,6 +34,13 @@ TEXTURE_PARAMETER = "BaseColorAlpha_Texture"
 # 模様の材質の光り方の画像（R＝粗さ・G＝金属度・B＝陰）と、粗さに足す値
 RMAO_PARAMETER = "RoughMetalAO_Texture"
 ROUGHNESS_SHIFT_PARAMETER = "Roughness_Shift_floatVal"
+# 透明度で部品を切り抜く印と、別の透明度の画像（2026-12-22）。car_automotive_paint の PSO（ShadowDepth・FPlusPlus を
+# dxc で読んだ）は、AlphaTransparencyBool が真なら、BaseColorAlpha の A × Alpha_Texture の R（同じ UV の TEXCOORD0）を
+# 0.5 で切り、下回る画素を描かない（discard）。偽なら透明度を 1 とみなし切らない。
+ALPHA_TRANSPARENCY_PARAMETER = "AlphaTransparencyBool"
+ALPHA_TEXTURE_PARAMETER = "Alpha_Texture"
+# 地の色（線形の RGB。UserColorOverrideBool が偽のとき使う）
+PAINT_COLOR_PARAMETER = "PaintColorColorParam"
 # 模様の UV（GLB の TEXCOORD_0）
 UV_CHANNEL = 0
 # 純正の模様でない、どの車にもある模様の材質（ステッカーだけ・独自・透過。plain_paint と同じ）
@@ -80,6 +87,79 @@ def rmao_reference(runtime: dict | None) -> tuple[str, float]:
     return path, shift
 
 
+def _effective_parameters(runtime: dict | None, material_path: str, content_root: Path | None,
+                          vehicle_archive: Path | None) -> dict | None:
+    """模様の材質（car_automotive_paint 系）の、親→材質の順に重ねた値（名前 → {"value": 値}）。読めなければ None。"""
+    if not isinstance(runtime, dict) or not runtime.get("available") or content_root is None:
+        return None
+    family = str(runtime.get("shader_family") or "")
+    if not family.startswith("car_automotive_paint"):
+        return None
+    try:
+        from .material_runtime import _material_source
+        from .wheel_default_paint import _layer_overrides, _mtpr_blobs, _shader_parameter_names
+        from .body_trim_default_color import _layer_overrides_tolerant
+        names = _shader_parameter_names(Path(content_root), family)
+        archive = Path(vehicle_archive) if vehicle_archive is not None else None
+        blobs = []
+        parent = str(runtime.get("resolved_material_path") or "")
+        if parent and parent.casefold() != material_path.casefold():
+            blobs += _mtpr_blobs(_material_source(Path(content_root), parent, archive)[0])
+        blobs += _mtpr_blobs(_material_source(Path(content_root), material_path, archive)[0])
+        effective: dict = {}
+        try:
+            _layer_overrides(effective, names, blobs)
+        except Exception:  # noqa: BLE001  型の読めない値があれば、色・数値・印だけを重ねる読み方
+            effective = {}
+            _layer_overrides_tolerant(effective, names, blobs)
+    except Exception:  # noqa: BLE001  読めなければ使わない（推測しない）
+        return None
+    return effective
+
+
+def alpha_cutout_reference(runtime: dict | None, material_path: str, content_root: Path | None,
+                           vehicle_archive: Path | None) -> tuple[bool, str]:
+    """模様の材質が透明度で部品を切り抜くか（AlphaTransparencyBool。親→材質の順に重ねた値、無ければシェーダーの既定の
+    偽）と、別の透明度の画像（Alpha_Texture）の参照。読めなければ (False, "")（今までどおり切り抜かない）。"""
+    if not isinstance(runtime, dict) or not runtime.get("available") or content_root is None:
+        return False, ""
+    alpha_ref = next((str(row.get("path") or "") for row in runtime.get("material_texture_bindings") or []
+                      if isinstance(row, dict) and row.get("parameter_name") == ALPHA_TEXTURE_PARAMETER), "")
+    effective = _effective_parameters(runtime, material_path, content_root, vehicle_archive)
+    if effective is None:
+        return False, ""
+    enabled = (effective.get(ALPHA_TRANSPARENCY_PARAMETER) or {}).get("value") is True
+    return enabled, (alpha_ref if enabled else "")
+
+
+def cutout_color_reference(runtime: dict | None, material_path: str, content_root: Path | None,
+                           vehicle_archive: Path | None) -> tuple[str, str]:
+    """模様の画像（BaseColorAlpha_Texture）を持たず、地の色（PaintColor）を透明度の画像（Alpha_Texture）の形で
+    切り抜いて描く材質の (透明度の画像の参照, 地の色の sRGB #rrggbb)。当たらなければ ("", "")（2026-12-23）。
+
+    268 Porsche 944 Turbo の Stripes の項目の材質 POR_944_livery_black／white（car_automotive_paint）は、
+    AlphaTransparencyBool が真で、Alpha_Texture が後ろの帯の「PORSCHE」の文字の縁取り（por_emblem_005_alpha）、
+    PaintColor が黒（白）、ラメの量 0。模様の画像の欄はシェーダーの既定のまま。ゲームはこの塗る場所の部品（後ろの帯の板
+    bodyLivery_a）を、この材質の黒（白）で文字の形に切り抜いて描く。
+    """
+    enabled, alpha_ref = alpha_cutout_reference(runtime, material_path, content_root, vehicle_archive)
+    if not enabled or not alpha_ref or _is_flat(alpha_ref):
+        return "", ""
+    effective = _effective_parameters(runtime, material_path, content_root, vehicle_archive) or {}
+    if (effective.get("UserColorOverrideBool") or {}).get("value") is True:
+        return "", ""
+    color = (effective.get(PAINT_COLOR_PARAMETER) or {}).get("value")
+    if not isinstance(color, (list, tuple)) or len(color) < 3 \
+            or not all(type(item) in (int, float) for item in color[:3]):
+        return "", ""
+
+    def srgb(value: float) -> int:
+        value = max(0.0, min(1.0, float(value)))
+        value = value * 12.92 if value <= 0.0031308 else 1.055 * value ** (1.0 / 2.4) - 0.055
+        return max(0, min(255, round(value * 255.0)))
+    return alpha_ref, "#" + "".join(f"{srgb(item):02x}" for item in color[:3])
+
+
 def _read_runtime(material_path: str, content_root: Path | None, vehicle_archive: Path | None) -> dict:
     """材質の場所から材質を読む（車の ZIP は Path で渡す）。読めなければ空。"""
     if not material_path or content_root is None or vehicle_archive is None:
@@ -108,7 +188,7 @@ def stock_livery_contract(material: dict | None, stickers: dict | None, *, conte
                               "bindings": [], "texture": None, "layers": []}
     from .named_paint_groups import paint_group_binding_hex
     selected = {str(value).upper() for value in (stickers or {}).get("selected_bindings") or []}
-    candidates: list[tuple[list[str], str, str, dict]] = []
+    candidates: list[tuple[list[str], str, str, dict, str]] = []
     base_slots = [str(name) for name in ((material or {}).get("material_slots") or []
                                          if isinstance(material, dict) else []) if str(name)]
     material_path = str((material or {}).get("material_path") or "") if isinstance(material, dict) else ""
@@ -118,7 +198,7 @@ def stock_livery_contract(material: dict | None, stickers: dict | None, *, conte
         runtime = _read_runtime(material_path, content_root, vehicle_archive)
     reference = texture_reference({"runtime_material": runtime})
     if reference:
-        candidates.append((base_slots, material_path, reference, runtime))
+        candidates.append((base_slots, material_path, reference, runtime, ""))
     taken = {name.casefold() for name in base_slots}
     for names, path in slot_entries or []:
         names = [str(name) for name in names if str(name)]
@@ -126,20 +206,28 @@ def stock_livery_contract(material: dict | None, stickers: dict | None, *, conte
             continue
         slot_runtime = _read_runtime(str(path), content_root, vehicle_archive)
         reference = texture_reference({"runtime_material": slot_runtime})
+        color_hex = ""
+        if not reference:
+            # 模様の画像が無く、地の色を透明度の画像の形で切り抜く材質（268 の Stripes。2026-12-23）
+            reference, color_hex = cutout_color_reference(slot_runtime, str(path), content_root, vehicle_archive)
         if reference:
             taken.update(name.casefold() for name in names)
-            candidates.append((names, str(path), reference, slot_runtime))
+            candidates.append((names, str(path), reference, slot_runtime, color_hex))
     if not candidates:
         result["reason"] = "no-stock-livery-texture"
         return result
     result["available"] = True
     layers = []
     rmao_refs = []
-    for slots, path, reference, layer_runtime in candidates:
+    cutouts = []
+    for slots, path, reference, layer_runtime, color_hex in candidates:
         bindings = sorted({paint_group_binding_hex(name) for name in slots} & selected)
         layers.append({"slots": slots, "material_path": path, "reference": reference, "bindings": bindings,
                        "texture": None, "rmao": None})
+        if color_hex:
+            layers[-1]["color_hex"] = color_hex
         rmao_refs.append(rmao_reference(layer_runtime))
+        cutouts.append(alpha_cutout_reference(layer_runtime, path, content_root, vehicle_archive))
     result["layers"] = layers
     result["bindings"] = sorted({binding for layer in layers for binding in layer["bindings"]})
     if turned_off:
@@ -156,11 +244,14 @@ def stock_livery_contract(material: dict | None, stickers: dict | None, *, conte
     try:
         with zipfile.ZipFile(vehicle_archive) as archive:
             reader = _TextureReader(Path(content_root), archive, model_code or Path(vehicle_archive).stem)
-            for layer, (rmao_ref, shift) in zip(layers, rmao_refs):
+            for layer, (rmao_ref, shift), (cutout, alpha_ref) in zip(layers, rmao_refs, cutouts):
                 if not layer["bindings"]:
                     continue
                 try:
-                    file = _export_factory_livery_png(reader, layer["reference"], Path(texture_dir))
+                    # 切り抜く材質は、別の透明度の画像の R を模様の A に掛けて書き出す（純正の模様の板と同じ）
+                    # 地の色だけの層（color_hex）は、透明度の画像を色の画像の代わりに読み、色をその一色にする
+                    file = _export_factory_livery_png(reader, layer["reference"], Path(texture_dir),
+                                                      alpha_ref or None, layer.get("color_hex") or None)
                 except (OSError, ValueError, KeyError) as exc:
                     failures.append(f"texture-unreadable: {type(exc).__name__}")
                     continue
@@ -169,6 +260,11 @@ def stock_livery_contract(material: dict | None, stickers: dict | None, *, conte
                     continue
                 layer["texture"] = {"file": file, "uv_channel": UV_CHANNEL, "flip_v": False,
                                     "reference": layer["reference"], "wrap": "repeat"}
+                if cutout:
+                    # ページは、この層の部品の模様の透明度が 0.5 を下回る画素を描かない（ゲームの discard と同じ）
+                    layer["alpha_cutout"] = True
+                    if alpha_ref:
+                        layer["alpha_texture"] = alpha_ref
                 if rmao_ref:
                     try:
                         rmao_file = _export_factory_livery_png(reader, rmao_ref, Path(texture_dir))

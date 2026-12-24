@@ -68,6 +68,10 @@ export function createFpsMonitor({
       }
       lastFrame = now;
     },
+    /** 次の 1 枚との間を、続けて描いた間に数えない（止まった後に少し待ってから 1 枚だけ描くときに呼ぶ）。 */
+    breakContinuity() {
+      lastFrame = 0;
+    },
     /** 測りの長さが経っていれば、結果を返して次の測りを始める。続けて描いた時間が短ければ FPS は null。 */
     sample(now) {
       if (!windowStart || now - windowStart < intervalMs) return null;

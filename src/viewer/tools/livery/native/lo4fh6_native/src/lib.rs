@@ -102,11 +102,12 @@ static HEAP: ProcessHeap = ProcessHeap;
 /// 14 はホイールの位置合わせの後にホイールの部品の頂点を詰める段（lo4_glb_quantize_wheel）を足した版（2026-11-30）、
 /// 15 はページへ渡す GLB の文書を小さくする処理（lo4_glb_slim_json）を足した版（2026-12-04）、
 /// 17 は車の動きの記録の塊の展開（lo4_clip_decode）を足した版（2026-12-07。16 は native_kernels.py の注記）、
-/// 18 は変換の場の記録の骨の名前を塊ごとに差し替える（lo4_stock_bone_alias）版（2026-12-08））。
+/// 18 は変換の場の記録の骨の名前を塊ごとに差し替える（lo4_stock_bone_alias）版（2026-12-08）、
+/// 19 は車体の変換のメッシュの姿勢で法線を PositionScale で割らない版（2026-12-22））。
 /// Python 側の期待と違えば使わない。
 #[no_mangle]
 pub extern "C" fn lo4_native_version() -> i32 {
-    18
+    19
 }
 
 // ---- BC4 ----

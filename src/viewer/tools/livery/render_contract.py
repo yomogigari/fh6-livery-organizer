@@ -77,7 +77,19 @@ RENDER_CONTRACT_FORMAT = "lo4fh6_section_render_contract_v3"
 #     fix/stock-livery-rest-20261215）。古い目録では層が無く、地の塗装の材質の値も古いので、作り直す。
 # 67: stock_livery の層に、画像の繰り返し（texture.wrap）と光り方の画像（rmao：R＝粗さ・G＝金属度と Roughness_Shift）を
 #     足した（2026-12-15。fix/stock-livery-rest-20261215。66 で作った確かめの目録も作り直す）。
-RENDER_CONTRACT_REVISION = 67
+# 68: 部品ごとの仕上げ（source_paint_binding_diagnostics）で、材質名が塗装に見えなくても MatI の親の材質が車体の塗装
+#     （carpaint_default/carpaint・carpaint_secondary）の部品を carPaint の仲間にした（carpaint_family_material_sha256s。
+#     2026-12-22。4197 のヘッドカバーが Hood_TertiaryColor の色になる）。古い目録では車体の地の色のままなので作り直す。
+# 69: 純正の模様の板の契約（factory_livery_stickers）に、選んだ工場出荷色の項目の材質が NoDraw の塗る場所の結び付き
+#     （nodraw_slot_bindings）を足した。部品の色の記録 r19 で、一色に塗る板（4147 Giulia GTAm の三色の帯）を描く
+#     （2026-12-22。fix/giulia-stripe-20261222）。古い目録では帯の記録が無いので作り直す。
+# 70: 部品の仕上げの集まり（source_paint_binding_diagnostics.carpaint_groups）に、板のファイルの材質名が純正の模様で
+#     ない部品（2992 の丸の metal_smooth）の塗る場所を足した（Stripes の smoke_solid_for で塗る）。地の模様の層
+#     （stock_livery.layers）に、材質の AlphaTransparencyBool による切り抜きの印 alpha_cutout を足した（2026-12-22）。
+# 71: 地の模様の層（stock_livery.layers）に、模様の画像を持たず地の色を透明度の画像の形で切り抜く材質（268 の Stripes の
+#     POR_944_livery_black／white）の層を足した（color_hex。画像は地の色の一色に透明度を入れた物）。ページは、層に
+#     結び付く純正の模様の板を、板の材質でなく層の画像・切り抜き・上塗りで描く（4090 の翼の板。2026-12-23）。
+RENDER_CONTRACT_REVISION = 71
 MASK_PAGE_COUNT = 3
 MASK_CHANNELS = 4
 PROJECTION_MASK_CACHE_FORMAT = "lo4fh6_projection_mask_cache_v2"

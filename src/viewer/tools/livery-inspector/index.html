@@ -185,7 +185,7 @@
           <details id="viewer-lighting-settings" class="viewer-menu">
             <summary data-i18n="toolbar.lighting">照明</summary>
             <div class="viewer-menu-body viewer-menu-fields">
-              <label class="setting-control" data-i18n-title="a11y.lighting_environment_title" title="ゲーム風：ふだんのガレージの見え方。Xbox風：Xbox のガレージの写真に合わせた照明。ガレージ：ゲームのガレージの映り込み（環境マップ）を使う。スタジオ風：偏りの無いやわらかい照明">
+              <label class="setting-control" data-i18n-title="a11y.lighting_environment_title" title="ゲーム風：ふだんのガレージの見え方。Xbox風：Xbox のガレージの写真に合わせた照明。ガレージ：ゲームのガレージの映り込み（環境マップ）を使う。スタジオ（ゲーム）：ゲームのスタジオの明かりと映り込み・背景で描く。スタジオ風：偏りの無いやわらかい照明">
                 <span data-i18n="toolbar.lighting">照明</span>
                 <select id="environment-mode" data-i18n-aria-label="a11y.lighting_environment" aria-label="照明">
                   <option value="home_soft" data-i18n="lighting.home_soft">ゲーム風</option>
@@ -193,6 +193,8 @@
                   <option value="xbox" data-i18n="lighting.xbox">Xbox風</option>
                   <!-- ガレージ（2026-12-13）：光は Xbox風 のまま、映り込みにゲームの原本のガレージの環境マップを使う -->
                   <option value="garage" data-i18n="lighting.garage">ガレージ（ゲームの映り込み）</option>
+                  <!-- スタジオ（ゲーム）（2026-12-23）：ゲームのオートショーのスタジオの映り込み・まわりの光・背景で描く -->
+                  <option value="showroom" data-i18n="lighting.showroom">スタジオ（ゲーム）</option>
                   <option value="studio" data-i18n="lighting.studio">スタジオ風</option>
                   <option value="bands" class="lo4fh6-research-only hidden" data-i18n="lighting.bands">反射帯</option>
                   <option value="sweep" class="lo4fh6-research-only hidden" data-i18n="lighting.sweep">反射スイープ</option>
@@ -220,6 +222,16 @@
                    ほかの照明では出さない（欄は押せない）。設定 viewer_garage_walls に覚える。既定は切 -->
               <label class="wheel-toggle" data-i18n-title="lighting.garage_walls_title" title="Xbox風 の照明で、車に映っているガレージの壁と天井を周りに表示します">
                 <input id="garage-walls" type="checkbox"> <span data-i18n="lighting.garage_walls">ガレージの壁を表示</span>
+              </label>
+              <!-- 床に車を映す（2026-12-23）。スタジオ（ゲーム）の照明の床に、車を鏡のように映す。描く量が増えるので選べる。
+                   ほかの照明では選べない。設定 viewer_studio_floor_mirror に覚える。既定は止まっているとき -->
+              <label class="setting-control" data-i18n-title="lighting.studio_floor_mirror_title" title="スタジオ（ゲーム）の照明で、床に車を鏡のように映します。「常に」は視点を動かしている間も映します。動きが重いときは「止まっているとき」か「切」にしてください。車体をひっくり返しているときと、床より下から見ているときは映しません">
+                <span data-i18n="lighting.studio_floor_mirror">床に車を映す</span>
+                <select id="studio-floor-mirror" data-i18n-aria-label="lighting.studio_floor_mirror" aria-label="床に車を映す">
+                  <option value="off" data-i18n="lighting.studio_floor_mirror_off">切</option>
+                  <option value="still" data-i18n="lighting.studio_floor_mirror_still" selected>止まっているとき</option>
+                  <option value="always" data-i18n="lighting.studio_floor_mirror_always">常に</option>
+                </select>
               </label>
               <div class="lo4fh6-research-only hidden viewer-menu-fields"><label id="reflection-angle-control" class="setting-control hidden" data-i18n-title="a11y.rotate_the_reflection_diagnostic_rig_around_the_" title="映り込みを確認する照明を車の周りで回します（映り込みの環境だけが変わります）">
                 <span data-i18n="toolbar.sweep">反射角度</span>

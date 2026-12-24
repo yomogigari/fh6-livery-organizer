@@ -26,6 +26,8 @@ import {evaluateReleaseSceneCapture} from './release-scene-capture-audit.mjs';
 import {saveCaptureImage} from './native-image-save.mjs';
 import {appendCaptureCaption, formatCaptureTime} from './capture-caption.mjs';
 import {formatDisplayDateText} from './date-format.mjs';
+import {orderStockPlates} from './plate-layers.mjs';
+import {orderLampLenses} from './lamp-lens-layers.mjs';
 import {composeSixCarViews, SIX_CAR_VIEWS} from './six-view-capture.mjs';
 import {frameVisibleCar, horizontalOverheadCameraUp} from './camera-frame-fit.mjs';
 import {DRIVER_VIEW_DIRECTIONS, DRIVER_VIEW_NEAR, driverEyePosition, driverViewFov, driverViewPartKind}
@@ -88,6 +90,52 @@ function installXboxDisplayGamut() {
   return true;
 }
 const xboxDisplayGamutInstalled = installXboxDisplayGamut();
+
+// ---- 部屋の箱に合わせた映り込み（スタジオ（ゲーム）、2026-12-23） ----
+// 環境マップは 1 点で撮った遠景なので、そのまま引くと壁が無限に遠い物として映る（車体を動いても看板の映りが動かない）。
+// 原本のスタジオは車のすぐ周りに壁がある部屋なので、映り込みの向きを部屋の箱で直す（箱の補正。立方体を撮った点から、
+// 映る点が箱の壁に当たる所を見た向きで引く）。PMREM の粗さの段も同じ向きで引くので、ぼけた映り込みにも効く。
+// 標準・物理の材質（MeshStandardMaterial・MeshPhysicalMaterial）の映り込みの部品だけを差し替える。lo4BoxMin.w が 0 の
+// 間（スタジオ（ゲーム）以外の照明）は今までと同じ向きで引く。値は全材質で共有する（three.js は x を持つ普通の物を
+// 写さずに渡すので、Vector でない物にしてある）。
+const studioBoxProjection = Object.freeze({
+  min: {x: 0, y: 0, z: 0, w: 0},  // 箱の小さい角（世界の座標）。w が 1 で使う
+  max: {x: 0, y: 0, z: 0, w: 0},  // 箱の大きい角
+  probe: {x: 0, y: 0, z: 0},  // 立方体を撮った点（世界の座標）
+});
+function installStudioBoxProjection() {
+  const include = '#include <envmap_physical_pars_fragment>';
+  const chunk = THREE.ShaderChunk.envmap_physical_pars_fragment;
+  const anchor = 'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );';
+  const libraries = [THREE.ShaderLib.standard, THREE.ShaderLib.physical];
+  if (typeof chunk !== 'string' || !chunk.includes(anchor)
+      || libraries.some(library => !library || typeof library.fragmentShader !== 'string'
+        || !library.fragmentShader.includes(include) || !library.uniforms)) {
+    console.warn('LO4FH6: Three.js の映り込みの部品の形が違うため、スタジオの映り込みを部屋の箱で直しません。');
+    return false;
+  }
+  const patched = `uniform vec4 lo4BoxMin;
+uniform vec4 lo4BoxMax;
+uniform vec3 lo4BoxProbe;
+// 映る点（この画素の世界の位置）から向き direction に進んで箱の壁に当たる点を、立方体を撮った点から見た向き
+vec3 lo4BoxProjectedDirection( const in vec3 direction ) {
+  if ( lo4BoxMin.w < 0.5 ) return direction;
+  vec3 world = cameraPosition + ( vec4( - vViewPosition, 0.0 ) * viewMatrix ).xyz;
+  vec3 farPlanes = max( ( lo4BoxMax.xyz - world ) / direction, ( lo4BoxMin.xyz - world ) / direction );
+  float distance = min( min( farPlanes.x, farPlanes.y ), farPlanes.z );
+  if ( ! ( distance > 0.0 ) ) return direction;
+  return normalize( world + direction * distance - lo4BoxProbe );
+}
+` + chunk.replace(anchor, `${anchor}\n\t\t\treflectVec = lo4BoxProjectedDirection( reflectVec );`);
+  for (const library of libraries) {
+    library.fragmentShader = library.fragmentShader.replace(include, patched);
+    library.uniforms.lo4BoxMin = {value: studioBoxProjection.min};
+    library.uniforms.lo4BoxMax = {value: studioBoxProjection.max};
+    library.uniforms.lo4BoxProbe = {value: studioBoxProjection.probe};
+  }
+  return true;
+}
+const studioBoxProjectionInstalled = installStudioBoxProjection();
 // 「HDR の見え方に寄せる」の入・切。既定は切。Viewer の窓では保存した値（viewer_preferences.hdr_look）を最初の 1 回だけ
 // 受け取る。URL の hdr-look（1／0）は試しの上書きで、あれば保存した値より先に使う。
 const hdrLookUrlParam = new URLSearchParams(window.location.search).get('hdr-look');
@@ -153,6 +201,9 @@ const glassModeSelect = document.querySelector('#glass-mode');
 const environmentModeSelect = document.querySelector('#environment-mode');
 // 照明の欄の「HDR の見え方に寄せる」（設定 viewer_hdr_look。既定は切）
 const hdrLookCheckbox = document.querySelector('#hdr-look');
+// 照明の欄の「床に車を映す」：切（off）／止まっているとき（still。既定）／常に（always）。設定 viewer_studio_floor_mirror
+// （2026-12-23 に入・切で足し、2026-12-24 に 3 つから選ぶ形にした）
+const studioFloorMirrorSelect = document.querySelector('#studio-floor-mirror');
 // 照明の欄の「照明の色」（設定 viewer_light_color。既定は標準。2026-12-09）
 const lightColorSelect = document.querySelector('#light-color');
 // 照明の欄の「ガレージの壁を表示」（設定 viewer_garage_walls。既定は切）と「車体をひっくり返す」（覚えない。2026-12-07）
@@ -378,7 +429,7 @@ const SCENE_LIGHTING_LOOKS = Object.freeze({
     shadow: 1,
   }),
   // ガレージ（2026-12-13）：映り込みに、ゲームのガレージの環境マップ（原本の pgc3291_garage_cubemap_01 の鏡面の立方体。
-  // 利用者の PC のゲームの原本からサーバーが読む。garageEnvironmentCube）を使う。光・床・露出・背景は Xbox風 と同じ。
+  // 利用者の PC のゲームの原本からサーバーが読む。gameEnvironmentCube('garage')）を使う。光・床・露出・背景は Xbox風 と同じ。
   // 原本の映り込みは暗い倉庫（灰色の壁・床と天井の白い照明の帯）で、明るいショールームの Xbox の見本とは場所が違うので、
   // Xbox風 とは別の選択肢にした。cubeGain は原本の値（HDR の線形）に掛ける倍率で、Xbox風 の部屋と同じ程度の明るさ
   // （車体の側面・屋根の映り込みの明るさ）に合わせた（2026-12-13 の撮影で決めた）。原本が無い・GPU が BC6H を
@@ -392,14 +443,57 @@ const SCENE_LIGHTING_LOOKS = Object.freeze({
       front: [0xfffbf3, 1], warm: [0xffa24a, 1],
     }),
     environment: Object.freeze({background: 0x2a2622, room: 0x8a8682, panelGain: 1, sigma: 0.12, basePanels: false,
-      walls: GARAGE_REFLECTION_WALLS, gameGarage: true, cubeGain: 6.0}),
+      walls: GARAGE_REFLECTION_WALLS, gameCube: 'garage', cubeGain: 6.0}),
     environmentIntensity: 1.9,
     shadow: 1,
   }),
+  // スタジオ（ゲーム）（2026-12-23）：ゲームのオートショーのスタジオ（原本の pgc3001_autoshow_cubemap_01 の鏡面の立方体。
+  // 利用者の PC のゲームの原本からサーバーが読む）で、映り込み・まわりの光（PMREM の拡散）・見える背景を作る。
+  // 部屋は Xbox の見本の背景と同じ（天井の大きな白い明かり・クリーム色の折れた壁とオレンジの線・HORIZON の看板・艶のある床）。
+  // 原本の値（HDR の線形）は、天井の明かり 約 2〜5、壁 0.03〜0.3、床の向き（−Y）はほぼ 0（床は立方体に入っていない）。
+  // 原本の拡散の立方体（cubediff_main）は、鏡面の立方体を余弦で重ねた値と一致し、上：横 ＝ 0.68：0.14（約 4.8 倍）。
+  // この画面の PMREM の拡散でも、白い球の上と横の比は約 4.9 倍で、向きの釣り合いは原本どおりになる。
+  // 車を照らす光のほとんどが天井の明かりなので、上を向く面は明るく、横の面は壁の帯と暗い床を映して上下の差が大きい。
+  // 光（lights）は、接地の影を落とす主の光だけを弱く残し、ほかは使わない（明かりは立方体の中にある）。
+  //   cubeGain：原本の値に掛ける倍率（映り込みとまわりの光）。cubeYaw：立方体を y 軸で回す角度（ラジアン。0 で見本の
+  //     背景の向き（右の横から見て左に白いアーチ・右に H のロゴ、前から見て後ろに HORIZON の看板）と合う）。
+  //   cubeFloorGain・cubeFloorBand：地平より下の向きの倍率と、暗くし始める高さ（y）。立方体の地平のすぐ下は、遠くの床に
+  //     映った壁で明るいが、ゲームでは車のそばの床は暗い（車体の下側が暗く映る）ので暗くする。
+  //   cubeHighlight：明かりの面（原本の輝度が [0] から [1] で上がる所）を [2] 倍にする。ゲームの見本は、上を向く面の
+  //     明るい映り込みと横の面の中ほどの暗さの差がこの画面のトーンの写しより大きいので、明かりだけを強めた。
+  //   cubeTint：立方体に掛ける色（見本の部屋のクリーム色の色合い。原本の立方体はほぼ無彩色）。
+  //   backdrop：見える背景に同じ立方体を貼る。backdropGain：背景の明るさの倍率（cubeGain に掛ける）。
+  //   floorScale：床を広げる倍率（背景の床とつなぐ）。床は暗く艶のある床にし、映り込みで部屋の明るさを映す。
+  //   sigma：PMREM の前のぼかし（ラジアン）。0.04 では、黒い艶のある車体に映る明かりの帯・看板・壁のオレンジの線が
+  //     ぼけて見えなかった（2026-12-24、368・2872）。0.01 で見本のようにくっきり映る（0 では明かりの縁に段が出る）。
+  //     粗い段（拡散の光）の明るさはほとんど変わらない。一辺はほかの照明と同じ 256 のまま（変えると、映り込みの画像の
+  //     大きさが全部の材質のシェーダーに入っているため、照明を選んだときに全部のシェーダーを作り直して約 8 秒止まる）。
+  // 値は、見本（2992・4354・3960）と同じ角度の撮影で、車体の上の面・横の面・背景・床の明るさを並べて決めた。
+  // 原本が無い・GPU が BC6H を受け取れないときは、Xbox風 の部屋（walls）と背景の色で描く。
+  showroom: Object.freeze({
+    exposure: 1.06,
+    background: 0x2a2622,
+    floor: Object.freeze({color: 0x140d13, roughness: 0.2, metalness: 0.0, envMapIntensity: 0.4}),
+    lights: Object.freeze({
+      hemi: [0xfff6ea, 0x3a3430, 0.0], key: [0xfff4e6, 0.35], rim: [0xfff1dc, 0], top: [0xffffff, 0],
+      front: [0xfffbf3, 0], warm: [0xffa24a, 0],
+    }),
+    environment: Object.freeze({background: 0x2a2622, room: 0x8a8682, panelGain: 1, sigma: 0.01, basePanels: false,
+      walls: GARAGE_REFLECTION_WALLS, gameCube: 'autoshow', cubeGain: 2.4, cubeYaw: 0, cubeFloorGain: 0.15,
+      cubeFloorBand: [-0.15, 0.05], cubeHighlight: [0.6, 1.2, 1.8], cubeTint: [1, 0.92, 0.78],
+      backdrop: true, backdropGain: 0.75, floorScale: 4,
+      room: Object.freeze({min: Object.freeze([-7, 0, -11]), max: Object.freeze([7, 9, 9]), probe: Object.freeze([0, 0.6, 0])}),
+      floorMirror: Object.freeze({f0: 0.04, strength: 1, mirrorLod: 0.5, roomLod: 1})}),
+    environmentIntensity: 1.0,
+    shadow: 1,
+  }),
 });
+// スタジオ（ゲーム）の値の試しの上書き（研究用。window.__lo4fh6StudioTune で、ページを開き直さずに値を替えて撮る）。
+// null のときは表の値のまま
+let studioTunedLook = null;
 const SCENE_LIGHTING_NAMES = Object.freeze(Object.keys(SCENE_LIGHTING_LOOKS));
-// 「照明」の選択肢のうち、場面は home_soft のまま照明の組だけを替える物（Xbox風・ガレージ）
-const SCENE_LIGHTING_CHOICES = Object.freeze(['xbox', 'garage']);
+// 「照明」の選択肢のうち、場面は home_soft のまま照明の組だけを替える物（Xbox風・ガレージ・スタジオ（ゲーム））
+const SCENE_LIGHTING_CHOICES = Object.freeze(['xbox', 'garage', 'showroom']);
 let sceneLighting = SCENE_LIGHTING_CHOICES.includes(requestedEnvironmentMode) ? requestedEnvironmentMode : 'standard';
 let sceneLightingPreferenceApplied = false;
 // 「照明」の選択肢の値（home_soft で照明の組が xbox なら 'xbox'、ほかは環境の名前）。URL の environment も同じ値。
@@ -408,7 +502,8 @@ function environmentChoice() {
 }
 // 今の場面の照明の組。標準の場面（home_soft）でないときは標準の組（研究用の環境は今までの値を使う）。
 function sceneLightingLook() {
-  return SCENE_LIGHTING_LOOKS[environmentMode === 'home_soft' ? sceneLighting : 'standard'];
+  const name = environmentMode === 'home_soft' ? sceneLighting : 'standard';
+  return name === 'showroom' && studioTunedLook ? studioTunedLook : SCENE_LIGHTING_LOOKS[name];
 }
 function sceneEnvironmentIntensity() {
   return reflectionStrength * sceneLightingLook().environmentIntensity;
@@ -1544,7 +1639,8 @@ function createStudioEnvironment(mode = 'studio', sweepDegrees = 0) {
   const reflectionBands = mode === 'bands' || mode === 'sweep' || referenceEnvironment;
   const look = sceneLightingLook().environment;
   // ガレージ（2026-12-13）：原本の立方体がまだ無ければ受け取りを始め、届いたら作り直す（それまでは Xbox風 の部屋）
-  if (homeSoftEnvironment && look.gameGarage) ensureGarageEnvironment();
+  if (homeSoftEnvironment && look.gameCube) ensureGarageEnvironment();
+  const gameCube = homeSoftEnvironment ? gameEnvironmentCube(look.gameCube) : null;
   studio.background = new THREE.Color(homeSoftEnvironment ? look.background : (referenceEnvironment ? 0x020305 : (reflectionBands ? 0x05070a : 0x11171d)));
   // 照明の色（2026-12-09）。標準と研究用の照明では null で、今までと同じ材質・色で作る
   const tint = lightColorLook();
@@ -1572,12 +1668,13 @@ function createStudioEnvironment(mode = 'studio', sweepDegrees = 0) {
     parent.add(mesh);
   };
 
-  if (homeSoftEnvironment && look.gameGarage && garageEnvironmentCube) {
+  if (gameCube) {
     // ゲームのガレージの映り込み（2026-12-13）。原本の立方体を内側から見る球に貼り、照明の色を向きで掛けて PMREM に通す
     studio.remove(room);
     room.geometry.dispose();
     for (const material of Array.isArray(room.material) ? room.material : [room.material]) material.dispose();
-    studio.add(garageEnvironmentSphere(look.cubeGain, tint));
+    studio.add(garageEnvironmentSphere(gameCube, look.cubeGain, tint, look.cubeYaw || 0, look.cubeFloorGain ?? 1,
+      look.cubeFloorBand || [-0.08, 0], look.cubeHighlight || [1, 1, 1], look.cubeTint || [1, 1, 1]));
   } else if (homeSoftEnvironment && look.basePanels === false) {
     // 照明の組の面だけで部屋を作る（Xbox のガレージ。標準の照明の板は置かない）
     for (const [width, height, color, gain, position, rotation] of look.walls) {
@@ -1661,19 +1758,27 @@ function createStudioEnvironment(mode = 'studio', sweepDegrees = 0) {
   scene.environmentIntensity = sceneEnvironmentIntensity();
 }
 
-// ---- ゲームのガレージの映り込み（2026-12-13） ----
-// 照明の「ガレージ」を選んだときだけ、サーバー（api/garage-environment）から原本の立方体を BC6H のまま 1 回受け取る。
+// ---- ゲームの映り込みの立方体（ガレージ 2026-12-13・スタジオ 2026-12-23） ----
+// 照明の「ガレージ」「スタジオ（ゲーム）」を選んだときだけ、サーバーから原本の立方体を BC6H のまま 1 回受け取る
+// （ガレージは api/garage-environment、スタジオは api/studio-environment）。
 // 受け取る形：LO4CUBE の印（8 バイト）・版・一辺・段の数（各 4 バイト）、続いて面（+X・−X・+Y・−Y・+Z・−Z）ごとに
-// 大きい段から順の BC6H（符号なし）の塊。GPU が BPTC を受け取れない・原本が無いときは null のまま（Xbox風 の部屋で描く）。
+// 大きい段から順の BC6H（符号なし）の塊。GPU が BPTC を受け取れない・原本が無いときは無いまま（Xbox風 の部屋で描く）。
 const GARAGE_CUBE_MAGIC = [0x4c, 0x4f, 0x34, 0x43, 0x55, 0x42, 0x45, 0x00];
-let garageEnvironmentCube = null;
-let garageEnvironmentRequest = null;
-function loadGarageEnvironmentCube() {
-  if (garageEnvironmentRequest) return garageEnvironmentRequest;
+const GAME_ENVIRONMENT_CUBE_URLS = Object.freeze({garage: './api/garage-environment', autoshow: './api/studio-environment'});
+// 名前 → 受け取った立方体（CompressedCubeTexture）と、受け取りの途中の約束
+const gameEnvironmentCubes = new Map();
+const gameEnvironmentRequests = new Map();
+function gameEnvironmentCube(name) {
+  return name ? gameEnvironmentCubes.get(name) || null : null;
+}
+function loadGameEnvironmentCube(name) {
+  if (gameEnvironmentRequests.has(name)) return gameEnvironmentRequests.get(name);
   const started = performance.now();
-  garageEnvironmentRequest = (async () => {
+  const request = (async () => {
     if (!renderer.extensions.has('EXT_texture_compression_bptc')) throw new Error('BPTC is unavailable.');
-    const response = await fetch('./api/garage-environment', {signal: loadAbort.signal});
+    const url = GAME_ENVIRONMENT_CUBE_URLS[name];
+    if (!url) throw new Error('The environment cube name is unknown.');
+    const response = await fetch(url, {signal: loadAbort.signal});
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const buffer = await response.arrayBuffer();
     const bytes = new Uint8Array(buffer);
@@ -1708,25 +1813,39 @@ function loadGarageEnvironmentCube() {
       texture.dispose();
       return null;
     }
-    garageEnvironmentCube = texture;
-    viewerEvent('garage-environment', '', {size, levels, bytes: bytes.byteLength,
+    gameEnvironmentCubes.set(name, texture);
+    viewerEvent('garage-environment', name, {size, levels, bytes: bytes.byteLength,
       ms: Number((performance.now() - started).toFixed(2))});
     return texture;
   })().catch(error => {
-    viewerEvent('garage-environment', '', {unavailable: String(error?.message || error)});
+    viewerEvent('garage-environment', name, {unavailable: String(error?.message || error)});
     return null;
   });
-  return garageEnvironmentRequest;
+  gameEnvironmentRequests.set(name, request);
+  return request;
 }
-// 立方体を内側から見る球。色は原本の値 × cubeGain に、照明の色（天井・壁・床の向きで lightColorSurfaceTint と同じ値）を掛ける
-function garageEnvironmentSphere(gain, tint) {
+// 立方体の画像を引く GLSL（three.js の CubeTexture と同じく x を反転して引く。lo4Yaw で y 軸の周りに回す）
+const GAME_CUBE_LOOKUP_GLSL = `vec3 lo4CubeDirection(vec3 direction, float yaw) {
+  float c = cos(yaw);
+  float s = sin(yaw);
+  vec3 turned = vec3(c * direction.x + s * direction.z, direction.y, -s * direction.x + c * direction.z);
+  return vec3(-turned.x, turned.yz);
+}`;
+// 立方体を内側から見る球。色は原本の値 × gain に、照明の色（天井・壁・床の向きで lightColorSurfaceTint と同じ値）を掛ける
+function garageEnvironmentSphere(cube, gain, tint, yaw = 0, floorGain = 1, floorBand = [-0.08, 0], highlight = [1, 1, 1],
+  cubeTint = [1, 1, 1]) {
   const tintOf = (normalY, positionY) => lightColorSurfaceTint(tint, normalY, positionY) || new THREE.Color(1, 1, 1);
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      lo4Cube: {value: garageEnvironmentCube},
+      lo4Cube: {value: cube},
       lo4Gain: {value: gain},
+      lo4Yaw: {value: yaw},
+      lo4FloorGain: {value: floorGain},
+      lo4FloorBand: {value: new THREE.Vector2(...floorBand)},
+      lo4Highlight: {value: new THREE.Vector3(...highlight)},
+      lo4CubeTint: {value: new THREE.Vector3(...cubeTint)},
       lo4Top: {value: tintOf(1, 1)},
       lo4Side: {value: tintOf(0, 0)},
       lo4Bottom: {value: tintOf(-1, -1)},
@@ -1738,14 +1857,24 @@ void main() {
 }`,
     fragmentShader: `uniform samplerCube lo4Cube;
 uniform float lo4Gain;
+uniform float lo4Yaw;
+uniform float lo4FloorGain;
+uniform vec2 lo4FloorBand;
+uniform vec3 lo4Highlight;
+uniform vec3 lo4CubeTint;
 uniform vec3 lo4Top;
 uniform vec3 lo4Side;
 uniform vec3 lo4Bottom;
 varying vec3 vLo4Direction;
+${GAME_CUBE_LOOKUP_GLSL}
 void main() {
   vec3 direction = normalize(vLo4Direction);
-  // 立方体の画像の向き（three.js の CubeTexture と同じく x を反転して引く）
-  vec3 color = textureLod(lo4Cube, vec3(-direction.x, direction.yz), 0.0).rgb * lo4Gain;
+  vec3 source = textureLod(lo4Cube, lo4CubeDirection(direction, lo4Yaw), 0.0).rgb;
+  // 明かりの面（原本の値の輝度が lo4Highlight.x〜y の間で上がる所）だけを lo4Highlight.z 倍にする。z が 1 なら原本のまま
+  float lo4Luma = dot(source, vec3(0.2126, 0.7152, 0.0722));
+  vec3 color = source * lo4CubeTint * lo4Gain * mix(1.0, lo4Highlight.z, smoothstep(lo4Highlight.x, lo4Highlight.y, lo4Luma));
+  // 地平より下（床の向き）の明るさの倍率。1 なら原本のまま。lo4FloorBand は暗くし始める高さ（y の下と上）
+  color *= mix(lo4FloorGain, 1.0, smoothstep(lo4FloorBand.x, lo4FloorBand.y, direction.y));
   vec3 tint = direction.y > 0.7 ? lo4Top : (direction.y < -0.7 ? lo4Bottom : lo4Side);
   gl_FragColor = vec4(color * tint, 1.0);
 }`,
@@ -1754,13 +1883,145 @@ void main() {
   sphere.name = 'lo4fh6-garage-environment';
   return sphere;
 }
-// ガレージの照明を選んでいて、まだ立方体が無ければ受け取り、届いたら映り込みを作り直す
+// ガレージ・スタジオの照明を選んでいて、まだ立方体が無ければ受け取り、届いたら映り込み・背景を作り直す
 function ensureGarageEnvironment() {
-  if (!sceneLightingLook().environment.gameGarage || garageEnvironmentCube || viewerDisposed) return;
-  void loadGarageEnvironmentCube().then(texture => {
-    if (texture && sceneLightingLook().environment.gameGarage && !viewerDisposed) rebuildStudioEnvironment();
+  const name = sceneLightingLook().environment.gameCube;
+  if (!name || gameEnvironmentCube(name) || viewerDisposed) return;
+  void loadGameEnvironmentCube(name).then(texture => {
+    if (texture && sceneLightingLook().environment.gameCube === name && !viewerDisposed) {
+      rebuildStudioEnvironment();
+      applyStudioBackdrop();
+    }
   });
 }
+
+// ---- スタジオ（ゲーム）の見える背景（2026-12-23） ----
+// 映り込みと同じ立方体を、視点を中心にした大きな球の内側に貼って背景にする。部屋の箱（environment.room）があれば、
+// 視点から見た向きの光線が箱の壁に当たる点を、立方体を撮った点から見た向きで引く（壁が車の近くにある部屋として見える。
+// 視点を動かすと、近い壁と遠い壁の見え方がずれる）。床は Viewer の床（スタジオの床。箱の床の広さで切る）を描く。
+// トーンの写しは場面の物と同じ（ShaderMaterial の toneMapped）。ほかの照明では出さない。
+const studioBackdropUniforms = {
+  lo4Cube: {value: null},
+  lo4Gain: {value: 1},
+  lo4Yaw: {value: 0},
+  lo4Tint: {value: new THREE.Color(1, 1, 1)},
+  // 部屋の箱（映り込みの箱の補正と同じ値を共有する）
+  lo4RoomMin: {value: studioBoxProjection.min},
+  lo4RoomMax: {value: studioBoxProjection.max},
+  lo4RoomProbe: {value: studioBoxProjection.probe},
+};
+// 部屋の箱で引く向き（GLSL）。origin から direction に進んで箱の壁に当たる点を、立方体を撮った点から見た向きにする。
+// 箱が無い（w が 0）・箱に当たらないときは direction のまま（無限に遠い景色）
+const STUDIO_ROOM_DIRECTION_GLSL = `vec3 lo4RoomDirection(vec3 origin, vec3 direction, vec4 roomMin, vec4 roomMax, vec3 probe) {
+  if (roomMin.w < 0.5) return direction;
+  vec3 farPlanes = max((roomMax.xyz - origin) / direction, (roomMin.xyz - origin) / direction);
+  float distance = min(min(farPlanes.x, farPlanes.y), farPlanes.z);
+  if (!(distance > 0.0)) return direction;
+  return normalize(origin + direction * distance - probe);
+}`;
+const studioBackdrop = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 32), new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  depthWrite: false,
+  depthTest: false,
+  toneMapped: true,
+  uniforms: studioBackdropUniforms,
+  vertexShader: `varying vec3 vLo4Direction;
+void main() {
+  vLo4Direction = normalize(position);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`,
+  fragmentShader: `uniform samplerCube lo4Cube;
+uniform float lo4Gain;
+uniform float lo4Yaw;
+uniform vec3 lo4Tint;
+uniform vec4 lo4RoomMin;
+uniform vec4 lo4RoomMax;
+uniform vec3 lo4RoomProbe;
+varying vec3 vLo4Direction;
+${GAME_CUBE_LOOKUP_GLSL}
+${STUDIO_ROOM_DIRECTION_GLSL}
+void main() {
+  vec3 direction = lo4RoomDirection(cameraPosition, normalize(vLo4Direction), lo4RoomMin, lo4RoomMax, lo4RoomProbe);
+  gl_FragColor = vec4(textureLod(lo4Cube, lo4CubeDirection(direction, lo4Yaw), 0.0).rgb * lo4Gain * lo4Tint, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+}));
+studioBackdrop.name = 'lo4fh6-studio-backdrop';
+studioBackdrop.renderOrder = -1000;
+studioBackdrop.frustumCulled = false;
+studioBackdrop.visible = false;
+// 球は視点を中心に、カメラの遠い面より少し内側の大きさにする（視点の距離に合わせて遠い面が変わるため、描くたびに合わせる）
+studioBackdrop.onBeforeRender = (_renderer, _scene, viewCamera) => {
+  studioBackdrop.position.copy(viewCamera.position);
+  studioBackdrop.scale.setScalar(Math.max(0.5, (viewCamera.far || 100) * 0.9));
+  studioBackdrop.updateMatrixWorld(true);
+  // 床の高さは車を読み込むたびに変わるので、部屋の箱も描くたびに合わせる（背景は場面の中で最初に描く）
+  applyStudioRoomBox(true);
+};
+scene.add(studioBackdrop);
+// 部屋の箱（environment.room：min・max・probe。y は床からの高さ、x・z は世界の座標。メートル）を、今の床の高さで世界の
+// 座標にして、映り込みの箱の補正と背景・床に渡す。on が偽・ひっくり返しているとき（車の外の物を回して描くため）は使わない
+function applyStudioRoomBox(on) {
+  const room = sceneLightingLook().environment.room;
+  const used = Boolean(on && room && studioBoxProjectionInstalled && !vehicleFlipped);
+  const box = studioBoxProjection;
+  box.min.w = used ? 1 : 0;
+  box.max.w = used ? 1 : 0;
+  if (!used) return false;
+  const floorY = floor.position.y;
+  [box.min.x, box.min.y, box.min.z] = [room.min[0], floorY + room.min[1], room.min[2]];
+  [box.max.x, box.max.y, box.max.z] = [room.max[0], floorY + room.max[1], room.max[2]];
+  [box.probe.x, box.probe.y, box.probe.z] = [room.probe[0], floorY + room.probe[1], room.probe[2]];
+  return true;
+}
+// 照明・照明の色・立方体の届き方に合わせて、背景を出す・消す（床の材質と広さも合わせる）
+function applyStudioBackdrop() {
+  const look = sceneLightingLook();
+  const environment = look.environment;
+  const cube = environmentMode === 'home_soft' && environment.backdrop ? gameEnvironmentCube(environment.gameCube) : null;
+  const shown = Boolean(cube) && !wheelTireInspectionScope;
+  studioBackdrop.visible = shown;
+  studioBackdropUniforms.lo4Cube.value = cube;
+  studioBackdropUniforms.lo4Gain.value = (environment.backdropGain ?? 1) * (environment.cubeGain ?? 1);
+  studioBackdropUniforms.lo4Yaw.value = environment.cubeYaw || 0;
+  const tint = lightColorLook();
+  studioBackdropUniforms.lo4Tint.value.set(1, 1, 1);
+  if (tint) studioBackdropUniforms.lo4Tint.value.copy(lightColorTint(tint.envSide, tint));
+  if (environment.cubeTint) studioBackdropUniforms.lo4Tint.value.multiply(new THREE.Color(...environment.cubeTint));
+  applyStudioRoomBox(shown);
+  applyStudioFloor(shown && Boolean(environment.room), look);
+  const floorScale = environmentMode === 'home_soft' && environment.floorScale ? environment.floorScale : 1;
+  floor.scale.set(floorScale, floorScale, 1);
+  requestRender();
+}
+// 研究用：スタジオ（ゲーム）の値を上書きして作り直す（{exposure, environmentIntensity, shadow, floor:{…}, lights:{…},
+// environment:{…}} の 1 段の重ね。null で表の値に戻す）。撮影の道具が値を詰めるときに使う
+window.__lo4fh6StudioTune = tune => {
+  const base = SCENE_LIGHTING_LOOKS.showroom;
+  studioTunedLook = tune ? {
+    ...base, ...tune,
+    floor: {...base.floor, ...(tune.floor || {})},
+    lights: {...base.lights, ...(tune.lights || {})},
+    environment: {...base.environment, ...(tune.environment || {})},
+  } : null;
+  applyEnvironmentPresentation();
+  applyLightProfile(materialMode);
+  rebuildStudioEnvironment();
+  // 試しの球（白い艶なしの球）：まわりの光の向きごとの明るさを測る（トーンの写しを通さない）
+  scene.getObjectByName('lo4fh6-studio-probe')?.removeFromParent();
+  if (tune?.probe) {
+    const probe = new THREE.Mesh(new THREE.SphereGeometry(0.5, 64, 32),
+      new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 1, metalness: 0, toneMapped: false}));
+    probe.name = 'lo4fh6-studio-probe';
+    probe.position.set(...tune.probe);
+    scene.add(probe);
+  }
+  requestRender();
+  return {sceneLighting, cube: Boolean(gameEnvironmentCube(sceneLightingLook().environment.gameCube)),
+    backdrop: studioBackdrop.visible, mirrorMs: Number(studioMirrorState.lastMs.toFixed(2)),
+    calls: renderer.info.render.calls};
+};
 
 function rebuildStudioEnvironment() {
   if (studioEnvironmentTarget) {
@@ -2031,6 +2292,371 @@ contactShadowCatcher.position.y = 0.0025;
 contactShadowCatcher.renderOrder = 2;
 contactShadowCatcher.visible = false;
 scene.add(contactShadowCatcher);
+
+// ---- スタジオ（ゲーム）の床（2026-12-23） ----
+// ゲームのスタジオの床は暗い艶のある面で、車・ホイール・壁・明かりの帯を鏡のように映す。照明が スタジオ（ゲーム）で
+// 部屋の箱があるときだけ、Viewer の床の材質をこの材質に替える（ほかの照明は今までの床のまま）。
+// 映す物は 2 つ：
+//  (1) 部屋（壁・明かり）：床の点から鏡の向きに進んで部屋の箱に当たる点を、背景と同じ立方体から引く（粗さの分ぼかす）。
+//  (2) 車：床で折り返した視点から場面を描いた画像（Reflector と同じ作り。床の面より下は斜めの近い面で切る）。
+//      描く間は床・接地の影・背景を消し、何も描かなかった所（α 0）は (1) を見せる。重いので設定で入・切できる。
+// 明るさは、見る角度による反射の強さ（Schlick の式。F0 と強さは照明の組の floorMirror）を掛けて床の色に足す。
+// 床の材質の映り込み（PMREM）は (1) と重なるので使わない（envMapIntensity 0）。
+const floorBaseMaterial = floor.material;
+const studioFloorUniforms = {
+  lo4MirrorMap: {value: null},
+  lo4MirrorMatrix: {value: new THREE.Matrix4()},
+  lo4MirrorOn: {value: 0},
+  lo4MirrorLod: {value: 1},
+  lo4RoomLod: {value: 3},
+  lo4FloorF0: {value: 0.04},
+  lo4FloorStrength: {value: 1},
+  lo4Cube: studioBackdropUniforms.lo4Cube,
+  lo4Gain: studioBackdropUniforms.lo4Gain,
+  lo4Yaw: studioBackdropUniforms.lo4Yaw,
+  lo4Tint: studioBackdropUniforms.lo4Tint,
+  lo4RoomMin: studioBackdropUniforms.lo4RoomMin,
+  lo4RoomMax: studioBackdropUniforms.lo4RoomMax,
+  lo4RoomProbe: studioBackdropUniforms.lo4RoomProbe,
+};
+const studioFloorMaterial = new THREE.MeshStandardMaterial({color: 0x140d13, roughness: 0.2, metalness: 0,
+  envMapIntensity: 0});
+trackMaterial(studioFloorMaterial);
+studioFloorMaterial.name = 'lo4fh6-studio-floor';
+studioFloorMaterial.customProgramCacheKey = () => 'lo4fh6-studio-floor';
+studioFloorMaterial.onBeforeCompile = shader => {
+  Object.assign(shader.uniforms, studioFloorUniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', `#include <common>
+uniform mat4 lo4MirrorMatrix;
+varying vec4 vLo4MirrorUv;
+varying vec3 vLo4FloorWorld;`)
+    .replace('#include <project_vertex>', `#include <project_vertex>
+  vec4 lo4FloorWorld = modelMatrix * vec4(transformed, 1.0);
+  vLo4FloorWorld = lo4FloorWorld.xyz;
+  vLo4MirrorUv = lo4MirrorMatrix * lo4FloorWorld;`);
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <common>', `#include <common>
+uniform sampler2D lo4MirrorMap;
+uniform float lo4MirrorOn;
+uniform float lo4MirrorLod;
+uniform float lo4RoomLod;
+uniform float lo4FloorF0;
+uniform float lo4FloorStrength;
+uniform samplerCube lo4Cube;
+uniform float lo4Gain;
+uniform float lo4Yaw;
+uniform vec3 lo4Tint;
+uniform vec4 lo4RoomMin;
+uniform vec4 lo4RoomMax;
+uniform vec3 lo4RoomProbe;
+varying vec4 vLo4MirrorUv;
+varying vec3 vLo4FloorWorld;
+${GAME_CUBE_LOOKUP_GLSL}
+${STUDIO_ROOM_DIRECTION_GLSL}`)
+    .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+  // 部屋の箱の外の床は描かない（壁の向こうへ床が続いて、背景の壁の下を隠さないように）
+  if (any(lessThan(vLo4FloorWorld.xz, lo4RoomMin.xz)) || any(greaterThan(vLo4FloorWorld.xz, lo4RoomMax.xz))) discard;`)
+    .replace('#include <opaque_fragment>', `{
+  vec3 lo4View = normalize(vLo4FloorWorld - cameraPosition);
+  vec3 lo4Mirrored = vec3(lo4View.x, -lo4View.y, lo4View.z);
+  vec3 lo4RoomDir = lo4RoomDirection(vLo4FloorWorld, lo4Mirrored, lo4RoomMin, lo4RoomMax, lo4RoomProbe);
+  vec3 lo4Room = textureLod(lo4Cube, lo4CubeDirection(lo4RoomDir, lo4Yaw), lo4RoomLod).rgb * lo4Gain * lo4Tint;
+  vec4 lo4Car = lo4MirrorOn > 0.5 ? textureLod(lo4MirrorMap, vLo4MirrorUv.xy / vLo4MirrorUv.w, lo4MirrorLod) : vec4(0.0);
+  vec3 lo4Seen = lo4Car.rgb + lo4Room * (1.0 - clamp(lo4Car.a, 0.0, 1.0));
+  float lo4Facing = clamp(-lo4View.y, 0.0, 1.0);
+  float lo4Fresnel = lo4FloorF0 + (1.0 - lo4FloorF0) * pow(1.0 - lo4Facing, 5.0);
+  outgoingLight += lo4Seen * lo4Fresnel * lo4FloorStrength;
+}
+#include <opaque_fragment>`);
+};
+// 床で折り返した視点の画像（描き先に対する大きさの割合は照明の組の floorMirror.scale。ぼかしは縮小の段で行う）
+let studioMirrorScale = 0.5;
+const studioMirrorTarget = new THREE.WebGLRenderTarget(2, 2, {type: THREE.HalfFloatType, generateMipmaps: true,
+  minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true});
+studioMirrorTarget.texture.name = 'lo4fh6-studio-floor-mirror';
+studioFloorUniforms.lo4MirrorMap.value = studioMirrorTarget.texture;
+// 「常に」で視点が動いている間の鏡写しの画像。大きさを切り替えるたびに作り直さないよう、止まっているときの画像と分ける
+const studioMirrorMotionTarget = new THREE.WebGLRenderTarget(2, 2, {type: THREE.HalfFloatType, generateMipmaps: true,
+  minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true});
+studioMirrorMotionTarget.texture.name = 'lo4fh6-studio-floor-mirror-motion';
+// 動いている間の軽くする値（2026-12-24）：
+// - scale：止まっているときの大きさに対する一辺の割合。床のぼかし（lo4MirrorLod）を同じ割合だけ細かい段にして、
+//   止まって描き直したときにぼけ方が変わらないようにする
+// - smallPart・smallInterior：これより小さい部品・内装の部品（囲む球の直径、m）は描かない。エンジンルームの中も描かない
+//   （床からは車体に隠れて見えない）。3960・2872 で、描く部品が約 4 割減る
+const STUDIO_MIRROR_MOTION = Object.freeze({scale: 0.6, smallPart: 0.1, smallInterior: 0.4});
+let studioMirrorLod = 1;
+const studioMirrorCamera = new THREE.PerspectiveCamera();
+const studioMirrorState = {
+  size: new THREE.Vector2(), normal: new THREE.Vector3(0, 1, 0), floorPoint: new THREE.Vector3(),
+  cameraPosition: new THREE.Vector3(), lookAt: new THREE.Vector3(), target: new THREE.Vector3(),
+  rotation: new THREE.Matrix4(), plane: new THREE.Plane(), clip: new THREE.Vector4(), q: new THREE.Vector4(),
+  clearColor: new THREE.Color(), lastMs: 0, warmTimer: 0,
+  // 視点が動いているかを見る控え（前に描いたときの視点の行列・投影・描き先）と、止まった後に描き直す時計
+  lastView: new THREE.Matrix4(), lastProjection: new THREE.Matrix4(), lastTarget: undefined, settleTimer: 0, skipped: 0,
+  // 描いた回数・最後に描いた時刻・止まった判定が成り立った時刻（試しの道具が読む）
+  drawn: 0, lastDrawnAt: 0, stillSince: 0, warming: null, warmMs: 0,
+  // 鏡写しのシェーダーの用意が済んだか・そのときのプログラムの数、動いている間に描いた回数・省いた部品の数
+  ready: false, programs: 0, motionDrawn: 0, motionSkippedParts: 0,
+};
+// 視点が止まってから鏡写しを描くまでの待ち（ミリ秒）
+const STUDIO_MIRROR_SETTLE_MS = 150;
+// 用意が済んだ後にプログラムがこの数より多く増えたら（次の車・ボディキット）、鏡写しのシェーダーを用意し直す
+const STUDIO_MIRROR_NEW_PROGRAMS = 8;
+// 床の鏡写しの選び方（設定 viewer_studio_floor_mirror。既定は still）。URL の floor-mirror は試しの上書き
+const STUDIO_FLOOR_MIRROR_MODES = Object.freeze(['off', 'still', 'always']);
+// 入・切だったときの値（真偽、URL の 1／0）は、入＝止まっているとき・切＝切として読む。選べない値は null
+function studioFloorMirrorModeOf(value) {
+  if (value === true || value === '1') return 'still';
+  if (value === false || value === '0') return 'off';
+  return STUDIO_FLOOR_MIRROR_MODES.includes(value) ? value : null;
+}
+const studioFloorMirrorUrlParam = new URLSearchParams(window.location.search).get('floor-mirror');
+let studioFloorMirrorMode = studioFloorMirrorModeOf(studioFloorMirrorUrlParam) || 'still';
+// 動いている間の鏡写しで描かない部品か（部品ごとに 1 回だけ決める）
+const studioMirrorMinorParts = new WeakMap();
+function studioMirrorMinorPart(mesh) {
+  let minor = studioMirrorMinorParts.get(mesh);
+  if (minor === undefined) {
+    const entry = String(mesh.userData?.lo4fh6_source_entry || mesh.geometry?.userData?.lo4fh6_source_entry || '')
+      .replace(/\\/g, '/').toLowerCase();
+    minor = false;
+    // 子を持つ部品は、消すと子も消えるので省かない
+    if (entry && !mesh.children.length && mesh.geometry) {
+      // 大きさは、描くときの見回しで three.js がもう計算している球の直径で決める（頂点を読み直さない）
+      if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+      const size = 2 * mesh.geometry.boundingSphere.radius * mesh.matrixWorld.getMaxScaleOnAxis();
+      minor = entry.includes('/exterior/engine/') || size < STUDIO_MIRROR_MOTION.smallPart
+        || (entry.includes('/interior/') && size < STUDIO_MIRROR_MOTION.smallInterior);
+    }
+    studioMirrorMinorParts.set(mesh, minor);
+  }
+  return minor;
+}
+// 鏡写しで描かない物（床に貼る物と背景。背景の壁は床の (1) で映す）
+function studioMirrorHiddenObjects() {
+  return [floor, contactShadowCatcher, studioBackdrop, carGroundAo, carLightPool];
+}
+function renderStudioFloorMirror(drawer, viewCamera) {
+  const state = studioMirrorState;
+  studioFloorUniforms.lo4MirrorOn.value = 0;
+  if (studioFloorMirrorMode === 'off' || floor.material !== studioFloorMaterial || vehicleFlipped || !viewCamera?.isPerspectiveCamera) return;
+  const started = performance.now();
+  state.floorPoint.set(0, floor.position.y, 0);
+  state.cameraPosition.setFromMatrixPosition(viewCamera.matrixWorld);
+  if (state.cameraPosition.y <= state.floorPoint.y) return;  // 床の下から見ている
+  // 鏡写しは場面をもう 1 回描くので重い（1 回 約 10〜16 ms。2026-12-23 の測り）。「止まっているとき」では、視点が動いている間
+  // （回す・寄る・自動回転）は描かず、床は部屋だけを映す（60 FPS を保つ）。「常に」では、動いている間は軽くして描く
+  // （STUDIO_MIRROR_MOTION）。どちらも、止まったら少し待って描き直し、車を映す。表示は必要なときだけ描くので、
+  // 止まっている間は重さが増えない（ペイントの差し替え・部品の開け閉めなど、止まったまま描き直すときは毎回描く）。
+  const current = drawer.getRenderTarget();
+  // 動いたかは、前の 1 枚からの視点の動きが見えない程度（STUDIO_MIRROR_STILL）より大きいかで決める。行列の完全な一致で
+  // 決めると、視点の動きが少しずつ減っていく作り（OrbitControls の damping）の小さな残りで、止まった後も 1 枚ごとに
+  // 少しずつ動き続けて止まった判定が成り立たず、待ちの時計で描くたびに動いた扱いになって、床に車が映るまで約 1 分
+  // かかっていた（2026-12-24、3960。待ちのたびに 1 枚描くので、FPS の見張りも約 6 FPS の描画と数えていた）。
+  const moved = studioMirrorViewMoved(state.lastView, viewCamera.matrixWorld)
+    || !state.lastProjection.equals(viewCamera.projectionMatrix) || state.lastTarget !== current;
+  state.lastView.copy(viewCamera.matrixWorld);
+  state.lastProjection.copy(viewCamera.projectionMatrix);
+  state.lastTarget = current;
+  // 「常に」の自動回転は、1 枚の動きが止まった扱いより小さくても（高いリフレッシュレートの画面）動いている扱いにする
+  const always = studioFloorMirrorMode === 'always';
+  const motion = moved || (always && controls.autoRotate);
+  if (motion) {
+    if (!always) state.skipped++;
+    state.stillSince = 0;
+    clearTimeout(state.settleTimer);
+    state.settleTimer = setTimeout(() => {
+      state.settleTimer = 0;
+      if (viewerDisposed) return;
+      // 鏡写しのシェーダーを先に用意してから描く（描き先が画面でないので、トーンの写しの無い別のシェーダーになる）
+      prepareStudioMirrorPrograms(drawer).then(() => {
+        // 待ちの後の 1 枚は、FPS の見張りで続けて描いた間に数えない（止まっていた間を遅い描画と取り違えない）。
+        // 次の 1 枚がもう決まっていれば（描くのが遅くて待ちの時計が先に来た）、続けて描いている間なので数える
+        if (!animationFrameId) renderFpsMonitor.breakContinuity();
+        if (!viewerDisposed) requestRender();
+      });
+    }, STUDIO_MIRROR_SETTLE_MS);
+    if (!always) return;
+  }
+  // シェーダーの用意の途中は描かない（ここで描くと、用意の終わりを待たずにその場で作って止まる）
+  if (state.warming) return;
+  // 用意がまだなら、この 1 枚の外で用意を始め、済んだら描く
+  if (!state.ready || (drawer.info.programs?.length || 0) > state.programs + STUDIO_MIRROR_NEW_PROGRAMS) {
+    state.ready = false;
+    if (!state.warmTimer) state.warmTimer = setTimeout(() => {
+      state.warmTimer = 0;
+      if (!viewerDisposed) void prepareStudioMirrorPrograms(drawer).then(() => { if (!viewerDisposed) requestRender(); });
+    }, 0);
+    return;
+  }
+  if (!motion && !state.stillSince) state.stillSince = performance.now();
+  // 床で折り返した視点（three.js の Reflector と同じ作り）
+  state.rotation.extractRotation(viewCamera.matrixWorld);
+  state.lookAt.set(0, 0, -1).applyMatrix4(state.rotation).add(state.cameraPosition);
+  const view = studioMirrorCamera.position.copy(state.cameraPosition);
+  view.y = 2 * state.floorPoint.y - view.y;
+  state.target.copy(state.lookAt);
+  state.target.y = 2 * state.floorPoint.y - state.target.y;
+  studioMirrorCamera.up.set(0, 1, 0).applyMatrix4(state.rotation);
+  studioMirrorCamera.up.y = -studioMirrorCamera.up.y;
+  studioMirrorCamera.lookAt(state.target);
+  studioMirrorCamera.far = viewCamera.far;
+  studioMirrorCamera.near = viewCamera.near;
+  studioMirrorCamera.updateMatrixWorld();
+  studioMirrorCamera.projectionMatrix.copy(viewCamera.projectionMatrix);
+  studioFloorUniforms.lo4MirrorMatrix.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+    .multiply(studioMirrorCamera.projectionMatrix).multiply(studioMirrorCamera.matrixWorldInverse);
+  // 床の面より下（折り返した世界の床の上）を切る斜めの近い面（Lengyel の方法）
+  state.plane.setFromNormalAndCoplanarPoint(state.normal, state.floorPoint).applyMatrix4(studioMirrorCamera.matrixWorldInverse);
+  state.clip.set(state.plane.normal.x, state.plane.normal.y, state.plane.normal.z, state.plane.constant);
+  const projection = studioMirrorCamera.projectionMatrix.elements;
+  state.q.set((Math.sign(state.clip.x) + projection[8]) / projection[0], (Math.sign(state.clip.y) + projection[9]) / projection[5],
+    -1, (1 + projection[10]) / projection[14]);
+  state.clip.multiplyScalar(2 / state.clip.dot(state.q));
+  projection[2] = state.clip.x;
+  projection[6] = state.clip.y;
+  projection[10] = state.clip.z + 1 - 0.002;
+  projection[14] = state.clip.w;
+  // 今の描き先の大きさに割合を掛けて描く
+  if (current) state.size.set(current.width, current.height);
+  else drawer.getDrawingBufferSize(state.size);
+  const target = motion ? studioMirrorMotionTarget : studioMirrorTarget;
+  const scale = studioMirrorScale * (motion ? STUDIO_MIRROR_MOTION.scale : 1);
+  const width = Math.max(2, Math.round(state.size.x * scale));
+  const height = Math.max(2, Math.round(state.size.y * scale));
+  if (target.width !== width || target.height !== height) target.setSize(width, height);
+  studioFloorUniforms.lo4MirrorMap.value = target.texture;
+  studioFloorUniforms.lo4MirrorLod.value = Math.max(0, studioMirrorLod + (motion ? Math.log2(STUDIO_MIRROR_MOTION.scale) : 0));
+  const hidden = studioMirrorHiddenObjects().filter(object => object.visible);
+  if (motion) {
+    const common = hidden.length;
+    scene.traverseVisible(object => { if (object.isMesh && studioMirrorMinorPart(object)) hidden.push(object); });
+    state.motionSkippedParts = hidden.length - common;
+  }
+  for (const object of hidden) object.visible = false;
+  const background = scene.background;
+  const shadowAutoUpdate = drawer.shadowMap.autoUpdate;
+  const clearAlpha = drawer.getClearAlpha();
+  drawer.getClearColor(state.clearColor);
+  scene.background = null;
+  drawer.shadowMap.autoUpdate = false;
+  drawer.setRenderTarget(target);
+  drawer.setClearColor(0x000000, 0);
+  drawer.clear(true, true, true);
+  // 行列は外の描画で更新済みなので、場面の行列の更新はもう 1 回しない
+  const matrixAutoUpdate = scene.matrixWorldAutoUpdate;
+  scene.matrixWorldAutoUpdate = false;
+  drawer.render(scene, studioMirrorCamera);
+  scene.matrixWorldAutoUpdate = matrixAutoUpdate;
+  drawer.setClearColor(state.clearColor, clearAlpha);
+  drawer.shadowMap.autoUpdate = shadowAutoUpdate;
+  scene.background = background;
+  for (const object of hidden) object.visible = true;
+  drawer.setRenderTarget(current);
+  studioFloorUniforms.lo4MirrorOn.value = 1;
+  state.lastMs = performance.now() - started;
+  state.programs = drawer.info.programs?.length || 0;
+  if (motion) state.motionDrawn++;
+  else state.drawn++;
+  state.lastDrawnAt = performance.now();
+}
+// 鏡写しで使うシェーダーを、描く前に GPU の並列のコンパイル（compileAsync）で用意する。鏡写しは画面でなく描き先の画像へ
+// 描くので、three.js は材質ごとにトーンの写しの無い別のシェーダーを作る。用意せずに描くと、初めての鏡写しの 1 枚で
+// 全部の材質のシェーダーをその場で作り、約 5〜6 秒止まっていた（2026-12-24、3960）。用意が済んだシェーダーは使い回すので、
+// 2 回目からは材質を見回すだけ（数 ms）。ペイントの差し替えで材質が替わったときも、ここで新しい物だけ作る。
+function prepareStudioMirrorPrograms(drawer) {
+  const state = studioMirrorState;
+  if (state.warming) return state.warming;
+  if (typeof drawer.compileAsync !== 'function') return Promise.resolve();
+  const started = performance.now();
+  const previous = drawer.getRenderTarget();
+  const hidden = studioMirrorHiddenObjects().filter(object => object.visible);
+  let compiling;
+  try {
+    for (const object of hidden) object.visible = false;
+    drawer.setRenderTarget(studioMirrorTarget);
+    compiling = drawer.compileAsync(scene, camera);
+  } catch (error) {
+    compiling = Promise.reject(error);
+  } finally {
+    drawer.setRenderTarget(previous);
+    for (const object of hidden) object.visible = true;
+  }
+  state.warming = Promise.resolve(compiling).catch(() => false).then(() => {
+    state.warmMs = performance.now() - started;
+    state.ready = true;
+    state.programs = drawer.info.programs?.length || 0;
+    state.warming = null;
+  });
+  return state.warming;
+}
+// 前の 1 枚の視点（matrixWorld）から動いた量が、1 枚あたり向きの成分 1e-3（約 0.06°）・位置 4 mm を超えたら動いた。
+// これ以下のゆっくりした動き（damping の終わりの方）は止まった扱いにして、1 枚ごとに鏡写しを描く（鏡写しは描く 1 枚の
+// 視点で作るので、ゆっくり動いていてもずれない）。OrbitControls が描き直しを求める（change を出す）のは位置 1 mm より
+// 大きい動きなので、change が止まった後の残りの動きは必ず止まった扱いになる
+const STUDIO_MIRROR_STILL = Object.freeze({rotation: 1e-3, position: 4e-3});
+function studioMirrorViewMoved(previous, next) {
+  const a = previous.elements, b = next.elements;
+  for (const index of [0, 1, 2, 4, 5, 6, 8, 9, 10]) {
+    if (Math.abs(a[index] - b[index]) > STUDIO_MIRROR_STILL.rotation) return true;
+  }
+  for (const index of [12, 13, 14]) {
+    if (Math.abs(a[index] - b[index]) > STUDIO_MIRROR_STILL.position) return true;
+  }
+  return false;
+}
+// 試しの道具が読む床の鏡写しの様子（読むだけ。描き直しを求めない）
+window.__lo4fh6StudioMirrorProbe = () => ({
+  on: studioFloorUniforms.lo4MirrorOn.value > 0.5, drawn: studioMirrorState.drawn, skipped: studioMirrorState.skipped,
+  mode: studioFloorMirrorMode, motionDrawn: studioMirrorState.motionDrawn, motionSkippedParts: studioMirrorState.motionSkippedParts,
+  size: [studioFloorUniforms.lo4MirrorMap.value.image?.width, studioFloorUniforms.lo4MirrorMap.value.image?.height],
+  lastMs: studioMirrorState.lastMs, lastDrawnAt: studioMirrorState.lastDrawnAt, warmMs: studioMirrorState.warmMs, renderRequests,
+  fps: renderHealthLastSample, lowFpsNotice: renderHealthNoticeShown.lowFps,
+});
+floor.onBeforeRender = (drawer, _scene, viewCamera) => {
+  if (floor.material === studioFloorMaterial) renderStudioFloorMirror(drawer, viewCamera);
+};
+// 床に車を映すの選び方を決め、欄に合わせる（欄はスタジオ（ゲーム）のときだけ選べる）
+function applyStudioFloorMirror(mode = studioFloorMirrorMode) {
+  studioFloorMirrorMode = studioFloorMirrorModeOf(mode) || studioFloorMirrorMode;
+  if (studioFloorMirrorSelect) {
+    const studio = environmentChoice() === 'showroom';
+    studioFloorMirrorSelect.value = studioFloorMirrorMode;
+    studioFloorMirrorSelect.disabled = !studio;
+    const label = studioFloorMirrorSelect.closest('label');
+    if (label) {
+      label.dataset.i18nTitle = studio ? 'lighting.studio_floor_mirror_title' : 'lighting.studio_floor_mirror_studio_only';
+      label.title = t(label.dataset.i18nTitle);
+    }
+  }
+  requestRender();
+  return studioFloorMirrorMode;
+}
+function changeStudioFloorMirror() {
+  const mode = applyStudioFloorMirror(studioFloorMirrorSelect.value);
+  saveViewerDisplaySetting('studio_floor_mirror', mode);
+  viewerEvent('studio-floor-mirror', '', {mode, ms: Number(studioMirrorState.lastMs.toFixed(2))});
+}
+// スタジオの床に替える・戻す（applyStudioBackdrop から呼ぶ。look は今の照明の組）
+function applyStudioFloor(on, look) {
+  const wanted = on ? studioFloorMaterial : floorBaseMaterial;
+  if (floor.material !== wanted) floor.material = wanted;
+  applyStudioFloorMirror();
+  if (!on) return;
+  const values = look.floor;
+  const mirror = look.environment.floorMirror || {};
+  studioFloorMaterial.color.setHex(values.color);
+  studioFloorMaterial.roughness = values.roughness;
+  studioFloorMaterial.metalness = values.metalness;
+  studioFloorMaterial.envMapIntensity = 0;
+  studioFloorUniforms.lo4FloorF0.value = mirror.f0 ?? 0.04;
+  studioFloorUniforms.lo4FloorStrength.value = mirror.strength ?? 1;
+  studioMirrorLod = mirror.mirrorLod ?? 1;
+  studioFloorUniforms.lo4RoomLod.value = mirror.roomLod ?? 3;
+  studioMirrorScale = mirror.scale ?? 0.5;
+}
 
 // ---- 車ごとの接地の陰と、灯火の光（2026-11-29） ----
 // 目録の car_lights（Python の car_lights.py）を使う。どちらも床の上に重ねる 1 枚の板で、車の材質・シェーダーは変えない。
@@ -2376,7 +3002,7 @@ function buildGarageRoom() {
     garageRoom.add(wall);
   }
   // 部屋の広さの床（Viewer の床と同じ材質を共有する。円い床より少し下）
-  const garageFloor = new THREE.Mesh(new THREE.PlaneGeometry(GARAGE_ROOM_SIZE[0], GARAGE_ROOM_SIZE[2]), floor.material);
+  const garageFloor = new THREE.Mesh(new THREE.PlaneGeometry(GARAGE_ROOM_SIZE[0], GARAGE_ROOM_SIZE[2]), floorBaseMaterial);
   garageFloor.name = 'lo4fh6-garage-floor';
   garageFloor.rotation.x = -Math.PI / 2;
   garageFloor.position.y = GARAGE_FLOOR_Y - 0.004;
@@ -3432,11 +4058,11 @@ function applyEnvironmentPresentation() {
   // 照明の色（2026-12-09）。背景は壁と同じ色を掛ける。標準では何もしない
   const tint = lightColorLook();
   if (tint) scene.background.multiply(lightColorTint(tint.envSide, tint));
-  floor.material.color.setHex(homeSoft ? look.floor.color : 0x11161a);
-  floor.material.roughness = homeSoft ? look.floor.roughness : 0.86;
-  floor.material.metalness = homeSoft ? look.floor.metalness : 0.05;
-  floor.material.envMapIntensity = homeSoft ? look.floor.envMapIntensity : 1.0;
-  floor.material.needsUpdate = true;
+  floorBaseMaterial.color.setHex(homeSoft ? look.floor.color : 0x11161a);
+  floorBaseMaterial.roughness = homeSoft ? look.floor.roughness : 0.86;
+  floorBaseMaterial.metalness = homeSoft ? look.floor.metalness : 0.05;
+  floorBaseMaterial.envMapIntensity = homeSoft ? look.floor.envMapIntensity : 1.0;
+  floorBaseMaterial.needsUpdate = true;
   if (wheelTireInspectionScope) {
     floor.visible = false;
     contactShadowCatcher.visible = false;
@@ -3447,6 +4073,7 @@ function applyEnvironmentPresentation() {
   applyLiveryColorGrade();
   applyGlassOpacityProfile();
   applyGarageWalls();
+  applyStudioBackdrop();
 }
 
 let model = null;
@@ -4132,6 +4759,15 @@ function basePaintFlakeColors(basePaint) {
 // カメレオン（ColorFlopSwitch）は、地の色とラメの色の両方を同じ重みで GlancingFlopColor へ移す（原本の式）。
 const FACTORY_METAL_SCALE_MIN = 0.25;
 const FACTORY_METAL_SCALE_MAX = 4.0;
+// 工場出荷色の 2 つの層の倍率 s の範囲（2026-12-23）。車体（先頭の項目）は今までどおり見本の色の明るさにそろえる。
+// 先頭でない項目（Stripes・Body_SecondaryColor・Trim1 等）の見本の色は、材質と合わない物が多い：全車の 1921 項目のうち
+// 1464 項目で、見本の色の明るさ÷材質の明るさが 0.8〜1.25 の外（2992 の Stripes の smoke_solid_for は見本 #e3e2e2 で 1.64 倍、
+// 1108 の Stripes の oxford_white_solid_for は見本が黒）。ゲームは UserColorOverride が偽なら見本の色を使わず、材質の値で
+// 描く。そこで先頭でない項目の部品は s を 1 に固定する。2992 のドア・ボンネットの丸が白く明るすぎたのを直した
+// （ゲームの見本：2026-12-23 の利用者の 2 枚。丸は車体と同じように映り込み、ドアの丸はくすんだ色）。
+function factoryMetalScaleRange(manufacturerSlot) {
+  return manufacturerSlot ? [1.0, 1.0] : [FACTORY_METAL_SCALE_MIN, FACTORY_METAL_SCALE_MAX];
+}
 function basePaintFactoryMetalLayer(basePaint = assetRoutingBasePaint()) {
   if (String(basePaint?.shader_family || '').toLowerCase() !== 'car_automotive_paint') return null;
   const params = basePaint?.game_material_parameters || {};
@@ -5520,7 +6156,9 @@ function factoryLiveryStickerRecord(mesh) {
 // この組の部品は、深さを書き覆う割合で抜く（描く組は Bucket の旗、抜き方のしきい値は材質の印＝切り抜きなら alphaTest。
 // 材質の印は組の中での抜き方を決め、組そのもの（透明の順に入るか）は Bucket が決めるので、Bucket を先にする）。
 // 下の面と同じ高さに貼られた記号なので、深さを書くと下の面と取り合うため、手前へ少しずらす。
-// 4（透明）の組の BucketOrder（252〜255・0）は意味が確かめられていないので使わない。
+// 4（透明）の組の BucketOrder（符号付きで −15〜+10）は使わない。全 705 車種の灯のガラスで形の外・内と突き合わせると、小さい方が
+// 外側という読みは、同じ部品の中の値の違う組の約 73%（1983 のうち 1442）で合うだけで、逆の組も残る（2026-12-24）。灯の
+// ガラスの順は形から決める（lampLensLayerOrder）。
 const SOURCE_BUCKET_TRANSPARENT = 4;
 const SOURCE_BUCKET_ALPHA_TO_COVERAGE = 32;
 function sourceBucketAlphaPass(mesh, bodyTrim) {
@@ -5658,7 +6296,9 @@ function stockLiveryTextureForMesh(mesh) {
   const rmao = rmaoFile ? sourceBodyTrimTextures.get(rmaoFile) || null : null;
   const shift = Number(layer.rmao?.roughness_shift);
   return {texture: stockLiveryRepeat(texture), rmao: stockLiveryRepeat(rmao),
-    roughnessShift: Number.isFinite(shift) ? Math.max(-1, Math.min(1, shift)) : 0};
+    roughnessShift: Number.isFinite(shift) ? Math.max(-1, Math.min(1, shift)) : 0,
+    // 透明度で部品を切り抜く層（2026-12-22。材質の AlphaTransparencyBool が真。stock_livery.alpha_cutout_reference）
+    cutout: layer.alpha_cutout === true};
 }
 // 純正の模様を貼った部品の数（機械の確かめ。2026-12-15）：結び付きごとに、塗装の部品の数と模様を貼った数。
 // 画像があるのに 1 つも貼られない車（結び付きの違い・部品の扱いの違い）を撮影の道具で見つける。
@@ -5713,6 +6353,7 @@ function addStockLiveryToMaterial(material, stock) {
     shader.uniforms.lo4StockRmaoMap = {value: rmao || texture};
     shader.uniforms.lo4StockRmaoEnabled = {value: rmao ? 1.0 : 0.0};
     shader.uniforms.lo4StockRoughnessShift = {value: stock.roughnessShift || 0};
+    shader.uniforms.lo4StockCutout = {value: stock.cutout ? 1.0 : 0.0};
     if (shader.uniforms.lo4FactoryEnabled) shader.uniforms.lo4FactoryEnabled.value = 0.0;
     const vertexAnchor = '#include <worldpos_vertex>';
     const fragmentAnchor = 'lo4HasSelectedSlot = lo4SelectedSlot >= 0.0 ? 1.0 : 0.0;';
@@ -5729,9 +6370,13 @@ function addStockLiveryToMaterial(material, stock) {
       uniform sampler2D lo4StockRmaoMap;
       uniform float lo4StockRmaoEnabled;
       uniform float lo4StockRoughnessShift;
+      uniform float lo4StockCutout;
       varying vec2 lo4StockLiveryUv;`).replace(fragmentAnchor, `${fragmentAnchor}
       vec4 lo4StockLivery = texture2D(lo4StockLiveryMap, lo4StockLiveryUv);
-      diffuseColor.rgb = mix(diffuseColor.rgb, lo4StockLivery.rgb, lo4StockLivery.a);`);
+      // 切り抜く層：模様の透明度（A × 別の透明度の画像の R）が 0.5 を下回る画素は描かない（car_automotive_paint の
+      // AlphaTransparencyBool。2026-12-22）。描く画素は模様の色そのもの
+      if (lo4StockCutout > 0.5 && lo4StockLivery.a < 0.5) discard;
+      diffuseColor.rgb = mix(diffuseColor.rgb, lo4StockLivery.rgb, lo4StockCutout > 0.5 ? 1.0 : lo4StockLivery.a);`);
     // 粗さ・金属度は three.js の材質の値を決める段（lights_physical_fragment）の直前で寄せる
     const lightsAnchor = '#include <lights_physical_fragment>';
     material.userData.lo4StockLiveryRmaoApplied = Boolean(rmao) && shader.fragmentShader.includes(lightsAnchor);
@@ -5746,6 +6391,7 @@ function addStockLiveryToMaterial(material, stock) {
     }
   };
   material.customProgramCacheKey = () => `${cacheKey ? cacheKey.call(material) : ''}:stock-livery${rmao ? ':rmao' : ''}`;
+  material.userData.lo4StockLiveryCutout = stock.cutout === true;
   material.userData.lo4StockLivery = true;
   material.needsUpdate = true;
   return material;
@@ -5773,7 +6419,157 @@ function stockPlateDrawOrder(mesh) {
   }
   const matI = Number(mesh.userData?.lo4fh6_original_matI_id ?? mesh.geometry?.userData?.lo4fh6_original_matI_id);
   const rank = Number.isInteger(matI) && matI >= 0 ? Math.min(matI, 99) : 0;
-  mesh.renderOrder = (isGlassSheetSourceMesh(mesh) ? 3 : 1) + 0.5 - rank * 0.001;
+  const base = isGlassSheetSourceMesh(mesh) ? 3 : 1;
+  mesh.renderOrder = base + 0.5 - rank * 0.001;
+  // 板どうしの外・内による並べ直し（stockPlateLayerOrder）で使う組と、形で決まらないときの順
+  mesh.userData.lo4PlateLayerGroup = base;
+  mesh.userData.lo4PlateFallbackOrder = mesh.renderOrder;
+}
+
+// 純正の模様の板どうしの重なりの順を、原本の形で決める（2026-12-22。plate-layers.mjs）。ゲームは板を深さを書いて描き、
+// 上に見せる板を約 1 mm 外へずらしてある（4354 XJ-S の「SPLIT SECOND」は紫の模様の 1 mm 外）。ページは深さを書かずに描く
+// ので、外の板を後に描く。並べ直した板は、組の中の今までと同じ幅（base + 0.401〜0.5）に順に置く。
+// 場所によって外・内が入れ替わる板の組（4147 の前のバンパーの帯等）は、三角形ごとに分けた欠片（plate-layers.mjs の
+// splitPlate）にし、元の板は最初の欠片の三角形だけを描き、ほかの欠片は元の板の子（形の属性は共有、三角形の並びだけ別）にして
+// 欠片ごとに順を付ける。子は表示・非表示・開け閉めを元の板に従う。やり直すときは子を外し、元の形に戻してから求める。
+function stockPlateRestoreSplits(root) {
+  const removed = [];
+  root.traverse(child => {
+    if (child.userData?.lo4PlateSplitPart) removed.push(child);
+    else if (child.isMesh && child.userData?.lo4PlateSplitOriginal) {
+      if (child.geometry !== child.userData.lo4PlateSplitOriginal) child.geometry?.dispose();
+      child.geometry = child.userData.lo4PlateSplitOriginal;
+      delete child.userData.lo4PlateSplitOriginal;
+    }
+  });
+  for (const child of removed) {
+    child.parent?.remove(child);
+    child.geometry?.dispose();
+  }
+}
+function stockPlateSplitGeometry(source, indices) {
+  const geometry = new THREE.BufferGeometry();
+  for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.userData = {...source.userData};
+  if (source.boundingBox) geometry.boundingBox = source.boundingBox.clone();
+  if (source.boundingSphere) geometry.boundingSphere = source.boundingSphere.clone();
+  return geometry;
+}
+// ランプの同じ部品のファイルの中のレンズを、形の内側から順に描くようにする（2026-12-24。lamp-lens-layers.mjs）。
+// lenses はレンズの材質を付けたばかりのメッシュ（描く順は部品ごとの基準の値）。
+function lampLensLayerOrder(root, lenses) {
+  const items = [];
+  const byEntry = new Map();
+  for (const mesh of lenses) {
+    const entry = String(mesh.userData?.lo4fh6_source_entry || mesh.userData?.lo4_source_entry || '');
+    if (!entry || !mesh.geometry?.getAttribute('position')) continue;
+    if (!byEntry.has(entry)) byEntry.set(entry, []);
+    byEntry.get(entry).push(mesh);
+  }
+  root.updateMatrixWorld(true);
+  const toCar = root.matrixWorld.clone().invert();
+  const matrix = new THREE.Matrix4();
+  const v = new THREE.Vector3();
+  for (const [group, meshes] of byEntry) {
+    if (meshes.length < 2) continue;
+    for (const mesh of meshes) {
+      const position = mesh.geometry.getAttribute('position');
+      const positions = new Float32Array(position.count * 3);
+      matrix.multiplyMatrices(toCar, mesh.matrixWorld);
+      for (let i = 0; i < position.count; i += 1) {
+        v.fromBufferAttribute(position, i).applyMatrix4(matrix).toArray(positions, i * 3);
+      }
+      items.push({key: mesh.uuid, group, mesh, positions, indices: mesh.geometry.index?.array ?? null});
+    }
+  }
+  const {layers, relations} = orderLampLenses(items);
+  for (const item of items) {
+    const layer = Math.min(layers.get(item.key) ?? 0, LAMP_LENS_LAYER_MAX);
+    if (layer) item.mesh.renderOrder -= layer * LAMP_LENS_LAYER_STEP;
+  }
+  // 確かめの口：比べたレンズの数・決めた組の数・下げたレンズ（撮影の道具が読む）
+  window.__lo4fh6LampLensLayers = {lenses: items.length, relations: relations.length,
+    moved: items.filter(item => layers.get(item.key) > 0).map(item => ({name: String(item.mesh.name || ''),
+      entry: item.group, order: item.mesh.renderOrder}))};
+}
+
+function stockPlateLayerOrder(root) {
+  stockPlateRestoreSplits(root);
+  const plates = [];
+  root.updateMatrixWorld(true);
+  root.traverse(child => {
+    if (!child.isMesh || !child.userData?.lo4fh6_factory_livery_sticker_shown || !child.visible) return;
+    if (!Number.isFinite(child.userData.lo4PlateFallbackOrder)) return;
+    const position = child.geometry?.getAttribute('position');
+    const normal = child.geometry?.getAttribute('normal');
+    if (!position || !normal || normal.count !== position.count) return;
+    const positions = new Float32Array(position.count * 3);
+    const normals = new Float32Array(position.count * 3);
+    const v = new THREE.Vector3();
+    const normalMatrix = new THREE.Matrix3().getNormalMatrix(child.matrixWorld);
+    for (let i = 0; i < position.count; i += 1) {
+      v.fromBufferAttribute(position, i).applyMatrix4(child.matrixWorld);
+      positions[i * 3] = v.x; positions[i * 3 + 1] = v.y; positions[i * 3 + 2] = v.z;
+      v.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
+      normals[i * 3] = v.x; normals[i * 3 + 1] = v.y; normals[i * 3 + 2] = v.z;
+    }
+    // 三角形の並び（分けるときに使う）。グループ（geometry.groups）を持つ形・並びの無い形は分けない
+    const index = child.geometry.index;
+    const indices = index && !child.geometry.groups?.length ? Uint32Array.from(index.array) : null;
+    // 比べるのは同じ板のファイル（ModelBin）の板どうしだけ。別のファイル（車体とドア等）の板は別のパネルにあり、
+    // 境目の頂点が近いだけで外・内の票がぶれる
+    const entry = String(child.userData?.lo4fh6_source_entry || child.userData?.lo4_source_entry || child.uuid);
+    plates.push({key: child.uuid, mesh: child, base: child.userData.lo4PlateLayerGroup,
+      group: `${child.userData.lo4PlateLayerGroup}|${entry}`,
+      fallbackOrder: child.userData.lo4PlateFallbackOrder, positions, normals, ...(indices ? {indices} : {})});
+  });
+  const result = plates.length > 1 ? orderStockPlates(plates)
+    : {orders: new Map(), relations: [], changed: 0, splits: new Map()};
+  const place = (mesh, found, base) => {
+    mesh.renderOrder = base + 0.401 + found.index * (0.099 / Math.max(found.count - 1, 1));
+  };
+  const names = new Map(plates.map(plate => [plate.key, String(plate.mesh.name || '')]));
+  const splitRows = [];
+  for (const plate of plates) {
+    const parts = result.splits.get(plate.key);
+    if (parts?.length > 1) {
+      const original = plate.mesh.geometry;
+      plate.mesh.userData.lo4PlateSplitOriginal = original;
+      parts.forEach((part, i) => {
+        const found = result.orders.get(part.key);
+        names.set(part.key, `${names.get(plate.key)}${part.key.slice(plate.key.length)}`);
+        if (i === 0) {
+          plate.mesh.geometry = stockPlateSplitGeometry(original, part.indices);
+          if (found) place(plate.mesh, found, plate.base);
+          return;
+        }
+        const piece = new THREE.Mesh(stockPlateSplitGeometry(original, part.indices), plate.mesh.material);
+        piece.name = names.get(part.key);
+        piece.castShadow = false;
+        piece.receiveShadow = plate.mesh.receiveShadow;
+        piece.userData = {lo4PlateSplitPart: true};
+        piece.renderOrder = plate.mesh.renderOrder;
+        if (found) place(piece, found, plate.base);
+        plate.mesh.add(piece);
+      });
+      splitRows.push({name: names.get(plate.key), parts: parts.length,
+        triangles: parts.map(part => part.indices.length / 3)});
+      continue;
+    }
+    const found = result.orders.get(plate.key);
+    if (found) place(plate.mesh, found, plate.base);
+  }
+  // 確かめの口：板の数・形で決めた組・並べ直した板・分けた板（撮影の道具が読む）
+  window.__lo4fh6StockPlateLayers = {
+    plates: plates.length,
+    changed: result.changed,
+    reordered: result.orders.size,
+    splits: splitRows,
+    relations: result.relations.map(row => ({a: names.get(row.a), b: names.get(row.b), relation: row.relation,
+      aOver: row.aOver, bOver: row.bOver, ...(row.mixed ? {mixed: true} : {})})),
+    orders: [...result.orders.keys()].map(key => ({name: names.get(key), index: result.orders.get(key).index})),
+  };
 }
 // 窓の板のファイル（glassFLivery_a.modelbin 等）の部品か。結び付きは車によって Stripes・Stripes2 等と違う
 // （3441 Tacoma は Stripes2）ので、ファイルの名前で見る。同じファイルの黒いガラスの帯（blackGlass）より後に描く。
@@ -5788,10 +6584,58 @@ function isGlassSheetSourceMesh(mesh) {
 function factoryLiveryStickerShown(mesh) {
   const proof = renderContract?.factory_livery_stickers;
   if (proof?.schema !== 'lo4fh6.factory-livery-sticker.v1' || proof.visible !== true) return false;
-  if (!factoryLiveryStickerRecord(mesh)?.texture?.file) return false;
+  const record = factoryLiveryStickerRecord(mesh);
+  if (!record?.texture?.file && !factoryLiveryStickerColorHex(record)) return false;
   const binding = String(mesh?.userData?.lo4fh6_material_binding_hash || mesh?.userData?.lo4_material_binding_hash || '')
     .toUpperCase();
+  // 選んだ工場出荷色の項目の材質が NoDraw（シェーダー car_nodraw）の塗る場所の板は描かない（2026-12-22。4147 の
+  // Stripes は色 0 だけ livery_sticker で、色 1〜4 は NoDraw。ゲームでは帯が色 0 にしか出ない）
+  const nodraw = proof.nodraw_slot_bindings;
+  if (Array.isArray(nodraw) && nodraw.includes(binding)) return false;
   return Array.isArray(proof.selected_bindings) && proof.selected_bindings.includes(binding);
+}
+
+// 純正の模様の板の艶（2026-12-22）。記録の factory_livery_surface（Python の _factory_livery_surface が car_livery の
+// シェーダーの式で求めた粗さ・金属度）があれば、その値で上塗りの層は付けない（car_livery に上塗りの引数は無い）。
+// 無い記録（古いキャッシュ・光り方の画像が読めない板）は、今までの近似（粗さ 0.3・上塗り 1・上塗りの粗さ 0.08）。
+function factoryLiveryPlateSurface(record) {
+  const surface = record?.factory_livery_surface;
+  const roughness = Number(surface?.roughness);
+  const metalness = Number(surface?.metalness);
+  if (!Number.isFinite(roughness) || !Number.isFinite(metalness)) {
+    return {key: 'approx', options: {roughness: 0.3, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.08}};
+  }
+  const r = Math.max(0, Math.min(1, roughness));
+  const m = Math.max(0, Math.min(1, metalness));
+  return {key: `${r.toFixed(3)}:${m.toFixed(3)}`, options: {roughness: r, metalness: m, clearcoat: 0.0}};
+}
+
+// 板が結び付く塗る場所の項目の材質が純正の模様の層（stock_livery の layers）なら、その層で描く見た目
+// （{file, texture, cutout, key, options}）。層に当たらなければ null（板の材質で描く。2026-12-23）。
+// 層の材質は car_automotive_paint で、ClearCoatOnLiveryBool（既定は真）により模様の上にも上塗りが付く。上塗りの粗さは
+// シェーダーの既定の 0（carpaint_livery は上書きしない）。地の粗さは板の記録の値（同じ既定の光り方の画像と
+// Roughness_Shift −0.85 の式。無ければ 0.15）。金属度は 0。
+function plateLayerLook(mesh, record) {
+  const layer = stockLiveryTextureForMesh(mesh);
+  if (!layer?.texture) return null;
+  const binding = String(mesh?.userData?.lo4fh6_material_binding_hash || mesh?.userData?.lo4_material_binding_hash
+    || mesh?.geometry?.userData?.lo4fh6_material_binding_hash || '').toUpperCase();
+  const source = stockLiveryLayers().find(item => item.bindings.includes(binding));
+  const file = String(source?.texture?.file || '');
+  if (!file) return null;
+  const surface = Number(record?.factory_livery_surface?.roughness);
+  const roughness = Number.isFinite(surface) ? Math.max(0, Math.min(1, surface)) : 0.15;
+  return {file, texture: layer.texture, cutout: layer.cutout === true,
+    key: `layer:${layer.cutout === true ? 'cut' : 'blend'}:${roughness.toFixed(3)}`,
+    options: {roughness, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.0}};
+}
+
+// 画像の割当が無く、MatI の値で一色に塗る板（記録の method が factory-livery-sticker-color）の色（#rrggbbaa、sRGB）。
+// 原本の car_livery は BaseColorTextureSwitchBool が偽なら BaseColorColorParam の色だけで塗る（2026-12-22。4147 の三色の帯）
+function factoryLiveryStickerColorHex(record) {
+  if (record?.method !== 'factory-livery-sticker-color') return '';
+  const hex = String(record.rgba_hex || '');
+  return /^#[0-9a-f]{8}$/i.test(hex) ? hex : '';
 }
 
 // 板のファイル（*livery*.modelbin）の名前だけで板と分かった部品（材質名に livery・sticker を含まない）で、選ばれた
@@ -6137,10 +6981,13 @@ function sourceBodyTrimColor(mesh, profile, litLampBoxes = null) {
     const glow = lampLensGlow(mesh, tint, litLampBoxes);
     // レンズの溝（原本の BackNormal_Texture。2026-11-23）
     const normal = lampTextureInfo(mesh, record.normal_texture);
-    return {hex: `lamp-lens:${tint}:${coverage.toFixed(3)}`
+    // 内側の溝の面も映すのは car_glass_detailed だけ（原本の car_glass は外側の面の 1 層。2026-12-24）
+    const back = record.shader_family === 'car_glass_detailed';
+    const inner = !LAMP_OUTER_GLASS_ENTRY.test(base);
+    return {hex: `lamp-lens:${tint}:${coverage.toFixed(3)}${back ? ':2' : ''}`
       + (emission ? `:e${emission.hex}:${emission.intensity}` : '') + (glow ? `:g${glow.hex}:${glow.intensity}` : '')
       + (normal ? `:n${normal.key}:${normal.intensity}` : ''),
-      lens: {tint, coverage, emission, glow, normal}};
+      lens: {tint, coverage, emission, glow, normal, back, inner}};
   }
   // ミラーの鏡（データの側が surface = mirror にした材質）。景色を映す金属で描く（色を解けず灰色だった）。
   if (record.surface === 'mirror') {
@@ -6336,9 +7183,11 @@ function scaleColorNumber(color, factor) {
 // - lensGlow：色付きのレンズの奥の灯が点いているときの、レンズの光り（レンズの色で）。レンズは奥の色にレンズの色を
 //   掛けるので、奥がどれだけ明るくてもレンズの色の明るさまでしか出ない（赤なら 6 割）。原本では強い発光（尾灯 64 等）が
 //   レンズを通っても赤く飽和して見える（3960 の Xbox の画像で 253,1,0）。
-// - lensRoughness・lensReflection：レンズの表面の滑らかさと、映り込み（鏡面）の強さの倍率。寝たレンズ（Car 3227 の
-//   488 の前照灯）を前から見ると、浅い角度の映り込み（フレネル）が明るい景色の天井を映して白くなり、奥が見えなく
-//   なった（倍率 1.0）ので 0.4 にした。
+// - lensRoughness：レンズの表面の滑らかさ。映り込みは原本のガラスのシェーダーと同じ 2 層（installLampLensFilter）。
+//   以前は映り込みの全体を 0.4 倍にし、外側の面にも溝の法線を当てていたので、部屋が映らなかった（2026-12-24、Car 368）。
+// - lensBackdrop：レンズの奥の明るさの見積もり（画面の値 0〜1）。合成は画面の色（sRGB の値）で足すので、奥が明るい所
+//   では映り込みが実際より強く足されていた（Car 3227 の 488 の寝た前照灯が白くなった原因）。奥がこの明るさのときに、
+//   線形の光で足した結果と同じになる分だけを足す。
 // - innerReflectance：灯の中の金属（めっき・反射板・梨地の発光部）の色の倍率。灯の中は殻とレンズに囲まれて景色の光が
 //   届きにくいので、金属の色（＝映り込みの強さ）を下げる。下げないと灯の中が車体より明るく白く見えた（3960 の
 //   フォグの奥：Xbox 平均 100・下げない形 145）。Three.js r185 では景色を場面から受け取る材質の envMapIntensity は
@@ -6364,7 +7213,7 @@ const LAMP_LOOK = Object.freeze({
   projectorReach: 0.03,
   lensGlow: 0.2,
   lensRoughness: 0.03,
-  lensReflection: 0.4,
+  lensBackdrop: 0.5,
   innerReflectance: 0.6,
   litInnerReflectance: new Map([[13, 0.25], [71, 0.25], [15, 0.25], [70, 0.25]]),
   lensNormalScale: 0.5,
@@ -6479,6 +7328,16 @@ function lampGlassFolders(proof) {
 const LAMP_PART_ENTRY = /taillight|taillamp|chmsl|headlight|headlamp|foglight|sidemarker|indicator|turnsignal/;
 // glass?HL＝ヘッドランプ、glass?TL＝テールランプ、glass?FL＝フォグランプ（NIS_SilviaKs_94 の glassLFL_a 等）。
 const LAMP_GLASS_ENTRY = /taillight|taillamp|chmsl|headlight|headlamp|foglight|sidemarker|indicator|turnsignal|^lightbar_|glass[lrc]?(?:hl|tl|fl)[_.]/;
+
+// 灯のいちばん外側のガラスの ModelBin（glassRTL・glassLHL・glassBumperFSideMarkers 等。灯の中のレンズ・電球のガラスは
+// taillightR・headlightRBulbs 等の中にある）。原点が同じ部品どうしは奥行きの順に並ばないので、中のガラスを外側より先に
+// 描く（2026-12-24。Car 368 の右の尾灯は中のレンズが後から描かれ、映り込みに外側の赤が掛からず、白い横線・網目に見えた）
+const LAMP_OUTER_GLASS_ENTRY = /^glass/;
+const LAMP_INNER_LENS_RENDER_ORDER = -0.5;
+// 同じ部品（ModelBin）の中でも、内側のレンズを外側より先に描く（lamp-lens-layers.mjs）。外側から 1 層入るごとに下げる幅と、
+// 層の上限（中の部品 −0.5 と外側のガラス 0 の間に収める）
+const LAMP_LENS_LAYER_STEP = 0.05;
+const LAMP_LENS_LAYER_MAX = 8;
 
 // 点いている灯の発光部の、車の中の箱の一覧（組を作る前に 1 回）。色付きのレンズを光らせるかを決めるのに使う。
 function litLampBoxesFor(root) {
@@ -6663,7 +7522,9 @@ function saveSceneLighting(name) {
 }
 // 保存する照明の名前（ゲーム風＝standard・Xbox風＝xbox・スタジオ風＝studio）と、選択肢の値の対応（2026-11-28 に
 // スタジオ風を足した。以前はスタジオ風を選んでも保存されず、次に開くとゲーム風に戻っていた）。研究・診断用の照明は保存しない。
-const SAVED_LIGHTING_CHOICES = Object.freeze({standard: 'home_soft', xbox: 'xbox', studio: 'studio', garage: 'garage'});
+// 2026-12-23 にスタジオ（ゲーム）＝showroom を足した
+const SAVED_LIGHTING_CHOICES = Object.freeze({standard: 'home_soft', xbox: 'xbox', studio: 'studio', garage: 'garage',
+  showroom: 'showroom'});
 function savedLightingName(choice) {
   return Object.keys(SAVED_LIGHTING_CHOICES).find(name => SAVED_LIGHTING_CHOICES[name] === choice) || null;
 }
@@ -6764,6 +7625,10 @@ function applyViewerDisplayPreferences(preferences) {
   // 照明の色（2026-12-09）。URL の light-color（試しの上書き）があるときは、保存した値を使わない
   if (LIGHT_COLOR_NAMES.includes(prefs.light_color) && lightColorUrlParam === null) applyLightColor(prefs.light_color);
   // ガレージの壁を表示（2026-12-07）。URL の garage-walls（試しの上書き）があるときは、保存した値を使わない
+  // 床に車を映す（2026-12-23）。URL の floor-mirror（試しの上書き）があるときは、保存した値を使わない
+  if (studioFloorMirrorModeOf(prefs.studio_floor_mirror) && studioFloorMirrorUrlParam === null) {
+    applyStudioFloorMirror(prefs.studio_floor_mirror);
+  }
   if (typeof prefs.garage_walls === 'boolean' && garageWallsUrlParam === null && prefs.garage_walls !== garageWallsOn) {
     garageWallsOn = prefs.garage_walls;
     applyGarageWalls();
@@ -6779,6 +7644,8 @@ function applyViewerDisplayPreferences(preferences) {
 function lampLensMaterialOptions(lens) {
   const emission = lens.glow || lens.emission;
   return {color: lens.tint, roughness: LAMP_LOOK.lensRoughness, metalness: 0.0, transparent: true,
+    // 外側の滑らかな面（three.js の上塗り。法線の画像を当てない・F0 0.04）
+    clearcoat: 1.0, clearcoatRoughness: LAMP_LOOK.lensRoughness,
     opacity: lens.coverage, depthWrite: false,
     ...(emission ? {emissive: emission.hex, emissiveIntensity: emission.intensity} : {}),
     ...(lens.normal ? {normalMap: lampTextureView(lens.normal),
@@ -6790,6 +7657,36 @@ function lampLensMaterialOptions(lens) {
 // 合成：結果＝出す色 × 1 ＋ 奥 × 定数色（レンズの色 ×（1 − 覆う割合））。定数色は描画先の色の形で変える
 // （画面は sRGB に写した後の色、線形の描画先は線形の色）。普通の半透明で描くと、映り込みも不透明度で薄くなり、
 // 不透明度の小さい原本のレンズ（0.0005〜0.15）は映り込みが見えなかった。シェーダーは 1 種類だけ足す。
+// 映り込み（2026-12-24）：原本のガラスのシェーダーは 2 層で映す。
+//   外側の面：形の法線（溝を当てない）で映し、反射の強さは F0 0.04 のフレネル。強さの倍率は無い
+//   内側の面（car_glass_detailed だけ）：溝の法線（BackNormal）で映し、(1 − 外側の反射) × ガラスの色 を掛ける
+//   奥：ガラスの色 ×（1 − 外側の反射）×（1 − 内側の反射）
+// 外側は three.js の上塗り（clearcoat）、内側は元の面で描く。奥に掛ける反射の分は、合成の定数色では画素ごとに変えられない
+// ので、奥の明るさの見積もり（LAMP_LOOK.lensBackdrop）から足す量を減らす形で入れる。
+const LAMP_LENS_LAYERS_GLSL = `
+  // ランプのレンズ：外側の面と内側の溝の面の映り込み（奥の色は合成で掛ける）
+  vec3 lo4LensOuter = 1.0 - Fcc;
+  vec3 lo4LensInner = 1.0 - lo4LensBack * F_Schlick( vec3( 0.04 ), 1.0, saturate( dot( normal, geometryViewDir ) ) );
+  vec3 lo4LensSpecular = clearcoatSpecularDirect + clearcoatSpecularIndirect
+    + lo4LensOuter * lo4LensTint * totalSpecular * lo4LensBack;
+  gl_FragColor = vec4( totalDiffuse * diffuseColor.a + totalEmissiveRadiance, 1.0 );
+#ifndef TONE_MAPPING
+  gl_FragColor.rgb += lo4LensSpecular;
+#endif
+`;
+const LAMP_LENS_OUTPUT_GLSL = `#include <colorspace_fragment>
+#ifdef TONE_MAPPING
+  // 画面の色で足すので、奥の見積もりに線形の光で足した結果との差だけを足す
+  vec3 lo4LensSeen = lo4LensBehind * lo4LensOuter * lo4LensInner + toneMapping( lo4LensSpecular );
+  gl_FragColor.rgb += max( sRGBTransferOETF( vec4( lo4LensSeen, 1.0 ) ).rgb
+    - sRGBTransferOETF( vec4( vec3( lo4LensBehind ), 1.0 ) ).rgb, vec3( 0.0 ) );
+#endif
+`;
+// レンズの奥の明るさの見積もり（線形）。display＝奥に掛けるレンズの色（画面の sRGB の値）
+function lampLensBehind(display) {
+  const seen = display.clone().multiplyScalar(LAMP_LOOK.lensBackdrop).convertSRGBToLinear();
+  return 0.2126 * seen.r + 0.7152 * seen.g + 0.0722 * seen.b;
+}
 function installLampLensFilter(material, lens) {
   const linear = new THREE.Color(lens.tint).multiplyScalar(1 - lens.coverage);
   const display = linear.clone().convertLinearToSRGB();
@@ -6808,14 +7705,16 @@ function installLampLensFilter(material, lens) {
     material.blendColor.copy(linearOutput ? linear : display);
   };
   material.onBeforeCompile = shader => {
-    shader.uniforms.lo4LensReflection = {value: LAMP_LOOK.lensReflection};
-    shader.fragmentShader = 'uniform float lo4LensReflection;\n' + shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      '// ランプのレンズ：映り込みと、覆う割合の分の色と発光だけを出す（奥の色は合成で掛ける）\n'
-      + 'gl_FragColor = vec4( totalSpecular * lo4LensReflection + totalDiffuse * diffuseColor.a'
-      + ' + totalEmissiveRadiance, 1.0 );');
+    shader.uniforms.lo4LensTint = {value: new THREE.Color(lens.tint)};
+    shader.uniforms.lo4LensBack = {value: lens.back ? 1 : 0};
+    // 奥の見積もりの線形の明るさ（レンズの色を掛けた後）。色ごとに引くと、奥が見積もりより暗い灯（消えた尾灯）で
+    // 映り込みが赤の補色（青緑）に寄ったので、明るさ 1 つにして映り込みの色を保つ
+    shader.uniforms.lo4LensBehind = {value: lampLensBehind(display)};
+    shader.fragmentShader = 'uniform vec3 lo4LensTint;\nuniform float lo4LensBack;\nuniform float lo4LensBehind;\n'
+      + shader.fragmentShader.replace('#include <opaque_fragment>', LAMP_LENS_LAYERS_GLSL)
+        .replace('#include <colorspace_fragment>', LAMP_LENS_OUTPUT_GLSL);
   };
-  material.customProgramCacheKey = () => 'lo4-lamp-lens-filter-v1';
+  material.customProgramCacheKey = () => 'lo4-lamp-lens-filter-v2';
   material.userData.lo4LampLens = {tint: lens.tint, coverage: lens.coverage};
 }
 
@@ -9802,6 +10701,11 @@ const TOW_HOOK_PAINT_BINDING = '471A5FA481625396';
 const WINDSHIELD_GLASS_SIDES = 64;
 // 窓の色を足す強さ（線形の色に掛ける）。黒の記録は足す色が 0 なので、今までの見た目のまま。
 const WINDOW_TINT_COLOR_GAIN = 0.30;
+// 窓のガラスの上塗りの強さ（2026-12-23）。原本の窓のシェーダー（car_window の CarLightScenario の PSO を dxc で読んだ）は、
+// 映り込みを F0＝0.04 の 1 層（環境の重み F0×A＋B、解析の DFG）で足すだけで、上塗りの引数も 2 つ目の層も無い
+// （引数は GlassColor・PlayerColorSwitch・雨の筋などだけ）。今までは地の層（F0 0.04）に上塗り 0.72 を重ねて映り込みが
+// 約 1.7 倍あり、明るい部屋を映す照明（Xbox風）で横の窓が灰色に見えていた（見本はどの照明でもほぼ黒）。
+const WINDOW_GLASS_CLEARCOAT = 0.0;
 
 // 結び付けの値の塗る場所の、ペイントの記録の色（'#rrggbb'）。記録が無い・既定・メーカー指定色なら null。
 function paintRecordColorForBinding(binding) {
@@ -10068,7 +10972,10 @@ function sectionAwarePbrMaterial(
   uniforms.lo4FactoryFlakeColor = { value: factoryLayer ? factoryLayer.flakeColor : new THREE.Color(0, 0, 0) };
   uniforms.lo4FactoryCoverage = { value: factoryLayer ? factoryLayer.coverage : 0.0 };
   uniforms.lo4FactoryFlakeRoughness = { value: factoryLayer ? factoryLayer.roughness : 0.4 };
-  uniforms.lo4FactoryScaleRange = { value: new THREE.Vector2(FACTORY_METAL_SCALE_MIN, FACTORY_METAL_SCALE_MAX) };
+  // 倍率の範囲。メーカー指定色の項目の材質の部品（Stripes・Body_SecondaryColor 等、partPaint.manufacturer_slot）は
+  // 1 に固定し、材質の PaintColor・FlakeColor をそのまま使う（factoryMetalScaleRange の説明）。
+  const factoryScaleRange = factoryMetalScaleRange(Boolean(partPaint?.manufacturer_slot));
+  uniforms.lo4FactoryScaleRange = { value: new THREE.Vector2(factoryScaleRange[0], factoryScaleRange[1]) };
   uniforms.lo4FlopEnabled = { value: flopLayer ? 1.0 : 0.0 };
   uniforms.lo4MetalAmbientFloor = { value: METAL_AMBIENT_FLOOR };
   uniforms.lo4FlopColor = { value: flopLayer ? flopLayer.color : new THREE.Color(0, 0, 0) };
@@ -10156,7 +11063,8 @@ function sectionAwarePbrMaterial(
   // 資源の割り当ての車体（ガラスでない）は、上塗りの無い仕上げでも three.js へは 0 より大きい値を渡し、シェーダーの中で
   // lo4ClearcoatEnabled（0 か 1）を掛けて強さを 0 にする。強さ 0 の上塗りの計算は「上塗り無し」と同じ値になる
   // （outgoingLight × (1 − 0 × Fcc) + 上塗りの映り込み × 0）。仕上げの違う新しいペイントのたびに作り直していた。
-  const intendedClearcoat = isGlass ? 0.72 : (assetRouting ? assetClearcoat : 1.0);
+  // 窓のガラスは上塗りの層を持たない（2026-12-23。WINDOW_GLASS_CLEARCOAT の説明）。
+  const intendedClearcoat = isGlass ? WINDOW_GLASS_CLEARCOAT : (assetRouting ? assetClearcoat : 1.0);
   const unifiedClearcoat = physical && assetRouting && !isGlass;
   uniforms.lo4ClearcoatEnabled = { value: unifiedClearcoat && !(intendedClearcoat > 0) ? 0.0 : 1.0 };
   // 細かい凹凸の有無でシェーダーを分けない（2026-11-20）。three.js は normalMap の有無で別のシェーダーにするので、
@@ -12249,6 +13157,7 @@ ${shader.fragmentShader.replace(chunk,
     return materialCache.get(key);
   };
   const liveryOverlayTargets = [];
+  const lampLenses = [];
 
   let paintCount = 0;
   const sourceNeutralRoleCounts = {};
@@ -12475,32 +13384,57 @@ ${shader.fragmentShader.replace(chunk,
       // 純正の模様の板：模様の画像（色と透明度）を車体の上に重ねる。板は車体とほぼ同じ面なので、手前へずらして描き、
       // 影は落とさない。艶は塗装に合わせる（原本の材質は Roughness_Shift で艶を上げている）。
       const record = factoryLiveryStickerRecord(child);
-      const texture = record?.texture?.file ? sourceBodyTrimTextures.get(record.texture.file) : null;
+      const plateColor = factoryLiveryStickerColorHex(record);
+      const plateSurface = factoryLiveryPlateSurface(record);
+      if (plateColor && !record?.texture?.file) {
+        // 一色に塗る板（2026-12-22。4147 の三色の帯）：画像の板と同じく、深さを書かず描く順で重ね、手前へずらす
+        const key = `factory-livery-color:${plateColor}:${plateSurface.key}`;
+        if (!neutralMaterials.has(key)) {
+          neutralMaterials.set(key, trackMaterial(new THREE.MeshPhysicalMaterial({
+            color: Number.parseInt(plateColor.slice(1, 7), 16),
+            transparent: true,
+            depthWrite: false,
+            ...plateSurface.options,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
+          })));
+        }
+        child.material = neutralMaterials.get(key);
+        stockPlateDrawOrder(child);
+        child.castShadow = false;
+        return;
+      }
+      // 板が結び付く塗る場所の項目の材質が、純正の模様の層（car_automotive_paint の BaseLivery）の板（2026-12-23）。
+      // ゲームは塗る場所の項目の材質で板を描く（2992 の丸・4147 の NoDraw と同じ決まり）ので、板の材質（car_livery）
+      // でなく層の材質で描く：層の画像（切り抜く層は Alpha_Texture の R を A に掛けた物）を 0.5 で切り抜き、上塗りを付ける
+      // （ClearCoatOnLiveryBool が真。4090 Lancer の翼の板 UniqueLivery_template は Stripes2 の carpaint_livery）。
+      const layerPlate = plateLayerLook(child, record);
+      const texture = layerPlate?.texture || (record?.texture?.file ? sourceBodyTrimTextures.get(record.texture.file) : null);
       if (!texture) {
         child.visible = false;
         return;
       }
-      const channel = Number(record.texture.uv_channel) === 1 ? 1 : 0;
-      const key = `factory-livery:${record.texture.file}:${channel}`;
+      const channel = layerPlate ? 0 : (Number(record.texture.uv_channel) === 1 ? 1 : 0);
+      const file = layerPlate ? layerPlate.file : record.texture.file;
+      const key = `factory-livery:${file}:${channel}:${layerPlate ? layerPlate.key : plateSurface.key}`;
       if (!neutralMaterials.has(key)) {
         neutralMaterials.set(key, trackMaterial(new THREE.MeshPhysicalMaterial({
           color: 0xffffff,
-          map: sourceBodyTrimTextureView({hex: key, texture, channel, repeat: record.texture.repeat}),
+          map: sourceBodyTrimTextureView({hex: key, texture, channel, repeat: layerPlate ? [1, 1] : record.texture.repeat}),
           transparent: true,
           // 板どうしは深さを比べず、描く順で重ねる（stockPlateDrawOrder）。深さを書くと、同じ面の三角形どうしが
           // 角度によって入れ替わり、ちらつく（4145 の「12」と帯。2026-12-15）。
           depthWrite: false,
-          alphaTest: 0.02,
-          roughness: 0.3,
-          metalness: 0.0,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.08,
+          alphaTest: layerPlate?.cutout ? 0.5 : 0.02,
+          ...(layerPlate ? layerPlate.options : plateSurface.options),
           polygonOffset: true,
           polygonOffsetFactor: -2,
           polygonOffsetUnits: -2,
         })));
       }
       child.material = neutralMaterials.get(key);
+      if (layerPlate) child.userData.lo4PlateLayerFile = layerPlate.file;
       stockPlateDrawOrder(child);
       child.castShadow = false;
     } else {
@@ -12661,6 +13595,8 @@ ${shader.fragmentShader.replace(chunk,
         neutralMaterials.set(materialKey, trackMaterial(material));
       }
       child.material = neutralMaterials.get(materialKey);
+      if (bodyTrim?.lens) child.renderOrder = bodyTrim.lens.inner ? LAMP_INNER_LENS_RENDER_ORDER : 0;
+      if (bodyTrim?.lens) lampLenses.push(child);
       if (!wheelPaint && maskedLiveryOverlayMesh(child)) liveryOverlayTargets.push(child);
       if (bodyTrim) {
         child.userData.lo4fh6_body_trim_original_color = bodyTrim.hex;
@@ -12688,6 +13624,8 @@ ${shader.fragmentShader.replace(chunk,
       }
     }
   });
+  stockPlateLayerOrder(root);
+  lampLensLayerOrder(root, lampLenses);
   // 原本の材質のまま描いた部品（カーボン等）の上に、ペイントのステッカーの層を重ねる（2026-11-27）。部品の子にし、
   // 形（geometry）は共有する。表示・非表示は親に従う（子の印は持たせない）。影は落とさない。
   let liveryOverlayCount = 0;
@@ -15787,6 +16725,7 @@ hdrLookCheckbox?.addEventListener('change', changeHdrDisplayLook);
 lightColorSelect?.addEventListener('change', changeLightColor);
 if (lightColorSelect) lightColorSelect.value = lightColor;
 garageWallsCheckbox?.addEventListener('change', changeGarageWalls);
+studioFloorMirrorSelect?.addEventListener('change', changeStudioFloorMirror);
 flipVehicleCheckbox?.addEventListener('change', changeVehicleFlip);
 if (flipVehicleCheckbox) flipVehicleCheckbox.checked = vehicleFlipped;
 if (hdrLookCheckbox) {
@@ -16465,9 +17404,17 @@ function disposeViewer(releaseContext = true) {
       studioEnvironmentTarget.dispose();
       studioEnvironmentTarget = null;
     }
-    // ゲームのガレージの映り込みの立方体（2026-12-13）
-    garageEnvironmentCube?.dispose();
-    garageEnvironmentCube = null;
+    // ゲームのガレージ・スタジオの映り込みの立方体（2026-12-13・2026-12-23）
+    for (const texture of gameEnvironmentCubes.values()) texture?.dispose();
+    gameEnvironmentCubes.clear();
+    studioBackdropUniforms.lo4Cube.value = null;
+    studioBackdrop.geometry.dispose();
+    studioBackdrop.material.dispose();
+    // スタジオの床の鏡写しの画像と、止まった後に描き直す時計（2026-12-23）
+    clearTimeout(studioMirrorState.settleTimer);
+    clearTimeout(studioMirrorState.warmTimer);
+    studioMirrorTarget.dispose();
+    studioMirrorMotionTarget.dispose();
     disposeCompareTargets();
     disposePresentationTargets();
     compareCompositeScene = null;
@@ -16641,6 +17588,101 @@ window.__lo4fh6GarageFlipProbe = () => ({
   displayedBounds: modelBounds ? (b => [b.min.toArray(), b.max.toArray()])(displayedVehicleBounds(modelBounds)) : null,
   groundAo: carGroundAo.visible, lightPool: carLightPool.visible,
 });
+// 部品の材質の確かめ（撮影の道具が読む。2026-12-22）：部品の名前・元のファイルが pattern に合う部品ごとに、
+// 結び付け・材質の種類・色・粗さ・金属度・上塗り・映り込みの強さ・画像の有無・描く順を返す。
+// 面（三角形の巻き）から求めた法線と頂点の法線の合い方（内積の中央値・負の割合）と、法線の長さ・接線の有無
+function materialProbeNormals(object) {
+  const geometry = object.geometry;
+  const position = geometry?.getAttribute('position');
+  const normal = geometry?.getAttribute('normal');
+  if (!position || !normal) return null;
+  const index = geometry.index;
+  const count = index ? index.count / 3 : position.count / 3;
+  const step = Math.max(1, Math.floor(count / 4000));
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  const dots = [];
+  let minLength = Infinity, maxLength = 0;
+  for (let t = 0; t < count; t += step) {
+    const i0 = index ? index.getX(t * 3) : t * 3, i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
+    a.fromBufferAttribute(position, i0); b.fromBufferAttribute(position, i1); c.fromBufferAttribute(position, i2);
+    const face = b.sub(a).cross(c.sub(a));
+    if (face.lengthSq() < 1e-16) continue;
+    face.normalize();
+    n.set(0, 0, 0);
+    for (const i of [i0, i1, i2]) {
+      const v = new THREE.Vector3().fromBufferAttribute(normal, i);
+      minLength = Math.min(minLength, v.length()); maxLength = Math.max(maxLength, v.length());
+      n.add(v);
+    }
+    dots.push(face.dot(n.normalize()));
+  }
+  dots.sort((x, y) => x - y);
+  const round = value => Math.round(value * 1000) / 1000;
+  return {median: dots.length ? round(dots[dots.length >> 1]) : null,
+    negative: dots.length ? round(dots.filter(value => value < 0).length / dots.length) : null,
+    low: dots.length ? round(dots.filter(value => value < 0.5).length / dots.length) : null,
+    length: [round(minLength), round(maxLength)], tangent: Boolean(geometry.getAttribute('tangent')),
+    side: (Array.isArray(object.material) ? object.material[0] : object.material)?.side ?? null,
+    determinant: round(object.matrixWorld.determinant())};
+}
+// 確かめの口が返す、材質の塗装の層の uniform（数・真偽・色だけ）。
+function materialProbeLayerUniforms(material) {
+  const uniforms = material?.userData?.lo4Uniforms || {};
+  const out = {};
+  for (const [key, entry] of Object.entries(uniforms)) {
+    if (!/^lo4(Factory|Clearcoat|Flake(Fraction|Strength|Roughness)|BaseClearcoat|Flop(Enabled|Strength))/.test(key)) continue;
+    const value = entry?.value;
+    if (typeof value === 'number' || typeof value === 'boolean') out[key] = Math.round(Number(value) * 1000) / 1000;
+    else if (value?.isColor) out[key] = `#${value.getHexString()}`;
+  }
+  return out;
+}
+
+window.__lo4fh6MaterialProbe = (pattern = '') => {
+  const test = new RegExp(pattern || '.', 'i');
+  const rows = [];
+  scene.traverse(object => {
+    if (!object.isMesh) return;
+    const name = String(object.name || '');
+    const entry = String(object.userData?.lo4fh6_source_entry || '');
+    if (!test.test(`${name} ${entry}`)) return;
+    const material = Array.isArray(object.material) ? object.material[0] : object.material;
+    const round = value => (Number.isFinite(value) ? Math.round(value * 1000) / 1000 : null);
+    let shown = true;
+    let top = object;
+    for (let node = object; node; node = node.parent) {
+      if (!node.visible) shown = false;
+      if (node.parent && node.parent !== scene) top = node.parent;
+    }
+    const chain = [];
+    for (let node = object.parent; node && node !== scene; node = node.parent) chain.push(`${node.name || node.type}${node.visible ? '' : '(hidden)'}`);
+    rows.push({name, entry, visible: object.visible, shown, root: `${top.name || top.type}:${top.id}`, chain: chain.join('<'),
+      materialId: material?.uuid?.slice(0, 8) || null, uv3: Boolean(object.geometry?.getAttribute('uv3')),
+      userData: Object.fromEntries(Object.entries(material?.userData || {}).filter(([, v]) => v === null
+        || ['number', 'string', 'boolean'].includes(typeof v)).slice(0, 80)),
+      meshUserData: Object.fromEntries(Object.entries(object.userData || {}).filter(([, v]) => v === null
+        || ['number', 'string', 'boolean'].includes(typeof v)).slice(0, 120)),
+      vertexColors: Boolean(material?.vertexColors), customProgram: String(material?.customProgramCacheKey?.() || '').slice(0, 80),
+      binding: String(object.userData?.lo4fh6_material_binding_hash || object.userData?.lo4_material_binding_hash || ''),
+      materialName: String(object.userData?.lo4fh6_material_name || object.userData?.lo4_material_name || ''),
+      type: material?.type || '', color: material?.color ? `#${material.color.getHexString()}` : null,
+      roughness: round(material?.roughness), metalness: round(material?.metalness),
+      clearcoat: round(material?.clearcoat), clearcoatRoughness: round(material?.clearcoatRoughness),
+      envMapIntensity: round(material?.envMapIntensity), map: Boolean(material?.map),
+      normalMap: Boolean(material?.normalMap), roughnessMap: Boolean(material?.roughnessMap),
+      transparent: Boolean(material?.transparent), depthWrite: material?.depthWrite !== false,
+      renderOrder: object.renderOrder, materialKey: String(material?.userData?.lo4MaterialKey || material?.name || ''),
+      slotKind: object.userData?.manufacturerSlotMaterialKind || null,
+      // 塗装の層の値（工場出荷色の 2 つの層・上塗り。2026-12-23 の調べで足した）
+      layers: materialProbeLayerUniforms(material),
+      plate: object.userData?.lo4fh6_factory_livery_sticker_shown === true,
+      normals: materialProbeNormals(object),
+      bounds: (box => box.isEmpty() ? null : [box.min.toArray(), box.max.toArray()]
+        .map(point => point.map(value => Math.round(value * 1000) / 1000)))(new THREE.Box3().setFromObject(object))});
+  });
+  return rows;
+};
 window.__lo4fh6ProgramInventoryProbe =() => (renderer.info.programs || []).map(p => ({name: p.name, cacheKey: p.cacheKey, usedTimes: p.usedTimes}));
 window.__lo4fh6ViewerBooted = true;
 window.clearTimeout(window.__lo4fh6ViewerBootTimer);
