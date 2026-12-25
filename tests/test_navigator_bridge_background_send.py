@@ -89,6 +89,12 @@ class PostSenderTests(unittest.TestCase):
         self.assertEqual(sleeps, [BRIDGE.POST_KEY_HOLD_S])
         self.assertAlmostEqual(BRIDGE.POST_KEY_HOLD_S, 0.03)
 
+    def test_key_interval_includes_the_hold_time(self):
+        for interval, gap in ((0.05, 0.03), (0.1, 0.07), (0.03, 0.03), (0.01, 0.01)):
+            with self.subTest(interval=interval):
+                self.assertAlmostEqual(BRIDGE.key_gap_s(interval, BRIDGE.SEND_MODE_BACKGROUND), gap)
+                self.assertEqual(BRIDGE.key_gap_s(interval, BRIDGE.LEGACY_SEND_MODE), interval)
+
     def test_return_is_not_extended(self):
         user32, _sleeps = self.post(BRIDGE.VK_RETURN)
         self.assertEqual([lparam for *_rest, lparam in user32.posted], [0x001C0001, 0xC01C0001])

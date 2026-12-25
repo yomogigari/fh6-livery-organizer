@@ -370,6 +370,8 @@ BRIDGE_EN = {
     "その場からの移動は切になっています": "Moving from the current position is off",
     "同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした": "Designs with the same title and date are next to each other, so the current position could not be determined",
     "選択枠の題名・日付を読み取れませんでした": "the title and date in the selection frame could not be read",
+    "画面で読み取った内容: {0}": "Text read on the screen: {0}",
+    "（なし）": "(none)",
     "FH6 が移動キーに反応しませんでした": "FH6 did not respond to the movement key",
     "FH6 が移動キーに反応しなかったため、止めました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」を入にすると、Bridge が自動で開き直します）。": "Stopped because FH6 did not respond to the movement key.\nReopen My Designs in FH6 and try again (turn on “Return to #001U” and Bridge will reopen it for you).",
     "今の位置から移動先への道を組めませんでした": "No route could be planned from the current position to the target",
@@ -856,6 +858,9 @@ WM_KEYUP = 0x0101
 # 押してから離すまでの間。実機では 0.01 秒でも 200 回の移動を取りこぼさなかったが、
 # FH6 が重くてコマ数が落ちたときにも読めるよう、余裕を見て 0.03 秒にする
 POST_KEY_HOLD_S = 0.03
+# キーを離してから次のキーを押すまでの間の下限（前面に表示せずに送るとき。設定のキー間隔がこれより短ければ、その値）。
+# 実機では、0.02 秒だと 200 回に 1〜3 回の取りこぼしがあり、0.03 秒では約 2,000 回で 0 だった
+POST_KEY_GAP_MIN_S = 0.03
 
 
 IS_WINDOWS = sys.platform == "win32"
@@ -2072,6 +2077,16 @@ def _post_allowed_vk(hwnd: int, vk: int, *, hold_s: float = POST_KEY_HOLD_S) -> 
             raise ctypes.WinError(err) if err else RuntimeError(_("FH6のウィンドウへキーを送れませんでした。"))
 
 
+def key_gap_s(interval_s: float, mode: str) -> float:
+    """設定のキー間隔から、1 つのキーを送り終えた後に待つ時間を求める。
+
+    前面に表示せずに送るときは、押している時間（POST_KEY_HOLD_S）もキー間隔に含める。
+    """
+    if mode != SEND_MODE_BACKGROUND:
+        return interval_s
+    return min(interval_s, max(POST_KEY_GAP_MIN_S, interval_s - POST_KEY_HOLD_S))
+
+
 def send_movement_key(vk: int) -> None:
     """位置の移動のキーとして、左・右・下（と、その場から移動するときの上）だけを送る。"""
     if vk not in ALLOWED_MOVEMENT_VKS:
@@ -3123,7 +3138,14 @@ def normalize_livery_id(value: object) -> str:
 # ---------------------------------------------------------------------
 # 読んだ文字と、並びの照らし合わせ
 # ---------------------------------------------------------------------
-_DATE_RE = re.compile(r"(\d{2})[/.\-]?(\d{2})[/.\-]?(20\d{2})")
+# 画面の日付は DD/MM/YYYY で桁の位置が決まっているので、「/」の所の字は何と読まれても（読まれなくても）無視し、
+# 数字の部分だけを使う
+_DATE_RE = re.compile(r"(\d{2}).?(\d{2}).?(20\d{2})")
+
+
+def has_date_like_line(lines: list[str]) -> bool:
+    """日付らしい行（数字が 6 つ以上）があるか。日付の形に読めなくても、日付のある枠だと言う手掛かりにします。"""
+    return any(sum(ch.isdigit() for ch in unicodedata.normalize("NFKC", line)) >= 6 for line in lines)
 
 
 @dataclass
@@ -3252,7 +3274,7 @@ def identify_selection(text: TileText | None, row: str, entries: list[DesignEntr
     段が合う位置だけを採点し、「言えるほど近い」物のうち一番近い物が 1 つに決まるときだけ "found" を返します。
     同じ題名・日付の枠（取り直した物など）が並んで決めきれないときは "ambiguous"、読めないときは "unknown"。
     require_date のときは、日付まで合う物だけを「言えるほど近い」と見なします（マイデザインの画面だと確認するため）。
-    日付の数字を読み違えることがあるので、日付が読めていて、題名と作成者の両方がよく合う物も含めます。
+    日付の数字を読み違えることがあるので、日付らしい行があり、題名と作成者の両方がよく合う物も含めます。
     """
     if not entries:
         return Location("unknown", detail="no-entries")
@@ -3260,9 +3282,10 @@ def identify_selection(text: TileText | None, row: str, entries: list[DesignEntr
         return Location("unknown", detail="no-text")
     start = 0 if row == "U" else 1
     scored = [(score_entry(text, entries[index]), index) for index in range(start, len(entries), 2)]
+    dated = has_date_like_line(text.lines)
     confident = [(score, index) for score, index in scored
                  if score.confident and (score.date_match or not require_date
-                                         or (text.date and score.title >= 0.8 and score.creator >= 0.8))]
+                                         or (dated and score.title >= 0.8 and score.creator >= 0.8))]
     if not confident:
         return Location("unknown", detail="no-confident-entry")
     best = max(score.total for score, _index in confident)
@@ -3533,6 +3556,7 @@ class InplaceStart:
     expected: int = -1  # 行き先の位置（0 始まり）
     reason: str = ""  # fallback・stop のときの理由（利用者向けの文）
     known: bool = False  # 前の移動で着いた位置を使い、読み直しを省いたか
+    read: str = ""  # 知らせに添える、画面で読み取った内容（unread のとき）
     unread: bool = False  # 文字を読み取れなかったための fallback か（開き直せないときは、キーを送らずに止める）
 
 
@@ -3822,13 +3846,14 @@ class ScreenAssist:
             if location.status != "unknown":
                 break
         if location.status == "unknown":
+            self._log(f"inplace: read lines={text.lines if text else []!r}")
             # 文字がほとんど読めない、または枠に日付があるときは、読み取りの失敗と見なして開き直す。
             # はっきり読めたのに日付が無いときは、ほかの画面なので止める
             readable = text is not None and any(normalize_match_text(line) for line in text.lines)
-            if expected >= 0 and (not readable or text.date):
-                return InplaceStart("fallback", expected=expected, unread=True,
+            if expected >= 0 and (not readable or has_date_like_line(text.lines)):
+                return InplaceStart("fallback", expected=expected, unread=True, read=read_note(text),
                                     reason=_("選択枠の題名・日付を読み取れませんでした"))
-            return InplaceStart("stop", expected=expected, reason=inplace_unknown_message())
+            return InplaceStart("stop", expected=expected, reason=inplace_unknown_message(read_note(text)))
         # ここからは、マイデザインの画面だと確かに分かっている
         if expected < 0:
             return InplaceStart("fallback", reason=_("移動先のペイントが保存データの中に見つかりませんでした"))
@@ -4277,9 +4302,20 @@ def wait_after_reopen(assist: "ScreenAssist | None", reset_ret_delay_s: float, s
     return result
 
 
-def inplace_unknown_message() -> str:
+def read_note(text: TileText | None) -> str:
+    """知らせに添える、画面で読み取った内容（重なりを除いて、始めの数行だけ）。読めなければ空。"""
+    lines: list[str] = []
+    for line in text.lines if text else []:
+        if line not in lines:
+            lines.append(line)
+    note = " / ".join(lines[:5])
+    return note if len(note) <= 160 else note[:160] + "…"
+
+
+def inplace_unknown_message(read: str = "") -> str:
     """選択枠の文字から、マイデザインの画面だと確認できなかったときの知らせ。"""
-    return _("選択枠の題名・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確認できなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。")
+    shown = _("画面で読み取った内容: {0}").format(read or _("（なし）"))
+    return shown + "\n\n" + _("選択枠の題名・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確認できなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。")
 
 
 def decide_inplace_route(assist: "ScreenAssist", sleep,
@@ -4288,7 +4324,7 @@ def decide_inplace_route(assist: "ScreenAssist", sleep,
     start = assist.locate_current(sleep)
     if start.unread and not reset_origin:
         # 開き直さない設定では #001U にいるとも限らないので、数えずに止める
-        return InplaceStart("stop", expected=start.expected, reason=inplace_unknown_message()), None
+        return InplaceStart("stop", expected=start.expected, reason=inplace_unknown_message(start.read)), None
     if start.status != "found":
         return start, None  # fallback・stop・aborted
     if start.current == start.expected:
@@ -5189,7 +5225,7 @@ class NavigatorApp:
                 hwnd,
                 title,
                 plan,
-                interval_ms / 1000.0,
+                key_gap_s(interval_ms / 1000.0, send_mode),
                 switch_delay_ms / 1000.0,
                 turn_delay_ms / 1000.0,
                 wrap_delay_ms / 1000.0,
@@ -5606,7 +5642,7 @@ class NavigatorApp:
         if waited != "ok":
             return stopped() if waited == "aborted" else stopped(reopen_timeout_message(assist))
         return FullCheck(assist, lambda name: send_fh6_movement_key(hwnd, key_name_to_vk(name), send_mode), sleep,
-                         settings["interval_ms"] / 1000.0, progress).run()
+                         key_gap_s(settings["interval_ms"] / 1000.0, send_mode), progress).run()
 
     def _set_status_threadsafe(self, text: str) -> None:
         self.root.after(0, self.status_var.set, text)
@@ -5725,7 +5761,7 @@ def execute_headless_move(args: argparse.Namespace, chain: dict | None = None) -
         chain["arrived"] = None
     try:
         return _execute_headless_move_keys(
-            hwnd, plan, assist, interval_s, switch_delay_s, turn_delay_s, wrap_delay_s,
+            hwnd, plan, assist, key_gap_s(interval_s, send_mode_from_args(args)), switch_delay_s, turn_delay_s, wrap_delay_s,
             reset_origin, reset_esc_delay_s, reset_ret_delay_s,
             send_mode=send_mode_from_args(args),
         )

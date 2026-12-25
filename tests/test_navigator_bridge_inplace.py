@@ -436,6 +436,25 @@ class InplaceFlowTests(unittest.TestCase):
                 self.assertEqual(game.sent, ["LEFT"] * 5)
                 self.assertIn("route=inplace", result)
 
+    def test_date_separators_may_be_misread(self):
+        for line in ("17/07/2026", "17/0712026", "1710712026", "17ア07/2026", "17072026", "17 / 07 / 2026", "17/072026"):
+            with self.subTest(line=line):
+                self.assertEqual(BRIDGE.extract_tile_date([line]), "17/07/2026")
+        for line in ("99/99/2026", "Ver2 2026", "FORZA 6"):
+            with self.subTest(line=line):
+                self.assertEqual(BRIDGE.extract_tile_date([line]), "")
+
+    def test_title_and_creator_with_a_broken_date_are_enough(self):
+        # 日付の行はあるが日付の形に読めない：題名と作成者がよく合えば位置が分かる
+        entry = self.entries[30]
+        game = InplaceGame(self.entries, 30)
+        ocr = screen_tests.SimOcr(game)
+        ocr.read = lambda image: ([entry.title.upper(), entry.creator, "1 ア 012026"] if game.index == 30
+                                  else screen_tests.SimOcr.read(ocr, image))
+        result = self.headless(game, 21, ocr=ocr)
+        self.assertEqual(game.sent, ["LEFT"] * 5)
+        self.assertIn("route=inplace", result)
+
     def test_unknown_design_with_a_date_reopens(self):
         # 日付のある枠だが、どれとも合わない：読み取りの失敗と見なして開き直す
         game = InplaceGame(self.entries, 30)
@@ -467,7 +486,8 @@ class InplaceFlowTests(unittest.TestCase):
                 return ["CREATIVE HUB", "Search results", "Sort by"]
 
         game = InplaceGame(self.entries, 30)
-        self.assert_stops_without_keys(game, ocr=OtherScreenOcr())
+        message = self.assert_stops_without_keys(game, ocr=OtherScreenOcr())
+        self.assertIn("CREATIVE HUB / Search results / Sort by", message)
 
     def test_title_without_date_is_not_enough_to_call_it_my_designs(self):
         # 題名だけ合い、日付の無い枠（マイバイナルグループのような見た目）は、マイデザインだと言わない

@@ -205,6 +205,9 @@ When the screen check is off, or the screen cannot be read, dropped key input,
 unexpected screen state, system load, frame-rate changes, or window-switch delay
 can cause the resulting cursor position to differ from the target. Increase the
 key interval or waits if necessary and confirm the final position yourself.
+When sending without bringing FH6 to the front, the time a key is held down (30 ms)
+is part of the key interval. To avoid dropped keys, each key stays released for at
+least 30 ms, so the default 50 ms sends a key about every 60 ms.
 
 
 ■ Recording creator names seen on the screen (Creator Links candidates)
