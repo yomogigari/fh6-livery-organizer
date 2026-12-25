@@ -46,9 +46,10 @@ Microsoft、Xbox、Turn 10 Studios、Playground Games、Forzaとの提携・承�
   送り直しも、通常の移動と同じ関数・同じキー・同じ直前確認を通ります。「その場から移動する」がONのときだけ、
   下の段にいると読めたら「上」と、#001 列と最終列の間の回り込み（左・右）も使います。
 - 「その場から移動する」がONで、FH6の画面がマイデザインだと確認できないとき（選択枠が見つからない・
-  枠の題名と日付が保存データのどれとも合わない・読めない・保存データが無い）は、開き直しの Esc → Return も含め、
-  キーを1つも送らずに止めます。マイデザインだと分かったうえで、同じ題名のペイントが並んで位置を決めきれない
-  ときだけ、開き直して #001U から数える今までの道に戻ります。
+  読めた題名と日付が保存データのどれとも合わない・保存データが無い）は、開き直しの Esc → Return も含め、
+  キーを1つも送らずに止めます。同じ題名のペイントが並んで位置を決めきれないとき、選択枠はあるのに文字を
+  読み直しても読み取れないとき、最初の移動キーで FH6 の画面が動かないとき（左右は 1 回だけ送り直す）は、開き直して #001U から数える
+  今までの道に戻ります（ペイントを削除した直後の FH6 は、選択枠が出ていても移動キーを受け付けないことがあります）。
 - 移動の間に届いた次の移動では、前の移動で確認して着いた位置を今の位置として使い、読み直しを省きます
   （選択枠の段が合うときだけ。着いた後の確認は行います）。
 - 画面をキャプチャできない・枠が見つからない・文字を読めないときは、Organizerから渡された移動先と設定値に従い、
@@ -368,6 +369,9 @@ BRIDGE_EN = {
     "安全のため中止: 移動前にFH6として前面確認できなくなりました。": "Stopped for safety: FH6 could no longer be confirmed as the foreground window before moving.",
     "その場からの移動は切になっています": "Moving from the current position is off",
     "同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした": "Designs with the same title and date are next to each other, so the current position could not be determined",
+    "選択枠の題名・日付を読み取れませんでした": "the title and date in the selection frame could not be read",
+    "FH6 が移動キーに反応しませんでした": "FH6 did not respond to the movement key",
+    "FH6 が移動キーに反応しなかったため、止めました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」を入にすると、Bridge が自動で開き直します）。": "Stopped because FH6 did not respond to the movement key.\nReopen My Designs in FH6 and try again (turn on “Return to #001U” and Bridge will reopen it for you).",
     "今の位置から移動先への道を組めませんでした": "No route could be planned from the current position to the target",
     " / その場から移動（#{0} から）": " / Moved from the current position (from #{0})",
     " / その場から移動（#{0} から。前の移動で着いた位置）": " / Moved from the current position (from #{0}, where the previous move arrived)",
@@ -2160,6 +2164,13 @@ VERIFY_RECHECK_DELAY_S = 0.6
 SCREEN_FALLBACK_RET_DELAY_S = 1.5
 # 補正
 VERIFY_MAX_CORRECTIONS = 2
+# その場から移動するとき、選択枠の文字を読めなければ、少し待って読み直す（始めの 1 回を含む回数）
+INPLACE_READ_ATTEMPTS = 3
+INPLACE_READ_RETRY_DELAY_S = 0.3
+# その場から移動するとき、最初のキーで画面が動いたかを見る時間。FH6 でペイントを 1 つ削除した直後は、選択枠が出ていても
+# 方向キーを受け付けないことがある。左右は 1 回だけ送り直し、それでも動かなければ、開き直す道へ戻る
+FIRST_KEY_TIMEOUT_S = 0.5
+FIRST_KEY_CHANGED_SHARE = 0.01  # 選択枠の中の画素のうち、この割合が変われば動いたとする
 VERIFY_MAX_CORRECTION_COLUMNS = 60
 # 同じ題名・日付の枠（取り直した物）を「同じ点」と見なす幅
 LOCATE_TIE_MARGIN = 0.05
@@ -2494,6 +2505,29 @@ class SelectionSight:
 
     def _title_bits(self) -> int:
         return int.from_bytes(self.title_band().data[1::4].translate(_LIGHT_TABLE), "little")
+
+
+def selection_change(before: SelectionSight, after: SelectionSight) -> float:
+    """選択枠の中身がどれだけ変わったか（0〜1）。段が変わっていれば 1。
+
+    枠の位置は撮るたびに 1 ピクセルほど揺れるので、同じ場所どうし（枠の少し内側）の明るさを比べます。
+    """
+    if before.row != after.row or (before.image.width, before.image.height) != (after.image.width, after.image.height):
+        return 1.0
+    left, top, right, bottom = before.frame
+    inset = max(4, round((right - left) * 0.04))
+    left, top, right, bottom = left + inset, top + inset, right - inset, bottom - inset
+    if right <= left or bottom <= top:
+        return 0.0
+    width = before.image.width
+    changed = count = 0
+    for y in range(top, bottom, 2):
+        start, end = (y * width + left) * 4 + 1, (y * width + right) * 4 + 1
+        for old, new in zip(before.image.data[start:end:8], after.image.data[start:end:8]):
+            count += 1
+            if abs(old - new) > 40:
+                changed += 1
+    return changed / count if count else 0.0
 
 
 def look_for_selection(image: ScreenImage | None, layout: TileLayout, rect: tuple[int, int, int, int]) -> SelectionSight | None:
@@ -3317,12 +3351,21 @@ def correction_moves(actual_index: int, expected_index: int, total: int = 0, *,
                        max_columns=VERIFY_MAX_CORRECTION_COLUMNS)
 
 
+class KeysIgnoredError(RuntimeError):
+    """FH6 が移動のキーに反応しなかった（その場から移動するときの、最初のキーの確認）。"""
+
+    def __init__(self, sent: int) -> None:
+        super().__init__(_("FH6 が移動キーに反応しませんでした"))
+        self.sent = sent
+
+
 def send_moves(moves: list[tuple[str, int]], press, sleep, interval_s: float, turn_delay_s: float,
-               wrap_delay_s: float = 0.0, wrap_at: int = 0, on_key=None) -> int | None:
+               wrap_delay_s: float = 0.0, wrap_at: int = 0, on_key=None, first_key=None) -> int | None:
     """moves を順に送ります。送った数を返し、中止されたら None。
 
     press(name) は 1 回送る係（FH6 の前面の確認は press の中で行う）。並びの切れ目では turn_delay_s、
     横の wrap_at 回目（#001 列と最終列の間の回り込み）の後は wrap_delay_s を足して待ちます。
+    first_key(name) を渡すと、最初のキーの後に呼び、"ignored" なら KeysIgnoredError を出して止めます。
     """
     sent = 0
     for move_index, (name, count) in enumerate(moves):
@@ -3333,6 +3376,12 @@ def send_moves(moves: list[tuple[str, int]], press, sleep, interval_s: float, tu
             sent += 1
             if on_key is not None:
                 on_key(name, step + 1, count, sent)
+            if first_key is not None and sent == 1:
+                answer = first_key(name)
+                if answer == "aborted":
+                    return None
+                if answer == "ignored":
+                    raise KeysIgnoredError(sent)
             delay = interval_s
             if name in ("LEFT", "RIGHT") and wrap_at and step + 1 == wrap_at:
                 delay += wrap_delay_s
@@ -3467,6 +3516,7 @@ class InplaceStart:
     expected: int = -1  # 行き先の位置（0 始まり）
     reason: str = ""  # fallback・stop のときの理由（利用者向けの文）
     known: bool = False  # 前の移動で着いた位置を使い、読み直しを省いたか
+    unread: bool = False  # 文字を読み取れなかったための fallback か（開き直せないときは、キーを送らずに止める）
 
 
 @dataclass
@@ -3719,8 +3769,9 @@ class ScreenAssist:
 
         マイデザインの画面だと確認する手掛かりは、(1) 左端の列の決まった位置・大きさに、選択の黄色の枠があること
         （probe）と、(2) 枠の題名と日付が、保存データのマイデザインのどれかと合うこと（日付まで合う物だけを数える）。
-        どちらかが無いときは "stop"（キーを 1 つも送らない。開き直しの ESC → RET も、ほかの画面では別の操作になる）。
-        マイデザインの画面だと分かったが、位置を 1 つに決められないときだけ "fallback"（開き直す道へ戻る）。
+        枠が無いとき、読めた文字がどれとも合わないときは "stop"（キーを 1 つも送らない。開き直しの ESC → RET も、
+        ほかの画面では別の操作になる）。位置を 1 つに決められないときと、枠はあるのに文字を読み直しても読めないときは
+        "fallback"（開き直す道へ戻る）。
         続けて届いた移動で、前の移動で着いた位置が分かっているときは、文字の読み直しを省く（枠の段が合うときだけ）。
         """
         if not self.inplace:
@@ -3738,23 +3789,74 @@ class ScreenAssist:
             if index >= 0 and self.probe_row == ("U" if index % 2 == 0 else "D"):
                 self._log(f"inplace: known start index={index} expected={expected} (not read again)")
                 return InplaceStart("found", current=index, expected=expected, known=True)
-        sight = self._settle(sleep)
-        if sight == "aborted":
-            return InplaceStart("aborted")
-        if sight is None:
-            return InplaceStart("stop", expected=expected, reason=_("FH6 の画面でマイデザインの選択枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。"))
-        text = self._read(sight)
-        location = identify_selection(text, sight.row, entries, require_date=True)
-        self._log(f"inplace: row={sight.row} date={text.date if text else ''!r} lines={len(text.lines) if text else 0} "
-                  f"result={location.status} index={location.index} expected={expected} {location.detail}")
+        for attempt in range(INPLACE_READ_ATTEMPTS):
+            if attempt and not sleep(INPLACE_READ_RETRY_DELAY_S):
+                return InplaceStart("aborted")
+            sight = self._settle(sleep)
+            if sight == "aborted":
+                return InplaceStart("aborted")
+            if sight is None:
+                return InplaceStart("stop", expected=expected, reason=_("FH6 の画面でマイデザインの選択枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。"))
+            text = self._read(sight)
+            location = identify_selection(text, sight.row, entries, require_date=True)
+            self._log(f"inplace: attempt={attempt} row={sight.row} date={text.date if text else ''!r} "
+                      f"lines={len(text.lines) if text else 0} "
+                      f"result={location.status} index={location.index} expected={expected} {location.detail}")
+            if location.status != "unknown":
+                break
         if location.status == "unknown":
-            return InplaceStart("stop", expected=expected, reason=_("選択枠の題名・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確認できなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。"))
+            # 文字がほとんど読めない、または日付だけは保存データにあるときは、読み取りの失敗と見なして開き直す。
+            # はっきり読めた文字がどれとも合わないときは、ほかの画面なので止める
+            readable = text is not None and any(normalize_match_text(line) for line in text.lines)
+            if expected >= 0 and (not readable or (text.date and any(entry.date == text.date for entry in entries))):
+                return InplaceStart("fallback", expected=expected, unread=True,
+                                    reason=_("選択枠の題名・日付を読み取れませんでした"))
+            return InplaceStart("stop", expected=expected, reason=inplace_unknown_message())
         # ここからは、マイデザインの画面だと確かに分かっている
         if expected < 0:
             return InplaceStart("fallback", reason=_("移動先のペイントが保存データの中に見つかりませんでした"))
         if location.status == "ambiguous":
             return InplaceStart("fallback", expected=expected, reason=_("同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした"))
         return InplaceStart("found", current=location.index, expected=expected)
+
+    def first_key_watcher(self, press, sleep):
+        """最初のキーで画面が動いたかを見る係を作ります（キーを送る前に呼ぶ）。今の選択枠を撮れなければ None。
+
+        係は "moved"・"ignored"・"aborted" を返します。左右は、動かなければ 1 回だけ送り直します。上下は、行き過ぎると
+        別の部品へ移るおそれがあるので、送り直さずに待つだけです。枠が見えなくなったときは、動いている途中と見なします。
+        """
+        layout = self.layout
+        if layout is None:
+            return None
+        rect = layout.column_rect()
+        before = look_for_selection(self.capture.grab(rect), layout, rect)
+        if before is None:
+            return None
+
+        def watch(name: str) -> str:
+            biggest = 0.0
+            for attempt in range(2):
+                if attempt and name in ("LEFT", "RIGHT"):
+                    press(name)
+                started = self._clock()
+                while True:
+                    sight = look_for_selection(self.capture.grab(rect), layout, rect)
+                    if sight is None:
+                        self._log(f"first key: {name} attempt={attempt} frame is not visible (moving)")
+                        return "moved"
+                    change = selection_change(before, sight)
+                    biggest = max(biggest, change)
+                    if change >= FIRST_KEY_CHANGED_SHARE:
+                        self._log(f"first key: {name} moved attempt={attempt} change={change:.3f}")
+                        return "moved"
+                    if self._clock() - started >= FIRST_KEY_TIMEOUT_S:
+                        break
+                    if not sleep(SCREEN_POLL_S):
+                        return "aborted"
+            self._log(f"first key: {name} ignored by FH6 (change={biggest:.4f})")
+            return "ignored"
+
+        return watch
 
     def count_note(self, entries: list[DesignEntry] | None = None) -> str:
         """Organizer が渡した件数と、保存のデータの件数が違うときの知らせ。合っていれば空。"""
@@ -4158,9 +4260,18 @@ def wait_after_reopen(assist: "ScreenAssist | None", reset_ret_delay_s: float, s
     return result
 
 
-def decide_inplace_route(assist: "ScreenAssist", sleep) -> tuple[InplaceStart, list[tuple[str, int]] | None]:
+def inplace_unknown_message() -> str:
+    """選択枠の文字から、マイデザインの画面だと確認できなかったときの知らせ。"""
+    return _("選択枠の題名・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確認できなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。")
+
+
+def decide_inplace_route(assist: "ScreenAssist", sleep,
+                         reset_origin: bool) -> tuple[InplaceStart, list[tuple[str, int]] | None]:
     """その場から移動するときの、今の位置と送るキーの並び。使えないときは並びが None（開き直す道へ戻る）。"""
     start = assist.locate_current(sleep)
+    if start.unread and not reset_origin:
+        # 開き直さない設定では #001U にいるとも限らないので、数えずに止める
+        return InplaceStart("stop", expected=start.expected, reason=inplace_unknown_message()), None
     if start.status != "found":
         return start, None  # fallback・stop・aborted
     if start.current == start.expected:
@@ -4171,6 +4282,11 @@ def decide_inplace_route(assist: "ScreenAssist", sleep) -> tuple[InplaceStart, l
         return InplaceStart("fallback", start.current, start.expected,
                             _("今の位置から移動先への道を組めませんでした")), None
     return start, moves
+
+
+def keys_ignored_message() -> str:
+    """FH6 がキーに反応せず、開き直す設定も切のときの知らせ。"""
+    return _("FH6 が移動キーに反応しなかったため、止めました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」を入にすると、Bridge が自動で開き直します）。")
 
 
 def route_note(start: "InplaceStart | None", reset_origin: bool) -> str:
@@ -5163,7 +5279,7 @@ class NavigatorApp:
             inplace_moves: list[tuple[str, int]] | None = None
             if assist.inplace:
                 self._set_status_threadsafe(_("FH6 の画面で今の位置を読んでいます…"))
-                inplace_start, inplace_moves = decide_inplace_route(assist, self._sleep_abortable)
+                inplace_start, inplace_moves = decide_inplace_route(assist, self._sleep_abortable, reset_origin)
                 if inplace_start.status == "aborted":
                     self._finish(_("中止しました。"))
                     return
@@ -5190,13 +5306,26 @@ class NavigatorApp:
                     self._set_status_threadsafe(
                         _("{0} {1}/{2}（全体 {3}/{4}）").format(symbols[name], step, count, sent, total))
 
-                sent = send_moves(inplace_moves, press, self._sleep_abortable, interval_s, turn_delay_s, wrap_delay_s,
-                                  wrap_press_number(inplace_start.current, inplace_moves, len(assist.entries)), on_key)
+                try:
+                    sent = send_moves(inplace_moves, press, self._sleep_abortable, interval_s, turn_delay_s, wrap_delay_s,
+                                      wrap_press_number(inplace_start.current, inplace_moves, len(assist.entries)), on_key,
+                                      assist.first_key_watcher(press, self._sleep_abortable))
+                except KeysIgnoredError as exc:
+                    if not reset_origin:
+                        bridge_log("route: stopped (keys ignored by FH6)")
+                        self._finish(keys_ignored_message(), error=True, alert=True)
+                        return
+                    # FH6 がキーを受け付けない（ペイントを削除した直後など）：その場からの移動はあきらめ、開き直す
+                    bridge_log("route: reopen (inplace not used: keys ignored by FH6)")
+                    inplace_start = InplaceStart("fallback", inplace_start.current, inplace_start.expected, str(exc))
+                    inplace_moves = None
+                    total = plan.total_presses + 2
+                    sent = 0
                 if sent is None:
                     self._finish(_("中止しました。"))
                     return
                 done = sent
-            else:
+            if inplace_moves is None:
                 if reset_origin:
                     problem = stop_reason(_("安全のため中止: 初期位置リセット前にFH6として前面確認できなくなりました。"))
                     if problem:
@@ -5652,7 +5781,7 @@ def _execute_headless_move_keys(
     inplace_start: InplaceStart | None = None
     inplace_moves: list[tuple[str, int]] | None = None
     if assist.inplace:
-        inplace_start, inplace_moves = decide_inplace_route(assist, _plain_sleep)
+        inplace_start, inplace_moves = decide_inplace_route(assist, _plain_sleep, reset_origin)
         if inplace_start.status == "stop":
             # マイデザインの画面だと確認できない：開き直しの ESC → RET も含め、キーは 1 つも送らない
             bridge_log("route: stopped (" + inplace_start.reason.replace("\n", " ") + ")")
@@ -5663,9 +5792,18 @@ def _execute_headless_move_keys(
     done = 0
     if inplace_moves is not None:
         bridge_log(f"route: inplace from={inplace_start.current} to={inplace_start.expected} moves={inplace_moves}")
-        done = send_moves(inplace_moves, press, _plain_sleep, interval_s, turn_delay_s, wrap_delay_s,
-                          wrap_press_number(inplace_start.current, inplace_moves, len(assist.entries))) or 0
-    else:
+        try:
+            done = send_moves(inplace_moves, press, _plain_sleep, interval_s, turn_delay_s, wrap_delay_s,
+                              wrap_press_number(inplace_start.current, inplace_moves, len(assist.entries)),
+                              first_key=assist.first_key_watcher(press, _plain_sleep)) or 0
+        except KeysIgnoredError:
+            if not reset_origin:
+                bridge_log("route: stopped (keys ignored by FH6)")
+                raise PositionCheckError(keys_ignored_message())
+            # FH6 がキーを受け付けない（ペイントを削除した直後など）：その場からの移動はあきらめ、開き直す
+            bridge_log("route: reopen (inplace not used: keys ignored by FH6)")
+            inplace_moves = None
+    if inplace_moves is None:
         if reset_origin:
             ensure_target(_("初期位置リセット前にFH6として前面確認できなくなったため、安全のため中止しました。"))
             bridge_log("origin reset: ESC")

@@ -32,6 +32,26 @@ class InplaceGame(screen_tests.WiredGame):
         super().__init__(entries, blank_after_ret=kwargs.pop("blank_after_ret", 5), **kwargs)
         self.index = index
         self.lower_wrap = lower_wrap
+        self.ignore_after_ret = False
+
+    def send_vk(self, vk: int) -> None:
+        super().send_vk(vk)
+        if vk == 0x0D:
+            self.ignore_keys = self.ignore_after_ret  # 開き直すと、キーを受け付けるようになる
+
+    def grab(self, rect, method=None):
+        image = super().grab(rect, method)
+        if self.blank > 0:
+            return image
+        # ペイントごとに違う絵：選択枠の中の、位置で決まる所に暗い帯を入れる
+        layout = BRIDGE.tile_layouts(1600, 913)[0]
+        left, top, right, bottom = (int(value) for value in layout.frame_rect("U" if self.index % 2 == 0 else "D"))
+        data = bytearray(image.data)
+        start = top + 20 + (self.index // 2) % 20 * 4
+        for y in range(start - rect[1], start - rect[1] + 6):
+            offset = y * image.width * 4
+            data[offset + (left + 20 - rect[0]) * 4:offset + (right - 20 - rect[0]) * 4] = b"\x10" * ((right - left - 40) * 4)
+        return BRIDGE.ScreenImage(image.width, image.height, bytes(data))
 
     def press(self, name: str) -> None:
         self.pressed.append(name)
@@ -330,12 +350,44 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertIn("verify=match", result)
 
     def test_correction_may_use_up_when_lower_row_is_read(self):
-        # 上キーが取りこぼされて下の段に着いた：確認で下の段と読めたので、上キーで直す
-        game = InplaceGame(self.entries, 25, drop_first=1)
-        result = self.headless(game, 21)
-        self.assertEqual(game.sent, ["UP", "LEFT", "LEFT", "UP"])
+        # 下の段に着いたと確認で読めた：上キーで直す
+        game = InplaceGame(self.entries, 25)
+        assist, fake_time = screen_tests.make_assist(game, self.entries, 21)
+        assist.inplace = True
+        assist.probe(fake_time.sleep)
+        outcome = assist.verify_and_correct(game.press, fake_time.sleep, 0.05)
+        self.assertEqual(game.pressed, ["UP", "LEFT", "LEFT"])
         self.assertEqual(game.index, 20)
-        self.assertIn("verify=corrected", result)
+        self.assertEqual(outcome.status, "corrected")
+
+    def test_first_key_dropped_is_sent_again(self):
+        # 最初の左が取りこぼされた：画面が動かないので 1 回だけ送り直し、続きを送る
+        game = InplaceGame(self.entries, 30, drop_first=1)
+        result = self.headless(game, 21)
+        self.assertEqual(game.sent, ["LEFT"] * 6)
+        self.assertEqual(game.index, 20)
+        self.assertIn("route=inplace", result)
+        self.assertIn("verify=match", result)
+
+    def test_ignored_keys_reopen_soon(self):
+        # ペイントを削除した直後など、FH6 がキーを受け付けない：残りのキーを送らず、開き直して移動する
+        for start, first in ((30, ["LEFT", "LEFT"]), (31, ["UP"])):
+            with self.subTest(start=start):
+                game = InplaceGame(self.entries, start, ignore_keys=True)
+                self.fake_time = screen_tests.FakeTime()
+                result = self.headless(game, 21)
+                self.assertEqual(game.sent, first + ["ESC", "RET"] + ["RIGHT"] * 10)
+                self.assertEqual(game.index, 20)
+                self.assertIn("route=reopen", result)
+                self.assertIn("verify=match", result)
+
+    def test_ignored_keys_without_reset_stop(self):
+        game = InplaceGame(self.entries, 30, ignore_keys=True)
+        with self.assertRaises(BRIDGE.PositionCheckError) as caught:
+            self.headless(game, 21, reset_origin=False)
+        self.assertEqual(game.sent, ["LEFT", "LEFT"])
+        self.assertEqual(str(caught.exception), BRIDGE.keys_ignored_message())
+        self.assertIn(BRIDGE.keys_ignored_message(), BRIDGE.BRIDGE_EN)
 
     def assert_stops_without_keys(self, game, ocr=None, **changes):
         with self.assertRaises(BRIDGE.PositionCheckError) as caught:
@@ -344,10 +396,34 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertTrue(any(line.startswith("route: stopped") for line in self.logs))
         return str(caught.exception)
 
-    def test_unreadable_frame_stops_without_keys(self):
-        # 枠の文字を読めない：マイデザインの画面だと確認できないので、開き直しの ESC → RET も送らない
+    def test_unreadable_frame_is_read_again(self):
         game = InplaceGame(self.entries, 30)
-        message = self.assert_stops_without_keys(game, ocr=FlakyOcr(game, fail_reads=1))
+        result = self.headless(game, 21, ocr=FlakyOcr(game, fail_reads=2))
+        self.assertEqual(game.sent, ["LEFT"] * 5)
+        self.assertIn("route=inplace", result)
+
+    def test_unreadable_frame_reopens_after_retries(self):
+        # 枠はあるのに、読み直しても文字を読めない：開き直して移動する
+        game = InplaceGame(self.entries, 30)
+        result = self.headless(game, 21, ocr=FlakyOcr(game, fail_reads=3))
+        self.assertEqual(game.sent, ["ESC", "RET"] + ["RIGHT"] * 10)
+        self.assertIn("route=reopen", result)
+        self.assertIn("verify=match", result)
+
+    def test_misread_title_with_known_date_reopens(self):
+        # 日付は保存データにあるが、題名を読み違えた
+        date = self.entries[30].date
+        game = InplaceGame(self.entries, 30)
+        exact = screen_tests.SimOcr(game)
+        exact.read = lambda _image: (["%%%%", date] if game.index == 30
+                                     else screen_tests.SimOcr.read(exact, _image))
+        result = self.headless(game, 21, ocr=exact)
+        self.assertEqual(game.sent[:2], ["ESC", "RET"])
+        self.assertIn("verify=match", result)
+
+    def test_unreadable_frame_without_reset_stops_without_keys(self):
+        game = InplaceGame(self.entries, 30)
+        message = self.assert_stops_without_keys(game, ocr=FlakyOcr(game, fail_reads=3), reset_origin=False)
         self.assertIn("マイデザイン", message)
 
     def test_other_screen_without_frame_stops_without_keys(self):
@@ -521,10 +597,16 @@ class InplaceFlowTests(unittest.TestCase):
         finished, _statuses = self.gui_worker(game, 21)
         self.assertEqual(game.sent, [])
         self.assertEqual(finished[0][1:], (True, True))
-        game = InplaceGame(self.entries, 30)
-        finished, _statuses = self.gui_worker(game, 21, ocr=FlakyOcr(game, fail_reads=1))
-        self.assertEqual(game.sent, [])
-        self.assertEqual(finished[0][1:], (True, True))
+
+    def test_gui_worker_reopens_when_keys_are_ignored_or_unreadable(self):
+        for kwargs, fails, first in ((dict(ignore_keys=True), 0, ["LEFT", "LEFT"]), ({}, 3, [])):
+            with self.subTest(fails=fails):
+                game = InplaceGame(self.entries, 30, **kwargs)
+                self.fake_time = screen_tests.FakeTime()
+                finished, _statuses = self.gui_worker(game, 21, ocr=FlakyOcr(game, fail_reads=fails))
+                self.assertEqual(game.sent, first + ["ESC", "RET"] + ["RIGHT"] * 10)
+                self.assertEqual(game.index, 20)
+                self.assertFalse(finished[0][1])
 
     def test_gui_worker_fallback_says_why(self):
         same = dict(title="Same Paint Twice", creator="Maker1", date="11/11/2026")
