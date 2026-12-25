@@ -307,8 +307,8 @@ sending any key, including the reopening Esc -> Return, and tells you why with a
 window and a sound (Esc -> Return on another screen would do something else):
   - the selection frame cannot be found (another screen is open, the screen
     cannot be captured, and so on);
-  - the title and date read in the selection frame do not match any design in
-    the save data;
+  - text is read in the selection frame but it has no date (every design in My
+    Designs shows a date);
   - the save data folder is not known.
 In the following cases, Bridge gives up moving in place and goes back to the usual
 route (reopen and move from #001U when "Return to #001U" is on; otherwise assume
@@ -316,8 +316,8 @@ the cursor is at #001U):
   - designs with the same title and date (re-downloaded copies and so on) are
     next to each other, so the current position cannot be narrowed to one;
   - the target is not in the save data;
-  - the selection frame is there, but its title and date cannot be read after
-    trying again (three times in total);
+  - the selection frame is there, but its title and date do not match any design
+    in the save data after trying again (three times in total);
   - the FH6 screen does not change after the first key (Left / Right is sent once
     more). Right after a design is deleted, FH6 may ignore keys even though the
     selection frame is shown.

@@ -421,6 +421,31 @@ class InplaceFlowTests(unittest.TestCase):
         self.assertEqual(game.sent[:2], ["ESC", "RET"])
         self.assertIn("verify=match", result)
 
+    def test_date_misread_by_one_language_is_still_found(self):
+        # 言語ごとの 2 回の読み取りの片方だけが日付を読み違えた・両方が読み違えた：どちらも今の位置は分かる
+        entry = self.entries[30]
+        wrong = f"{entry.date[:3]}{'01' if entry.date[3:5] != '01' else '02'}{entry.date[5:]}"
+        for first in (entry.date, wrong):
+            with self.subTest(first=first):
+                game = InplaceGame(self.entries, 30)
+                ocr = screen_tests.SimOcr(game)
+                ocr.read = lambda image, first=first: (
+                    [entry.creator, first, entry.title.upper(), entry.creator, wrong] if game.index == 30
+                    else screen_tests.SimOcr.read(ocr, image))
+                result = self.headless(game, 21, ocr=ocr)
+                self.assertEqual(game.sent, ["LEFT"] * 5)
+                self.assertIn("route=inplace", result)
+
+    def test_unknown_design_with_a_date_reopens(self):
+        # 日付のある枠だが、どれとも合わない：読み取りの失敗と見なして開き直す
+        game = InplaceGame(self.entries, 30)
+        ocr = screen_tests.SimOcr(game)
+        ocr.read = lambda image: (["QQQQQQQQ", "ZZZZ", "31/01/2020"] if game.index == 30
+                                  else screen_tests.SimOcr.read(ocr, image))
+        result = self.headless(game, 21, ocr=ocr)
+        self.assertEqual(game.sent[:2], ["ESC", "RET"])
+        self.assertIn("verify=match", result)
+
     def test_unreadable_frame_without_reset_stops_without_keys(self):
         game = InplaceGame(self.entries, 30)
         message = self.assert_stops_without_keys(game, ocr=FlakyOcr(game, fail_reads=3), reset_origin=False)

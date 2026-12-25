@@ -46,7 +46,7 @@ Microsoft、Xbox、Turn 10 Studios、Playground Games、Forzaとの提携・承�
   送り直しも、通常の移動と同じ関数・同じキー・同じ直前確認を通ります。「その場から移動する」がONのときだけ、
   下の段にいると読めたら「上」と、#001 列と最終列の間の回り込み（左・右）も使います。
 - 「その場から移動する」がONで、FH6の画面がマイデザインだと確認できないとき（選択枠が見つからない・
-  読めた題名と日付が保存データのどれとも合わない・保存データが無い）は、開き直しの Esc → Return も含め、
+  枠の文字は読めたのに日付が無い・保存データが無い）は、開き直しの Esc → Return も含め、
   キーを1つも送らずに止めます。同じ題名のペイントが並んで位置を決めきれないとき、選択枠はあるのに文字を
   読み直しても読み取れないとき、最初の移動キーで FH6 の画面が動かないとき（左右は 1 回だけ送り直す）は、開き直して #001U から数える
   今までの道に戻ります（ペイントを削除した直後の FH6 は、選択枠が出ていても移動キーを受け付けないことがあります）。
@@ -3131,6 +3131,11 @@ class TileText:
     """選択枠から読んだ文字。"""
     lines: list[str]
     date: str  # dd/mm/yyyy。読めなければ空
+    # 読み取りは言語ごとに行うので、同じ日付が違って読めることがある（片方だけの読み違い）。読めた物をすべて持つ
+    dates: tuple[str, ...] = ()
+
+    def has_date(self, date: str) -> bool:
+        return bool(date) and (date == self.date or date in self.dates)
 
 
 def normalize_match_text(text: str) -> str:
@@ -3139,21 +3144,31 @@ def normalize_match_text(text: str) -> str:
     return "".join(ch for ch in folded if ch.isalnum())
 
 
-def extract_tile_date(lines: list[str]) -> str:
-    """読んだ行の中から、日付（dd/mm/yyyy）を探します。"""
+def extract_tile_dates(lines: list[str]) -> list[str]:
+    """読んだ行の中の日付（dd/mm/yyyy）を、後ろの行から順に、重なりを除いて返します。"""
+    dates: list[str] = []
     for line in reversed(lines):
         compact = re.sub(r"\s+", "", unicodedata.normalize("NFKC", line))
         match = _DATE_RE.search(compact)
         if match and 1 <= int(match.group(1)) <= 31 and 1 <= int(match.group(2)) <= 12:
-            return f"{match.group(1)}/{match.group(2)}/{match.group(3)}"
-    return ""
+            date = f"{match.group(1)}/{match.group(2)}/{match.group(3)}"
+            if date not in dates:
+                dates.append(date)
+    return dates
+
+
+def extract_tile_date(lines: list[str]) -> str:
+    """読んだ行の中から、日付（dd/mm/yyyy）を探します。"""
+    dates = extract_tile_dates(lines)
+    return dates[0] if dates else ""
 
 
 def tile_text_from_lines(lines: list[str] | None) -> TileText | None:
     if lines is None:
         return None
     cleaned = [line.strip() for line in lines if line and line.strip()]
-    return TileText(lines=cleaned, date=extract_tile_date(cleaned))
+    dates = extract_tile_dates(cleaned)
+    return TileText(lines=cleaned, date=dates[0] if dates else "", dates=tuple(dates))
 
 
 def text_similarity(lines: list[str], expected: str) -> float:
@@ -3189,7 +3204,7 @@ class EntryScore:
 
 
 def score_entry(text: TileText, entry: DesignEntry) -> EntryScore:
-    date_match = bool(text.date) and text.date == entry.date
+    date_match = text.has_date(entry.date)
     title = text_similarity(text.lines, entry.title)
     creator = text_similarity(text.lines, entry.creator)
     return EntryScore(total=(2.0 if date_match else 0.0) + 1.5 * title + 0.5 * creator,
@@ -3237,6 +3252,7 @@ def identify_selection(text: TileText | None, row: str, entries: list[DesignEntr
     段が合う位置だけを採点し、「言えるほど近い」物のうち一番近い物が 1 つに決まるときだけ "found" を返します。
     同じ題名・日付の枠（取り直した物など）が並んで決めきれないときは "ambiguous"、読めないときは "unknown"。
     require_date のときは、日付まで合う物だけを「言えるほど近い」と見なします（マイデザインの画面だと確認するため）。
+    日付の数字を読み違えることがあるので、日付が読めていて、題名と作成者の両方がよく合う物も含めます。
     """
     if not entries:
         return Location("unknown", detail="no-entries")
@@ -3245,7 +3261,8 @@ def identify_selection(text: TileText | None, row: str, entries: list[DesignEntr
     start = 0 if row == "U" else 1
     scored = [(score_entry(text, entries[index]), index) for index in range(start, len(entries), 2)]
     confident = [(score, index) for score, index in scored
-                 if score.confident and (score.date_match or not require_date)]
+                 if score.confident and (score.date_match or not require_date
+                                         or (text.date and score.title >= 0.8 and score.creator >= 0.8))]
     if not confident:
         return Location("unknown", detail="no-confident-entry")
     best = max(score.total for score, _index in confident)
@@ -3799,16 +3816,16 @@ class ScreenAssist:
                 return InplaceStart("stop", expected=expected, reason=_("FH6 の画面でマイデザインの選択枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。"))
             text = self._read(sight)
             location = identify_selection(text, sight.row, entries, require_date=True)
-            self._log(f"inplace: attempt={attempt} row={sight.row} date={text.date if text else ''!r} "
+            self._log(f"inplace: attempt={attempt} row={sight.row} date={'|'.join(text.dates) if text else ''!r} "
                       f"lines={len(text.lines) if text else 0} "
                       f"result={location.status} index={location.index} expected={expected} {location.detail}")
             if location.status != "unknown":
                 break
         if location.status == "unknown":
-            # 文字がほとんど読めない、または日付だけは保存データにあるときは、読み取りの失敗と見なして開き直す。
-            # はっきり読めた文字がどれとも合わないときは、ほかの画面なので止める
+            # 文字がほとんど読めない、または枠に日付があるときは、読み取りの失敗と見なして開き直す。
+            # はっきり読めたのに日付が無いときは、ほかの画面なので止める
             readable = text is not None and any(normalize_match_text(line) for line in text.lines)
-            if expected >= 0 and (not readable or (text.date and any(entry.date == text.date for entry in entries))):
+            if expected >= 0 and (not readable or text.date):
                 return InplaceStart("fallback", expected=expected, unread=True,
                                     reason=_("選択枠の題名・日付を読み取れませんでした"))
             return InplaceStart("stop", expected=expected, reason=inplace_unknown_message())
