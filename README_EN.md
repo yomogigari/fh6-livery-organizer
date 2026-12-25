@@ -16,6 +16,10 @@ This repository and the release package contain three tools:
 
 **v1.0.0** (release date 2026-12-25) is the first official release. It brings many fixes that make **Livery Viewer for FH6** look closer to the game, and adds the "Studio (game)" lighting with the reflections and backdrop of the game's studio. **Navigator Bridge for FH6** can now move the cursor without bringing FH6 to the front. The kit for building the Windows EXEs yourself is now also published in this repository.
 
+> [!TIP]
+> ### ✨ [How do I use the latest features?](docs/LATEST-FEATURES_EN.md)
+> One page with the settings for the newer features: the game's studio backdrop, reflections on the floor and the car, garage walls, two cars side by side, moving without bringing FH6 to the front, and moving without reopening My Designs.
+
 > [!IMPORTANT]
 > FH6's internal save-data and asset formats are not public specifications, and some parsing behavior is based on observations from real data. The 3D rendering of Livery Viewer for FH6 does not exactly match the in-game appearance.
 
@@ -270,7 +274,7 @@ The release ZIP does not include the source code or a Python version. The source
 | `src/organizer/` | Livery Organizer for FH6 (Python) |
 | `src/navigator_bridge/` | Navigator Bridge for FH6 (Python) |
 | `src/viewer/` | Livery Viewer for FH6 (Python, JavaScript, Rust) |
-| `docs/` | Internationalization policy, 3D preview and GameDB, release documents (`docs/releases/`) |
+| `docs/` | How to use the latest features, internationalization policy, 3D preview and GameDB, release documents (`docs/releases/`) |
 | `build-kit/` | Build kit for the Windows EXEs and the release ZIP ([description](build-kit/README_EN.md)) |
 | `tests/` | Tests |
 

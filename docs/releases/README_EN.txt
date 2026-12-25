@@ -32,6 +32,12 @@ All three tools are v1.0.0. They share settings such as the language, theme
 (Follow system / Light / Dark), and the FH6 installation and GameSave folders.
 Replace the three tools together.
 
+* How do I use the latest features?
+  The settings for floor and body reflections, garage walls, two cars side by
+  side, moving without bringing FH6 to the front, and moving without reopening
+  My Designs are explained on this page:
+  https://github.com/yomogigari/fh6-livery-organizer/blob/main/docs/LATEST-FEATURES_EN.md
+
 The release ZIP contains only the EXEs and the files they need to run. The Python
 version (python folder) is not included. The source code is published in the
 GitHub repository.

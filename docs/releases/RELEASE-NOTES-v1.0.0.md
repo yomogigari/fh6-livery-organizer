@@ -12,6 +12,9 @@ Livery Organizer for FH6・Livery Viewer for FH6・Navigator Bridge for FH6 の3
 > **3つのツールは、まとめて v1.0.0 に入れ替えてください。**
 > 入れ替えた後は、新しいOrganizerの「連携の登録・解除」で「まとめて登録」を実行してください。
 
+> [!TIP]
+> 新しい機能を使うための設定は、[最新機能を利用するには？](../LATEST-FEATURES.md) にまとめています。
+
 ## v1.0.0 でできること
 
 | ツール | 主な機能 |

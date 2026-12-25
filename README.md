@@ -16,6 +16,10 @@ GameSaveから取得した情報をもとに、サムネイル付きのHTMLレ�
 
 **v1.0.0**（公開日 2026-12-25）は、最初の正式版です。**Livery Viewer for FH6** の見た目をゲームに近づける修正をまとめて行い、照明に、ゲームのスタジオの映り込みと背景を使う「スタジオ（ゲーム）」を追加しました。**Navigator Bridge for FH6** は、FH6を前面に表示しなくても移動できるようになりました。Windows EXEを自分でビルドするためのビルドキットも、このリポジトリで公開しました。
 
+> [!TIP]
+> ### ✨ [最新機能を利用するには？](docs/LATEST-FEATURES.md)
+> ゲームのスタジオの背景・床や車体への映り込み・ガレージの壁・2台を左右に並べる表示・FH6を前面に出さない移動・マイデザインを開き直さない移動など、新しい機能を使うための設定を1ページにまとめました。
+
 > [!IMPORTANT]
 > FH6の内部データ形式は公式仕様として公開されているものではなく、解析処理の一部は実データの観測に基づいています。Livery Viewer for FH6 の3D表示は、ゲーム内の見た目と完全には一致しません。
 
@@ -297,7 +301,7 @@ Livery Viewer for FH6 と Navigator Bridge for FH6 は任意機能です。使�
 | `src/organizer/` | Livery Organizer for FH6（Python） |
 | `src/navigator_bridge/` | Navigator Bridge for FH6（Python） |
 | `src/viewer/` | Livery Viewer for FH6（Python・JavaScript・Rust） |
-| `docs/` | 多言語対応の方針、3DプレビューとGameDB、配布物の文書（`docs/releases/`） |
+| `docs/` | 最新機能の使い方、多言語対応の方針、3DプレビューとGameDB、配布物の文書（`docs/releases/`） |
 | `build-kit/` | Windows EXEと配布ZIPを作るビルドキット（[説明](build-kit/README.md)） |
 | `tests/` | テスト |
 

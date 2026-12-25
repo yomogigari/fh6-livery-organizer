@@ -50,6 +50,10 @@
 
 - 画面・レポートのヘルプ・説明書の日本語を、自然な表現に見直しました。Navigator Bridge の説明を、FH6 を前面に表示せずに送る方法に合わせました。
 
+### 説明書
+
+- 新しい機能を使うための設定をまとめた「最新機能を利用するには？」（`docs/LATEST-FEATURES.md`、英語版は `docs/LATEST-FEATURES_EN.md`）を追加し、README からリンクしました。
+
 ### ソースコード
 
 - Windows EXE と配布ZIPを作るビルドキットを、リポジトリの `build-kit/` で公開しました（配布ZIPには含めません）。

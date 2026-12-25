@@ -29,6 +29,11 @@ Navigator Bridge for FH6 は、FH6を前面に表示しなくても、カーソ�
 FH6本体とGameSaveのフォルダーなどの設定を共有します。
 3つのツールは、まとめて入れ替えてください。
 
+◆ 最新機能を利用するには？
+  床や車体への映り込み・ガレージの壁・2台を並べる表示・FH6を前面に出さない移動・
+  マイデザインを開き直さない移動などの設定を、次のページにまとめています。
+  https://github.com/yomogigari/fh6-livery-organizer/blob/main/docs/LATEST-FEATURES.md
+
 配布ZIPには、EXEとEXEの動作に必要なファイルだけを含めます。Python版（pythonフォルダー）は
 含めません。ソースコードはGitHubのリポジトリで公開しています。
 
