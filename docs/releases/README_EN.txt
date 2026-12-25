@@ -144,8 +144,8 @@ on the FH6 car body. It reads the FH6 game assets and the GameSave livery
   rotate, Lights, image saving, Quit Viewer) are always shown, and "Body &
   parts", "Display" (Image quality, Auto-rotate speed, Language), "Lighting"
   (Game style, Xbox style, Garage (game reflections), Studio (game), Studio
-  style, Light color, Reflect the car on the floor, Match HDR display look, Show
-  garage walls), "No livery", and "Demo privacy" are grouped into collapsible
+  style, Light color, Reflections on the car, Reflect the car on the floor,
+  Match HDR display look, Show garage walls), "No livery", and "Demo privacy" are grouped into collapsible
   sections. The settings chosen in the window and the window size and position
   are used again the next time.
 - The "Studio (game)" lighting shows the lights, reflections and backdrop of the

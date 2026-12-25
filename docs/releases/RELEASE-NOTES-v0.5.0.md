@@ -8,12 +8,12 @@ Livery Organizer for FH6 v0.5.0 Previewでは、レポートのペイントを�
 
 ## Livery Viewer for FH6（3Dプレビュー）
 
-レポートの各カードに「プレビュー」を追加しました。押すと、そのペイントを車体に貼った3D表示が Livery Viewer for FH6 の窓で開きます。
+レポートの各カードに「プレビュー」を追加しました。押すと、そのペイントを車体に貼った3D表示が Livery Viewer for FH6 のウィンドウで開きます。
 
 - FH6本体のゲームアセットとGameSaveのペイントを読み取り専用で読み、パソコンの中でWebGL2で描画します。GameSaveやゲームのファイルを書き換えることはありません。
-- 窓は1つを使い回し、次のペイントも同じ窓で開きます。同じ車のペイントは約1秒で切り替わります。
+- ウィンドウは1つを使い回し、次のペイントも同じウィンドウで開きます。同じ車のペイントは約1秒で切り替わります。
 - 初めて表示する車の準備の結果を、レポートの出力先の中の `preview-cache`（既定は `%USERPROFILE%\Documents\Livery-Organizer-for-FH6\preview-cache`）に残し、2回目から速く開きます。
-- 窓を閉じた後も10分間は裏で待機し、次の表示を速くします。Organizerの起動時にも、窓を出さずにViewerを準備しておきます（Viewerの設定画面の「Organizerの起動時に3Dプレビューを準備しておく」で切り替えられます）。すぐに終わらせたいときは、プレビュー画面の右上の「Viewerを終了」を押します。
+- ウィンドウを閉じた後も10分間は裏で待機し、次の表示を速くします。Organizerの起動時にも、ウィンドウを出さずにViewerを準備しておきます（Viewerの設定画面の「Organizerの起動時に3Dプレビューを準備しておく」で切り替えられます）。すぐに終わらせたいときは、プレビュー画面の右上の「Viewerを終了」を押します。
 - 表示はゲーム内の見た目と完全には一致しません。
 
 ### 画像の保存
@@ -107,7 +107,7 @@ Windows EXEを自分でビルドするためのBuild Kitや詳細なビルド手
 
 ## ソースから動かす場合
 
-Livery Viewer for FH6 のソース（`src/viewer`）も公開しています。uv と Python 3.12 を使い、`start-viewer-gui.cmd`（黒い窓を出さない場合は `start-viewer-gui-quiet.vbs`）で設定画面を開きます。ソースには速くする部品（DLL）が無く、同じ計算をPythonで行うため、表示までの時間は長くなります。
+Livery Viewer for FH6 のソース（`src/viewer`）も公開しています。uv と Python 3.12 を使い、`start-viewer-gui.cmd`（コンソールウィンドウを出さない場合は `start-viewer-gui-quiet.vbs`）で設定画面を開きます。ソースには速くする部品（DLL）が無く、同じ計算をPythonで行うため、表示までの時間は長くなります。
 
 ## 注意
 

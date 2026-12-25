@@ -27,6 +27,7 @@ This repository and the release package contain three tools:
 ### Livery Viewer for FH6: studio lighting and visual fixes
 
 - **"Studio (game)" lighting**: shows the car with the lights, reflections and backdrop of the game's Autoshow studio. Deep paint colors, mirror-like metal wheels and dark windows look closer to the game than with the other lighting choices. **Reflect the car on the floor** mirrors the car on the floor (Off, When still or Always).
+- **"Reflections on the car" can be turned off**: the body, glass and wheels then no longer reflect the surroundings or lights, so that you see only the colors and shapes of the livery.
 - **Reflections and gloss**: fixed an issue where the surface direction was off on some parts, so that reflections on doors and other parts looked different from the rest of the body (674 vehicles). Lamp lenses now reflect the surroundings, and the strength of the window reflections now matches the game.
 - **Factory colors and factory liveries**: fixed valve covers and other parts shown in the wrong color, and factory patterns shown as black blocks or hiding their text. Single-color stripes and number circles are now shown.
 
@@ -100,7 +101,7 @@ You can also choose a `Livery_*` folder in the Viewer settings window. **Choose*
 
 The Windows integration registration stores the Viewer's **absolute path**. If you move the Viewer folder, run "Register Organizer integration" again from the moved Viewer. Before removing the Viewer, run "Remove Organizer integration" in the settings window.
 
-At the top right of the preview window, the frequently used controls (Auto rotate, Lights, image saving, Quit Viewer) are always shown, and **Body & parts** (body kit, parts, wheel size, open and close, flip the car), **Display** (Image quality, Auto-rotate speed, Language), **Lighting** (Game style, Xbox style, Garage (game reflections), Studio (game), Studio style, Light color, Reflect the car on the floor, Match HDR display look, Show garage walls), **No livery**, and **Demo privacy** are grouped into collapsible sections. The settings chosen in the window and the window size and position are used again the next time.
+At the top right of the preview window, the frequently used controls (Auto rotate, Lights, image saving, Quit Viewer) are always shown, and **Body & parts** (body kit, parts, wheel size, open and close, flip the car), **Display** (Image quality, Auto-rotate speed, Language), **Lighting** (Game style, Xbox style, Garage (game reflections), Studio (game), Studio style, Light color, Reflections on the car, Reflect the car on the floor, Match HDR display look, Show garage walls), **No livery**, and **Demo privacy** are grouped into collapsible sections. The settings chosen in the window and the window size and position are used again the next time.
 
 Main things you can do in the 3D preview window (see [src/viewer/README.md](src/viewer/README.md) for details):
 
