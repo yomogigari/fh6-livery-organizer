@@ -199,6 +199,20 @@ SMOKE_SCRIPT = r"""
     assert(grid?.querySelectorAll(".compare-item").length === 2, "compare view did not render 2 cards");
     assert(grid?.textContent?.includes("作成方法監査"), "authorship audit is missing from compare view");
     assert(grid?.textContent?.includes("5/5"), "authorship audit score is missing from compare view");
+    assert(grid.querySelectorAll("[data-compare-zoom]").length === grid.querySelectorAll("img.livery-image, .card-media img").length, "compare images cannot be enlarged");
+    grid.querySelector(".tag-add").click();
+    const tagInput = document.getElementById("tagPopoverInput");
+    tagInput.value = "smoke-tag";
+    document.getElementById("tagPopoverForm").requestSubmit();
+    document.querySelector("#tagPopoverList [data-tag='smoke-tag'][aria-pressed='true']").click();
+    assert(loadCardMeta(first).tags === "", "tag popover did not remove the tag");
+    tagInput.value = "smoke-tag";
+    document.getElementById("tagPopoverForm").requestSubmit();
+    closeTagPopover();
+    assert(loadCardMeta(first).tags === "smoke-tag", "tag popover did not save the tag");
+    assert(!document.getElementById("tagStatAction").classList.contains("hidden"), "tag filter is missing from the header");
+    grid = document.getElementById("compareGrid");
+    assert(grid.querySelector(".tag-chip")?.textContent === "smoke-tag", "compare view did not redraw tags");
     const deleteButton = [...grid.querySelectorAll('[data-compare-state="delete"]')]
       .find(button => button.dataset.compareKey === first.dataset.key);
     assert(deleteButton, "delete-candidate button is missing");

@@ -22,7 +22,7 @@ https://www.xbox.com/ja-JP/developers/rules
 
 任意の「Navigator Bridge for FH6」連携では、BridgeはForza Horizon 6を
 フォアグラウンドへ切り替え、通常のマイデザイン位置移動ではカーソル「左」「右」「下」だけを
-送信します。さらに利用者が「#001Uへ戻す」をONにした場合に限り、移動開始前の固定操作として
+送信します。さらに利用者が「#001Uへ戻す」をオンにした場合に限り、移動開始前の固定操作として
 Escを1回、Return（RET/Enter）を1回、この順序で送信します。任意のキーコード・キー名・
 キー順序を外部から指定する機能は持たせません。上・文字キー・ファンクションキーなどは
 送信せず、最終的な確認・選択・削除は利用者が行います。
@@ -30,12 +30,12 @@ Escを1回、Return（RET/Enter）を1回、この順序で送信します。任
 Bridgeはゲーム内部のペイント位置やカーソル位置を読み取りません。Organizerから渡された移動先と
 設定値に従って、指定された間隔で固定されたキー入力を送信する方式です。FH6ウィンドウの検出と、
 入力前に送り先がFH6のウィンドウであることの確認は行います（既定はFH6を前面に表示せずに送り、予備として前面に表示して送ることもできます）。
-Bridgeの「画面の確認」が入のときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャして題名・日付を
+Bridgeの「画面の確認」がオンのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャして題名・日付を
 読み、移動した位置を確認して、違っていれば左・右・下を送り直します。そのために、Organizerは
 移動先のペイントのフォルダー名（Livery_*）もBridgeへ渡します。
-Bridgeの「その場から移動する」（初期値は切）が入のときは、同じ読み取りで今の位置を特定し、
+Bridgeの「その場から移動する」（初期値はオフ）がオンのときは、同じ読み取りで今の位置を特定し、
 マイデザインを開き直さずに差の分だけ送ります（下段から上段へ移るときだけ上キーを1回）。
-画面の確認が切のとき、または画面をキャプチャできない・読み取れないときは、PCやFH6の処理負荷などでキー入力が
+画面の確認がオフのとき、または画面をキャプチャできない・読み取れないときは、PCやFH6の処理負荷などでキー入力が
 取りこぼされると、指定位置からカーソルがずれる場合があります。必要に応じてキー間隔や
 各待ち時間を長めに調整してください。
 
@@ -5656,7 +5656,7 @@ def write_report(
     export_excel: bool = EXPORT_EXCEL_DEFAULT,
 ) -> Path:
     """content_threshold_percent は類似候補「中身が近い」の一致の割合（60・70・80・90。省くと 70）です。
-    export_excel が切のときは livery-organizer-for-fh6.xlsx を作らず、レポートにも Excel のボタン・説明を出しません
+    export_excel がオフのときは livery-organizer-for-fh6.xlsx を作らず、レポートにも Excel のボタン・説明を出しません
     （前に作った xlsx が出力先に残っていても、利用者のファイルなので消しません）。"""
     # v0.4.40: レポート書込層でも読み取り専用境界を強制し、
     # 直接関数呼び出しでGUI/CLIのチェックを迂回できないようにします。
@@ -6431,7 +6431,7 @@ def write_report(
     </details>
 
     <details class="personal-meta compact-optional-personal">
-      <summary class="compare-user-data"><span class="personal-label">{html.escape(report_text("タグ・メモ", "Tags & Notes"))}</span><span class="tag-peek"></span><span class="tag-more"></span></summary>
+      <summary class="compare-user-data"><span class="personal-label">{html.escape(report_text("タグ・メモ", "Tags & Notes"))}</span><span class="tag-peek"></span><span class="tag-more"></span><button type="button" class="tag-add" title="タグを付ける" aria-label="タグを付ける">+</button></summary>
       <label>タグ<input class="tag-input" type="text" placeholder="例: 痛車, レーシング"></label>
       <label>メモ<textarea class="note-input" rows="2" placeholder="このペイントについてのメモ"></textarea></label>
     </details>
@@ -13058,6 +13058,146 @@ body.compact .card .topline .icon-trash {{
   border-radius:7px;
 }}
 
+/* 比較画面：一覧のカードと同じ配置にします。 */
+.compare-item .card-media {{
+  margin:-10px -10px 0;
+}}
+.compare-item .card-media img {{
+  border-radius:0;
+  cursor:zoom-in;
+}}
+.compare-item .card-media img:focus-visible {{
+  outline:3px solid var(--accent);
+  outline-offset:-3px;
+}}
+.card-corner .select-spacer {{
+  margin-right:auto;
+}}
+.compare-title-user-data {{
+  font-size:15.5px;
+  font-weight:800;
+  line-height:1.3;
+  overflow-wrap:anywhere;
+}}
+.compare-vehicle-user-data {{
+  color:var(--muted);
+  font-size:12px;
+}}
+.compare-meta dd.differs,
+.compare-description.differs {{
+  justify-self:start;
+  padding:0 6px;
+  border-radius:6px;
+  background:color-mix(in srgb, #e0a526 24%, transparent);
+}}
+.compare-meta dd.differs {{
+  font-weight:800;
+}}
+.compare-meta small {{
+  opacity:.8;
+}}
+.compare-diff-note {{
+  margin:-4px 0 10px;
+}}
+.compare-topline {{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+}}
+.compare-topline .fh6-location-buttons {{
+  margin-right:auto;
+}}
+.compare-item .compare-tags {{
+  margin-top:auto;
+}}
+.compare-tags {{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:4px;
+  font-size:11.5px;
+  font-weight:700;
+}}
+.tag-chip {{
+  padding:1px 7px;
+  border:1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  border-radius:9px;
+  background:color-mix(in srgb, var(--accent) 12%, var(--surface));
+  font-size:10.5px;
+}}
+
+/* タグを付ける「+」と、よく使うタグの小さな画面 */
+.tag-add {{
+  flex:0 0 auto;
+  width:20px;
+  height:18px;
+  min-height:0;
+  padding:0;
+  border:1px dashed color-mix(in srgb, var(--accent) 55%, var(--line));
+  border-radius:9px;
+  color:var(--muted);
+  font-size:12px;
+  line-height:14px;
+}}
+.tag-add:hover:not(:disabled) {{
+  transform:none;
+  background:var(--accent);
+  color:white;
+}}
+.tag-popover {{
+  position:fixed;
+  z-index:155;
+  box-sizing:border-box;
+  width:min(300px, calc(100vw - 16px));
+  padding:10px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--surface-elevated);
+  box-shadow:0 14px 36px rgba(0, 0, 0, .35);
+}}
+.tag-popover-list {{
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px;
+  max-height:190px;
+  overflow:auto;
+}}
+.tag-popover-list:not(:empty) {{
+  margin:7px 0 9px;
+}}
+.tag-popover-list button {{
+  min-height:26px;
+  max-width:100%;
+  padding:2px 9px;
+  border-radius:13px;
+  font-size:12px;
+  overflow-wrap:anywhere;
+}}
+.tag-popover-list button small {{
+  margin-left:5px;
+  opacity:.65;
+}}
+.tag-popover-list button[aria-pressed="true"] {{
+  border-color:var(--accent);
+  background:var(--accent);
+  color:white;
+}}
+.tag-popover form {{
+  display:flex;
+  gap:6px;
+}}
+.tag-popover input {{
+  flex:1 1 auto;
+  min-width:0;
+  min-height:32px;
+  padding:4px 9px;
+}}
+.tag-popover form button {{
+  min-height:32px;
+  padding:4px 12px;
+}}
+
 @media (max-width:540px) {{
   header > :not(.stat-quick-filter-panel) {{
     margin-inline:8px;
@@ -13129,6 +13269,12 @@ body.compact .card .topline .icon-trash {{
         title="年式で絞り込み">
         <span class="stat-value">{f"{oldest_year}–{newest_year}" if oldest_year and newest_year else "—"}</span><span class="stat-label">年式</span>
         <span id="yearStatHint" class="stat-filter-hint">絞り込み ▾</span>
+      </button>
+      <button id="tagStatAction" class="stat-card stat-filter-card hidden" type="button"
+        data-stat-filter-target="tagFilter" aria-expanded="false" aria-controls="statQuickFilterPanel"
+        title="タグで絞り込み">
+        <div id="tagStatValue" class="stat-value">0</div><div class="stat-label">タグ</div>
+        <span id="tagStatHint" class="stat-filter-hint">絞り込み ▾</span>
       </button>
       <button id="undecidedStatAction" class="stat-card live-stat stat-filter-card" type="button"
         aria-pressed="false" title="未決定のみ表示">
@@ -13571,9 +13717,9 @@ body.compact .card .topline .icon-trash {{
           <button id="firstUnfinishedVehicle" type="button" data-first-unfinished-vehicle title="現在の表示条件で最初の未完了車種へ移動します">最初の未完了車種へ</button>
           <button id="previousUnfinishedVehicle" type="button" data-previous-unfinished-vehicle title="現在の表示条件で前の未完了車種へ移動します">前の未完了車種へ</button>
           <button id="nextUnfinishedVehicle" type="button" data-next-unfinished-vehicle title="現在の表示条件で次の未完了車種へ移動します">次の未完了車種へ</button>
-          <button id="sequentialModeToggle" type="button" title="ONにするとK/Dで判定したあと次の未決定へ自動移動します">連続整理: OFF</button>
+          <button id="sequentialModeToggle" type="button" title="オンにするとK/Dで判定したあと次の未決定へ自動移動します">連続整理: OFF</button>
         </div>
-        <span class="small">Nキーでも次の未決定へ移動できます。未完了車種は現在の表示順を基準に先頭 / 前 / 次へ移動でき、Vキーで次、Shift+Vで前へ移動します。連続整理ON時はK/Dのあと自動で次へ進みます。</span>
+        <span class="small">Nキーでも次の未決定へ移動できます。未完了車種は現在の表示順を基準に先頭 / 前 / 次へ移動でき、Vキーで次、Shift+Vで前へ移動します。連続整理オン時はK/Dのあと自動で次へ進みます。</span>
       </section>
 
       <section class="secondary-action-group" aria-labelledby="secondaryCreatorColorTitle">
@@ -13754,9 +13900,9 @@ body.compact .card .topline .icon-trash {{
       <p><b class="fh6-foot-label">位置・車種ジャンプ</b><b>537 / #537</b> の実スロット通し番号、<b>#269U / #269D</b> の列＋U/D 位置（U = 上段、D = 下段）、または <b>RX-7</b> のような車種名を指定できます。車種名は年式・メーカー・車名を対象に部分一致し、↑ / ↓ で候補を選択できます。候補を選ばずに Enter または「移動」を押すと、一致した各車種を1車種1位置ずつ巡回します。候補を選んで Enter すると、その1車種に属する実スロットを巡回します。検索を確定した後は <b>Shift+→</b> で次の一致、<b>Shift+←</b> で前の一致へ移動し、末尾では先頭へ循環します。<b>J</b> でジャンプ入力欄へ戻れます。</p>
       <p><b class="fh6-foot-label">重複と仮削除</b>完全一致の再ダウンロードも別ペイントとして表示し、FH6 本体の実スロット位置を維持します。FH6 で削除したデザインをカードの <b>ゴミ箱のアイコン（FH6で削除済み）</b> で一時的に非表示にすると、残りの実スロット番号と FH6 位置をその場で詰め直します。上部の <b>FH6削除済み（仮）</b> から、1 件ずつまたは全件を復元できます。仮削除は現在の生成 HTML 専用の localStorage に保存し、新しい HTML には引き継ぎません。再 DL 完全一致は {stats.get("fh6_exact_duplicate_groups", 0)} 組 / {stats.get("fh6_exact_duplicate_cards", 0)} 件（余分 {stats.get("fh6_exact_duplicate_instances", 0)} 件）です。「再DL重複のみ」から直接絞り込めます。</p>
       <p><b class="fh6-foot-label">FH6で選択デザインへ移動</b>カードの実スロット番号 <b>#603</b> または FH6 位置 <b>#302U</b> をクリックすると、そのデザインを Organizer 全体の FH6 移動対象に設定します。メーカー順・車名順・作成者順などの他の並び順や、類似ペイント比較・再 DL 重複整理画面からも同じ対象を選択できます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定を行いません。目的の位置へ移動した後、利用者が FH6 で「デザインを読み込み」を実行すると、現在運転しているマシンへそのペイントを適用できます。FH6 で不要なペイントを削除した場合は「FH6で削除済み（仮）」へ反映すると、残りの実スロット番号と FH6 位置を再計算して次の整理へ進めます。</p>
-      <p><b class="fh6-foot-label">#001Uへ戻す</b>このオプションを ON にした場合だけ、移動前に <b>ESC → RET</b> を各 1 回、固定順序で送って「マイデザイン」を開き直します。標準待ち時間は <b>ESC 後 500 ms / RET 後 1000 ms</b> です。任意のキーコード・キー名・キー順序は指定できず、文字キー、ファンクションキーなどは送信しません。上キーは、Bridge の「その場から移動する」が入で、FH6 の画面の選択枠が下段にあると読めたときだけ、上段へ移るために送ります。</p>
+      <p><b class="fh6-foot-label">#001Uへ戻す</b>このオプションをオンにした場合だけ、移動前に <b>ESC → RET</b> を各 1 回、固定順序で送って「マイデザイン」を開き直します。標準待ち時間は <b>ESC 後 500 ms / RET 後 1000 ms</b> です。任意のキーコード・キー名・キー順序は指定できず、文字キー、ファンクションキーなどは送信しません。上キーは、Bridge の「その場から移動する」が入で、FH6 の画面の選択枠が下段にあると読めたときだけ、上段へ移るために送ります。</p>
       <p><b class="fh6-foot-label">プレビュー</b>FH6本体パスを確認できたレポートでは、各カードからLivery Viewer for FH6でペイントを3D表示できます。表示はゲーム内の見た目と完全には一致しません。初回だけ、Livery Viewer for FH6の設定画面で「Organizer連携を登録」を実行してください。GameSaveやFH6本体へ書き込みません。</p>
-      <p><b class="fh6-foot-label">Bridge連携</b>Navigator Bridge はシングルインスタンスで動作し、Organizer から Bridge モードで起動した場合は GUI を表示しません。初回だけ Navigator Bridge 側で「連携を登録」を実行し、ブラウザが外部アプリを開く確認を表示した場合は許可してください。Bridge 本体を別フォルダへ移動した場合やファイル名を変更した場合は、移動後の場所から再登録します。Bridge はゲーム内部のペイント位置・カーソル位置を読み取りません。Bridge の画面で「画面の確認」を入にしている間は、FH6 のウィンドウの左端の列（選択枠の付近）だけをキャプチャして題名・日付を読み、移動した位置を確認して、違っていれば左・右・下を送り直します。Bridge の画面で「その場から移動する」（初期値は切）を入にすると、マイデザインを開き直さず、画面で読んだ今の位置から差の分だけ送ります（下段から上段へ移るときだけ上キーを 1 回。マイデザインの画面だと確認できないときは、キーを送らずに止めます）。画面をキャプチャできない・読めないときは、設定した間隔で固定キー入力を送信するだけになり、PC や FH6 の処理負荷で入力が取りこぼされると指定位置からずれる場合があります。その場合はキー間隔や各待ち時間を長くしてください。</p>
+      <p><b class="fh6-foot-label">Bridge連携</b>Navigator Bridge はシングルインスタンスで動作し、Organizer から Bridge モードで起動した場合は GUI を表示しません。初回だけ Navigator Bridge 側で「連携を登録」を実行し、ブラウザが外部アプリを開く確認を表示した場合は許可してください。Bridge 本体を別フォルダへ移動した場合やファイル名を変更した場合は、移動後の場所から再登録します。Bridge はゲーム内部のペイント位置・カーソル位置を読み取りません。Bridge の画面で「画面の確認」をオンにしている間は、FH6 のウィンドウの左端の列（選択枠の付近）だけをキャプチャして題名・日付を読み、移動した位置を確認して、違っていれば左・右・下を送り直します。Bridge の画面で「その場から移動する」（初期値はオフ）をオンにすると、マイデザインを開き直さず、画面で読んだ今の位置から差の分だけ送ります（下段から上段へ移るときだけ上キーを 1 回。マイデザインの画面だと確認できないときは、キーを送らずに止めます）。画面をキャプチャできない・読めないときは、設定した間隔で固定キー入力を送信するだけになり、PC や FH6 の処理負荷で入力が取りこぼされると指定位置からずれる場合があります。その場合はキー間隔や各待ち時間を長くしてください。</p>
     </div>
   </section>
 
@@ -13803,7 +13949,7 @@ body.compact .card .topline .icon-trash {{
       <ol>
         <li>車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探します。カードまたは比較画面の <b>#603 / #302U</b> などをクリックすると、FH6 移動対象として設定できます。<br><span>番号の左の「FH6で移動」を押すと、設定と移動を1回で行います。</span></li>
         <li><b>F</b> キー、または <b>FH6で選択デザインへ移動</b> を実行します。</li>
-        <li>Navigator Bridge は FH6 のウィンドウへ（既定では FH6 を前面に表示せずに）設定した間隔でキー入力を送り、選択した位置までカーソルを移動します。Bridge の「画面の確認」が入のときは、マイデザインを開き直した後に選択枠が出るまで待ち、着いた後に題名と日付を読んで位置を確認し、ずれていれば直します（2 回まで）。到着後の読み込み・確認・削除・確定は、利用者が FH6 で行います。</li>
+        <li>Navigator Bridge は FH6 のウィンドウへ（既定では FH6 を前面に表示せずに）設定した間隔でキー入力を送り、選択した位置までカーソルを移動します。Bridge の「画面の確認」がオンのときは、マイデザインを開き直した後に選択枠が出るまで待ち、着いた後に題名と日付を読んで位置を確認し、ずれていれば直します（2 回まで）。到着後の読み込み・確認・削除・確定は、利用者が FH6 で行います。</li>
       </ol>
     </section>
 
@@ -13851,7 +13997,7 @@ body.compact .card .topline .icon-trash {{
         <p>
           <b>車種数 / メーカー / 作成者数 / 年式</b> は、候補から値を選ぶクイック絞り込みです。
           候補検索、複数選択、「選択中のみ」「表示候補をすべて選択」「この項目を解除」を利用できます。
-          <b>未決定 / お気に入り / 後で確認 / 新規 / 類似候補</b> をクリックすると、対応する絞り込み条件を直接 ON / OFF できます。
+          <b>未決定 / お気に入り / 後で確認 / 新規 / 類似候補</b> をクリックすると、対応する絞り込み条件を直接オン・オフできます。
         </p>
         <div class="help-tip">
           同じ項目で複数候補を選ぶと <b>OR</b>、異なる項目を組み合わせると <b>AND</b> で絞り込みます。
@@ -13870,7 +14016,7 @@ body.compact .card .topline .icon-trash {{
             <tr><th><code>c:</code></th><td>Creator。作成者を検索します。</td></tr>
             <tr><th><code>n:</code></th><td>Name。タイトルを検索します。</td></tr>
             <tr><th><code>d:</code></th><td>Description。説明を検索します。</td></tr>
-            <tr><th><code>t:</code></th><td>Tag。ブラウザで設定したタグを検索します。カードのタグをクリックすると、同じタグのペイントだけを表示します。</td></tr>
+            <tr><th><code>t:</code></th><td>Tag。ブラウザで設定したタグを検索します。カードのタグをクリックすると、同じタグのペイントだけを表示します。「+」を押すと、よく使うタグを付け外しできます。</td></tr>
             <tr><th><code>m:</code></th><td>Memo。ブラウザで入力したメモを検索します。</td></tr>
           </tbody>
         </table>
@@ -13893,7 +14039,7 @@ body.compact .card .topline .icon-trash {{
                 <p><b>表示</b><br>FH6 に近い <b>2 段の横スクロール</b>で表示します。1 列目は <b>#001U / #001D</b>、2 列目は <b>#002U / #002D</b> のように位置を示します。カード内は <b>タイトル → 作成者 → 日付</b> の順です。完全一致の再ダウンロードも別ペイントとして扱い、FH6 本体と同じ実スロット位置を保ちます。</p>
                 <p><b>横移動</b><br>横スクロール、通常のマウスホイール（縦回転）、← / → キー、「前へ / 次へ」のいずれでも 1 列ずつ移動できます。先頭から左へ移動すると最後へ、最後から右へ移動すると先頭へ循環します。</p>
                 <p><b>位置・車種ジャンプ</b><br><b>537 / #537</b> の実スロット番号、<b>#269U / #269D</b> の列＋U/D 位置、または車種名の一部を指定できます。車種候補は年式・メーカー・車名を対象に部分一致し、↑ / ↓ で選択できます。候補を選ばずに Enter または「移動」を押すと、一致した各車種を1車種1位置ずつ巡回します。候補を選んで Enter すると、その1車種に属する実スロットを巡回します。検索を確定した後は <b>Shift+← / Shift+→</b> で前後の一致へ移動し、末尾では先頭へ循環します。<b>J</b> で入力欄へ戻り、Esc で候補を閉じます。</p>
-                <p><b>FH6で選択デザインへ移動</b><br>Organizer で車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探し、カードの <b>#603</b> や <b>#302U</b> をクリックして FH6 移動対象に設定します。他の並び順、類似ペイント比較、再 DL 重複整理画面でも同じ操作ができます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定は行いません。Bridge の「画面の確認」が入なら、選択枠が出るまで待ち、着いた後に位置を確認して直します。切にしているときや、FH6 の画面を読めないときに位置がずれる場合は、FH6 移動設定の待ち時間を長くしてください。</p>
+                <p><b>FH6で選択デザインへ移動</b><br>Organizer で車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探し、カードの <b>#603</b> や <b>#302U</b> をクリックして FH6 移動対象に設定します。他の並び順、類似ペイント比較、再 DL 重複整理画面でも同じ操作ができます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定は行いません。Bridge の「画面の確認」がオンなら、選択枠が出るまで待ち、着いた後に位置を確認して直します。オフにしているときや、FH6 の画面を読めないときに位置がずれる場合は、FH6 移動設定の待ち時間を長くしてください。</p>
                 <p><b>FH6で削除済み（仮）</b><br>FH6 で利用者が不要なデザインを削除した後、同じデザインを Organizer で一時的に非表示にすると、残りの実スロット番号と列＋U/D 位置を詰め直します。再計算した位置は次の Bridge 移動にも使います。上部の <b>FH6削除済み（仮）</b> から個別復元または全件復元ができます。復元画面では、車種・タイトル・作成者・元の実スロット番号 / FH6 位置で検索でき、FH6 表示日付と取得日時も確認できます。仮削除は現在の生成 HTML 専用で、新しい HTML には引き継ぎません。</p>
                 <p><b>絞り込み中</b><br>仮削除を反映した現在位置を維持し、表示対象がない列だけを省略します。ジャンプ先が絞り込みで非表示の場合は、条件を変更せずに案内を表示します。移動先は一時的に強調します。</p>
               </div>
@@ -14054,8 +14200,9 @@ body.compact .card .topline .icon-trash {{
         <p>
           類似候補があるカードには、判定理由に応じて <b>「画像一致 ○件」</b> または <b>「中身 ○% · ○件」</b> と表示します。
           同じ車種内の <b>サムネイル完全一致</b> または <b>ペイントの中身が近い</b> を手がかりに候補化します。
-          比較画面では、一致理由、取得日時、説明、整理状態、フィンガープリントを確認し、各ペイントの <b>残す / 削除候補 / 未決定</b> をその場で変更できます。
+          比較画面では、一致理由、説明、作成者、アップロード日、取得日時、バイナル数、作成方法監査、タグを確認し、各ペイントの <b>残す / 削除候補 / 未決定</b> をその場で変更できます。
           比較画面の変更は一覧カードと同じ保存・Undo 経路を使うため、閉じた後の一覧にも反映します。
+          色の付いた項目は、ペイントによって違う項目です。画像をクリックすると拡大し、← → キーで同じ位置のまま見比べられます。
         </p>
         <p>
           ペイントの中身は、図形の種類・位置・大きさ・色を丸めて比べ、一致が {content_threshold_percent}% 以上の物を候補にします。題名や作成者名が違っても、中身が同じなら候補になります。
@@ -14165,7 +14312,7 @@ body.compact .card .topline .icon-trash {{
           HTML だけを別 PC へ移しても元ブラウザの <code>localStorage</code> は移らないため、整理内容はユーザーデータ保存 / 復元で移行します。
         </p>
         <p>
-          通常出力は HTML です。「Excel（.xlsx）も作る」を入にした場合は Excel も作ります。
+          通常出力は HTML です。「Excel（.xlsx）も作る」をオンにした場合は Excel も作ります。
           「解析用データを data フォルダへ出力」を有効にした場合だけ、JSON / CSV の解析用データを追加生成します。
           解析用データは HTML 表示には不要です。
         </p>
@@ -14206,9 +14353,9 @@ body.compact .card .topline .icon-trash {{
           0 バイト以外で「読み取り不可ZIP」が表示された場合は、<code>--inspect-vehicle-assets</code> で FH6 本体を変更せず、空 ZIP と該当 ZIP の相対パス・例外種別・先頭シグネチャを確認できます。
         </p>
         <div class="help-tip">
-          出力構成には HTML を常に含み、「Excel（.xlsx）も作る」が入のときは Excel も含みます。
-          サムネイル埋め込みが ON の場合は HTML に画像を含め、OFF の場合は <code>thumbnails</code> フォルダも生成します。
-          解析データが ON の場合だけ <code>data</code> を追加します。
+          出力構成には HTML を常に含み、「Excel（.xlsx）も作る」がオンのときは Excel も含みます。
+          サムネイル埋め込みがオンの場合は HTML に画像を含め、オフの場合は <code>thumbnails</code> フォルダも生成します。
+          解析データがオンの場合だけ <code>data</code> を追加します。
         </div>
       </section>
 
@@ -14441,6 +14588,7 @@ body.compact .card .topline .icon-trash {{
       <button id="compareFh6Move" type="button" disabled aria-keyshortcuts="F" title="Fキーでも実行できます">FH6で選択デザインへ移動</button>
       <span id="compareSelectionCount" class="small compare-selection-count"></span>
     </div>
+    <div class="small compare-diff-note">色の付いた項目は、ペイントによって違う項目です。画像をクリックすると拡大し、← → キーで同じ位置のまま見比べられます。</div>
     <div id="compareGrid" class="compare-grid"></div>
   </div>
 </div>
@@ -14498,6 +14646,11 @@ body.compact .card .topline .icon-trash {{
     </div>
     <div id="removedBody"></div>
   </div>
+</div>
+<div id="tagPopover" class="tag-popover hidden" role="dialog" aria-label="タグを付ける">
+  <div class="small tag-popover-note">よく使うタグ（もう一度押すと外します）</div>
+  <div id="tagPopoverList" class="tag-popover-list"></div>
+  <form id="tagPopoverForm"><input id="tagPopoverInput" type="text" autocomplete="off" placeholder="新しいタグ" aria-label="新しいタグ"><button type="submit">追加</button></form>
 </div>
 <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="サムネイル拡大表示" aria-hidden="true" tabindex="-1">
   <button id="lightboxClose" type="button" aria-label="閉じる">×</button>
@@ -15559,6 +15712,8 @@ function rebuildTagFilter() {{
     tagFilter.appendChild(option);
   }});
   setFilterValues(tagFilter, current);
+  document.getElementById("tagStatValue").textContent = tags.size.toLocaleString(REPORT_LOCALE);
+  document.getElementById("tagStatAction").classList.toggle("hidden", !tags.size && !current.length);
   if (typeof renderDetailFilterChoices === "function") renderDetailFilterChoices(tagFilter);
 }}
 function stateKey(card) {{
@@ -16666,7 +16821,7 @@ function preview3dLinkHtml(card) {{
 function fh6CompareTempDeleteButtonHtml(card) {{
   const location = fh6LocationForCard(card);
   if (!location) return "";
-  return `<button type="button" class="fh6-temp-delete-action fh6-compare-temp-delete-action" data-compare-temp-delete="${{escapeCompareHtml(location.instanceId)}}" title="FH6でこのデザインを削除した後、現在のHTML上でも一時的に除外して位置を詰め直します">FH6で削除済み</button>`;
+  return `<button type="button" class="card-icon icon-trash fh6-temp-delete-action fh6-compare-temp-delete-action" data-compare-temp-delete="${{escapeCompareHtml(location.instanceId)}}" title="FH6で削除済み: FH6でこのデザインを削除した後、現在のHTML上でも一時的に除外して位置を詰め直します" aria-label="FH6で削除済み"></button>`;
 }}
 
 const FH6_NAVIGATOR_SETTINGS_KEY = "navigator-bridge-for-fh6-settings-v1";
@@ -18170,6 +18325,7 @@ function updateFilterSelectionUi() {{
   updateStatFilterUi("makeStatAction", "makeStatHint", makeFilter, "メーカーで絞り込み");
   updateStatFilterUi("creatorStatAction", "creatorStatHint", creatorFilter, "作成者で絞り込み");
   updateStatFilterUi("yearStatAction", "yearStatHint", yearFilter, "年式で絞り込み");
+  updateStatFilterUi("tagStatAction", "tagStatHint", tagFilter, "タグで絞り込み");
   updateStatFilterUi("decisionQuickAction", "decisionQuickHint", filter, "整理状態で絞り込み");
   updateStatFilterUi("progressQuickAction", "progressQuickHint", progressFilter, "車種の整理進捗で絞り込み");
   updateStatFilterUi("paintCountQuickAction", "paintCountQuickHint", paintCountFilter, "ペイント件数で絞り込み");
@@ -19462,6 +19618,119 @@ function selectedTagUsage(selected) {{
   );
 }}
 
+// カード・比較画面の「+」から、よく使うタグを1回のクリックで付け外しします。
+let tagPopoverCard = null;
+let tagPopoverOpener = null;
+let tagPopoverChanged = false;
+function renderTagPopover() {{
+  const own = new Set(splitUserTags(loadCardMeta(tagPopoverCard).tags).map(tag => tag.toLowerCase()));
+  const list = document.getElementById("tagPopoverList");
+  const usage = selectedTagUsage(cards).sort((a, b) => b[1] - a[1]).slice(0, 24);
+  list.replaceChildren(...usage.map(([tag, count]) => {{
+    const button = document.createElement("button");
+    const active = own.has(tag.toLowerCase());
+    button.type = "button";
+    button.className = "compare-user-data";
+    button.dataset.tag = tag;
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+    button.append(tag, Object.assign(document.createElement("small"), {{textContent:String(count)}}));
+    return button;
+  }}));
+  document.querySelector("#tagPopover .tag-popover-note").classList.toggle("hidden", !usage.length);
+}}
+function placeTagPopover() {{
+  const popover = document.getElementById("tagPopover");
+  const anchor = tagPopoverOpener.getBoundingClientRect();
+  const width = popover.offsetWidth;
+  const height = popover.offsetHeight;
+  popover.style.left = `${{Math.max(8, Math.min(innerWidth - width - 8, anchor.right - width))}}px`;
+  popover.style.top = `${{anchor.bottom + 6 + height <= innerHeight - 8 ? anchor.bottom + 6 : Math.max(8, anchor.top - height - 6)}}px`;
+}}
+function openTagPopover(card, opener) {{
+  closeTagPopover();
+  tagPopoverCard = card;
+  tagPopoverOpener = opener;
+  document.getElementById("tagPopoverInput").value = "";
+  document.getElementById("tagPopover").classList.remove("hidden");
+  renderTagPopover();
+  placeTagPopover();
+  document.getElementById("tagPopoverInput").focus({{preventScroll:true}});
+}}
+function closeTagPopover(restoreFocus = false) {{
+  if (!tagPopoverCard) return;
+  const card = tagPopoverCard;
+  const opener = tagPopoverOpener;
+  const changed = tagPopoverChanged;
+  tagPopoverCard = tagPopoverOpener = null;
+  tagPopoverChanged = false;
+  document.getElementById("tagPopover").classList.add("hidden");
+  if (changed) {{
+    // 付けている途中でカードが消えないよう、絞り込みへの反映は閉じたときにまとめて行います。
+    applyAndPersist();
+    if (!document.getElementById("compareModal").classList.contains("hidden")) {{
+      renderCompareMembers([...activeCompareMembers], {{...activeCompareOptions}});
+    }} else if (!document.getElementById("exactDuplicateModal").classList.contains("hidden")) {{
+      renderExactDuplicateModal(activeExactDuplicateGroup);
+    }}
+  }}
+  if (!restoreFocus) return;
+  (opener.isConnected ? opener : document.querySelector(`[data-tag-add-key="${{CSS.escape(card.dataset.key)}}"]`))?.focus({{preventScroll:true}});
+}}
+function changePopoverTags(tags, toggle) {{
+  const before = dedupeUserTags(splitUserTags(loadCardMeta(tagPopoverCard).tags));
+  let after = [...before];
+  tags.forEach(tag => {{
+    const same = item => item.toLowerCase() === tag.toLowerCase();
+    if (!after.some(same)) after.push(tag);
+    else if (toggle) after = after.filter(item => !same(item));
+  }});
+  if (after.join(",") === before.join(",")) return;
+  saveCardMeta(tagPopoverCard, {{tags:after.join(", ")}});
+  tagPopoverChanged = true;
+  renderTagPopover();
+  placeTagPopover();
+}}
+document.addEventListener("click", event => {{
+  const add = event.target?.closest?.(".tag-add");
+  if (add) {{
+    event.preventDefault();
+    event.stopPropagation();
+    const key = add.dataset.tagAddKey || add.closest(".card")?.dataset.key;
+    const card = cards.find(item => item.dataset.key === key);
+    if (!card) return;
+    if (tagPopoverOpener === add) closeTagPopover(true);
+    else openTagPopover(card, add);
+    return;
+  }}
+  if (!tagPopoverCard) return;
+  const choice = event.target?.closest?.("#tagPopoverList button");
+  if (choice) {{
+    const tag = choice.dataset.tag;
+    changePopoverTags([tag], true);
+    document.querySelector(`#tagPopoverList [data-tag="${{CSS.escape(tag)}}"]`)?.focus({{preventScroll:true}});
+  }} else if (!event.target?.closest?.("#tagPopover")) closeTagPopover();
+}}, true);
+document.getElementById("tagPopoverForm").addEventListener("submit", event => {{
+  event.preventDefault();
+  const input = document.getElementById("tagPopoverInput");
+  const tags = dedupeUserTags(splitUserTags(input.value));
+  if (tags.length) changePopoverTags(tags, false);
+  input.value = "";
+  input.focus({{preventScroll:true}});
+}});
+document.addEventListener("keydown", event => {{
+  if (!tagPopoverCard) return;
+  if (event.key === "Escape") {{
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeTagPopover(true);
+  }} else if (event.target?.closest?.("#tagPopover")) event.stopPropagation();
+}}, true);
+window.addEventListener("resize", () => closeTagPopover());
+document.addEventListener("scroll", event => {{
+  if (tagPopoverCard && !event.target?.closest?.("#tagPopover")) closeTagPopover();
+}}, true);
+
 function updateTagManagerModeUi() {{
   const mode = document.getElementById("tagManagerMode")?.value || "add";
   const sourceWrap = document.getElementById("tagManagerSourceWrap");
@@ -20488,6 +20757,73 @@ function compareDecisionButtonsHtml(card) {{
 function compareCreatorLabel(card) {{
   return String(card.dataset.creatorDisplay || card.dataset.creator || "").trim() || "—";
 }}
+// 比較画面の画像（クリックで拡大表示）・選択・お気に入り・後で確認・札。一覧のカードと同じ見た目にします。
+function compareMediaHtml(card, badges, selectable) {{
+  const key = escapeCompareHtml(card.dataset.key || "");
+  const img = card.querySelector("img.livery-image");
+  const meta = loadCardMeta(card);
+  const flag = (name, icon, label) => `<button type="button" class="card-icon ${{icon}} ${{meta[name] ? "active" : ""}}" data-compare-flag="${{name}}" data-compare-key="${{key}}" title="${{label}}" aria-label="${{label}}" aria-pressed="${{meta[name] ? "true" : "false"}}"></button>`;
+  return `<div class="card-media">
+    ${{img ? `<img loading="lazy" decoding="async" src="${{escapeCompareHtml(img.getAttribute("src") || "")}}" alt="" tabindex="0" role="button" data-compare-zoom="${{key}}" title="クリックで拡大します。← → キーで、同じ位置のまま見比べられます">` : `<div class="noimg"></div>`}}
+    <div class="card-corner">
+      ${{selectable ? `<label class="select-box" title="一括操作の対象"><input class="card-select" type="checkbox" data-compare-toggle="${{key}}"></label>` : `<span class="select-spacer"></span>`}}
+      ${{flag("favorite", "icon-favorite", "お気に入り")}}
+      ${{flag("reviewLater", "icon-review", "後で確認")}}
+    </div>
+    <div class="fh6-secondary-badges compare-badges">${{badges}}</div>
+  </div>`;
+}}
+// 項目の表。ペイントによって違う項目に印を付けます（取得日時はほぼ必ず違うので、印を付けません）。
+function compareMetaHtml(card, members, extraRows = []) {{
+  const vinylOf = item => Number(item.dataset.vinylCount);
+  const counts = members.map(vinylOf).filter(value => value >= 0);
+  const least = counts.length === members.length ? Math.min(...counts) : NaN;
+  const rows = [
+    ["作成者", compareCreatorLabel, true],
+    ["アップロード日", item => item.querySelector(".fh6-upload-date-value")?.textContent.trim() || "—", true],
+    ["取得日時", item => formatReportDateText(item.dataset.timestampDisplay || item.dataset.timestamp || "—"), false],
+    ["バイナル数", item => vinylOf(item) >= 0 ? vinylOf(item).toLocaleString(REPORT_LOCALE) : "—", true],
+    ["作成方法監査", authorshipAuditLabel, true],
+    ...extraRows
+  ];
+  return `<dl class="compare-meta">${{rows.map(([label, read, mark]) => {{
+    const differs = mark && new Set(members.map(read)).size > 1;
+    const more = label === "バイナル数" ? vinylOf(card) - least : 0;
+    return `<dt>${{label}}</dt><dd class="compare-user-data${{differs ? " differs" : ""}}">${{escapeCompareHtml(read(card))}}${{more > 0 ? ` <small>+${{more.toLocaleString(REPORT_LOCALE)}}</small>` : ""}}</dd>`;
+  }}).join("")}}</dl>`;
+}}
+function compareTagsHtml(card) {{
+  const tags = dedupeUserTags(splitUserTags(loadCardMeta(card).tags));
+  return `<div class="compare-tags"><span class="personal-label">タグ</span>${{tags.map(tag => `<span class="tag-chip compare-user-data">${{escapeCompareHtml(tag)}}</span>`).join("")}}<button type="button" class="tag-add" data-tag-add-key="${{escapeCompareHtml(card.dataset.key || "")}}" title="タグを付ける" aria-label="タグを付ける">+</button></div>`;
+}}
+// お気に入り・後で確認・画像の拡大は、類似・選択・再DL重複の比較で共通です。
+function wireCompareItems(grid, members, rerender) {{
+  const find = key => members.find(card => card.dataset.key === key);
+  grid.querySelectorAll("[data-compare-flag]").forEach(button => button.addEventListener("click", () => {{
+    const card = find(button.dataset.compareKey);
+    if (!card) return;
+    const name = button.dataset.compareFlag;
+    saveCardMeta(card, {{[name]:!loadCardMeta(card)[name]}});
+    applyAndPersist();
+    rerender();
+    document.querySelector(`[data-compare-flag="${{name}}"][data-compare-key="${{CSS.escape(card.dataset.key)}}"]`)?.focus();
+  }}));
+  grid.querySelectorAll("[data-compare-zoom]").forEach(image => {{
+    const open = () => {{
+      const card = find(image.dataset.compareZoom);
+      if (card) openLightbox(card, {{members, onClose:shown => {{
+        rerender();
+        document.querySelector(`[data-compare-zoom="${{CSS.escape(shown.dataset.key)}}"]`)?.focus();
+      }}}});
+    }};
+    image.addEventListener("click", open);
+    image.addEventListener("keydown", event => {{
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      open();
+    }});
+  }});
+}}
 function compareTitleLabel(card) {{
   return String(card.dataset.titleDisplay || "").trim() || REPORT_FALLBACK_TITLE;
 }}
@@ -20503,8 +20839,8 @@ function updateCompareSelectionUi() {{
   document.querySelectorAll("#compareGrid .compare-item").forEach(item => {{
     const selected = selectedKeys.has(item.dataset.compareKey || "");
     item.classList.toggle("is-selected", selected);
-    const button = item.querySelector("[data-compare-toggle]");
-    if (button) button.textContent = selected ? "選択解除" : "選択";
+    const box = item.querySelector("[data-compare-toggle]");
+    if (box) box.checked = selected;
   }});
   const sideBySide = document.getElementById("compareSideBySide");
   if (sideBySide) sideBySide.disabled = compareSideBySidePair().length !== 2;
@@ -20549,45 +20885,36 @@ function renderCompareMembers(members, options = {{}}) {{
     const item=document.createElement("div");
     item.className="compare-item";
     item.dataset.compareKey = member.dataset.key;
-    const img=member.querySelector("img.livery-image");
     const showAgeBadges = Boolean(options.showAgeBadges);
     const newest = showAgeBadges && index === 0 && activeCompareMembers.length > 1;
     const oldest = showAgeBadges && index === activeCompareMembers.length - 1 && activeCompareMembers.length > 1;
-    const fingerprint = String(member.dataset.key || "");
     const description = String(member.dataset.description || "").trim() || "—";
-    const vinyl = Number(member.dataset.vinylCount);
+    const descriptionDiffers = new Set(activeCompareMembers.map(card => String(card.dataset.description || "").trim())).size > 1;
     const badgeLabel = String((typeof options.memberBadgeLabel === "function" ? options.memberBadgeLabel(member) : "") || options.badgeLabel || "").trim();
-    const reasonBadge = badgeLabel ? `<span class="compare-badge reason">${{escapeCompareHtml(badgeLabel)}}</span>` : "";
-    const relativeBadges = `${{newest?`<span class="compare-badge newest">${{REPORT_LABEL_NEWEST}}</span>`:""}}${{oldest?`<span class="compare-badge">${{REPORT_LABEL_OLDEST}}</span>`:""}}`;
+    const reasonBadge = badgeLabel ? `<span class="pill compare-badge reason">${{escapeCompareHtml(badgeLabel)}}</span>` : "";
+    const relativeBadges = `${{newest?`<span class="pill compare-badge newest">${{REPORT_LABEL_NEWEST}}</span>`:""}}${{oldest?`<span class="pill compare-badge">${{REPORT_LABEL_OLDEST}}</span>`:""}}`;
     const badges = `${{reasonBadge}}${{relativeBadges}}`;
     const locationHtml = fh6LocationButtonsHtml(member);
     const decisionButtonsHtml = compareDecisionButtonsHtml(member);
     const tempDeleteHtml = fh6CompareTempDeleteButtonHtml(member);
     const preview3dHtml = preview3dLinkHtml(member);
     item.innerHTML=`
-      ${{img?`<img loading="lazy" decoding="async" src="${{escapeCompareHtml(img.getAttribute("src")||"")}}" alt="">`:""}}
-      ${{badges ? `<div class="compare-badges">${{badges}}</div>` : ""}}
-      ${{locationHtml}}
-      <b class="compare-vehicle-user-data">${{escapeCompareHtml(member.querySelector(".vehicle")?.textContent || "")}}</b>
+      ${{compareMediaHtml(member, badges, true)}}
       <div class="compare-title-user-data">${{escapeCompareHtml(compareTitleLabel(member))}}</div>
-      <p class="compare-description compare-user-data">${{escapeCompareHtml(description)}}</p>
-      <dl class="compare-meta">
-        <dt>作成者</dt><dd class="compare-user-data">${{escapeCompareHtml(compareCreatorLabel(member))}}</dd>
-        <dt>取得日時</dt><dd>${{escapeCompareHtml(formatReportDateText(member.dataset.timestampDisplay || member.dataset.timestamp || "—"))}}</dd>
-        <dt>バイナル数</dt><dd>${{vinyl>=0?vinyl.toLocaleString(REPORT_LOCALE):"—"}}</dd>
-        <dt>作成方法監査</dt><dd>${{escapeCompareHtml(authorshipAuditLabel(member))}}</dd>
-        <dt>整理状態</dt><dd>${{escapeCompareHtml(compareDecisionLabel(member))}}</dd>
-        <dt>Fingerprint</dt><dd><code title="${{escapeCompareHtml(fingerprint)}}">${{escapeCompareHtml(fingerprint.slice(0,16))}}</code></dd>
-      </dl>
-      ${{decisionButtonsHtml}}
-      <div class="compare-item-actions">
-        <button type="button" data-compare-toggle="${{escapeCompareHtml(member.dataset.key)}}">${{selectedKeys.has(member.dataset.key)?"選択解除":"選択"}}</button>
+      <b class="compare-vehicle-user-data">${{escapeCompareHtml(member.querySelector(".vehicle")?.textContent || "")}}</b>
+      <p class="compare-description compare-user-data${{descriptionDiffers ? " differs" : ""}}">${{escapeCompareHtml(description)}}</p>
+      ${{compareMetaHtml(member, activeCompareMembers)}}
+      ${{compareTagsHtml(member)}}
+      <div class="compare-topline">
+        ${{locationHtml}}
         ${{preview3dHtml}}
         ${{tempDeleteHtml}}
-      </div>`;
+      </div>
+      ${{decisionButtonsHtml}}`;
     grid.appendChild(item);
   }});
-  grid.querySelectorAll("[data-compare-toggle]").forEach(button => button.addEventListener("click", () => {{
+  wireCompareItems(grid, activeCompareMembers, () => renderCompareMembers([...activeCompareMembers], {{...activeCompareOptions}}));
+  grid.querySelectorAll("[data-compare-toggle]").forEach(button => button.addEventListener("change", () => {{
     const member = cards.find(card => card.dataset.key === button.dataset.compareToggle);
     if (!member) return;
     if (selectedKeys.has(member.dataset.key)) selectedKeys.delete(member.dataset.key);
@@ -20737,34 +21064,28 @@ function renderExactDuplicateModal(groupId) {{
     const item = document.createElement("div");
     item.className = "compare-item exact-duplicate-item";
     item.dataset.exactDuplicateKey = member.dataset.key || "";
-    const img = member.querySelector("img.livery-image");
     const state = getState(member);
     item.classList.toggle("is-keeper", state === "keep");
     const locationHtml = fh6LocationButtonsHtml(member);
     const tempDeleteHtml = fh6CompareTempDeleteButtonHtml(member);
     const preview3dHtml = preview3dLinkHtml(member);
-    const vinyl = Number(member.dataset.vinylCount);
     item.innerHTML = `
-      ${{img ? `<img loading="lazy" decoding="async" src="${{escapeCompareHtml(img.getAttribute("src") || "")}}" alt="">` : ""}}
-      <div class="compare-badges"><span class="compare-badge">${{escapeCompareHtml(compareDecisionLabel(member))}}</span></div>
-      ${{locationHtml}}
-      <b class="compare-vehicle-user-data">${{escapeCompareHtml(member.querySelector(".vehicle")?.textContent || member.dataset.vehicle || "")}}</b>
+      ${{compareMediaHtml(member, `<span class="pill compare-badge">${{escapeCompareHtml(compareDecisionLabel(member))}}</span>`, false)}}
       <div class="compare-title-user-data">${{escapeCompareHtml(compareTitleLabel(member))}}</div>
-      <dl class="compare-meta">
-        <dt>作成者</dt><dd class="compare-user-data">${{escapeCompareHtml(compareCreatorLabel(member))}}</dd>
-        <dt>FH6表示日付</dt><dd>${{escapeCompareHtml(member.dataset.fh6DateDisplay || "—")}}</dd>
-        <dt>取得日時</dt><dd>${{escapeCompareHtml(formatReportDateText(member.dataset.timestampDisplay || member.dataset.timestamp || "—"))}}</dd>
-        <dt>バイナル数</dt><dd>${{vinyl >= 0 ? vinyl.toLocaleString(REPORT_LOCALE) : "—"}}</dd>
-        <dt>作成方法監査</dt><dd>${{escapeCompareHtml(authorshipAuditLabel(member))}}</dd>
-        <dt>Livery ID</dt><dd><code>${{escapeCompareHtml(member.dataset.liveryId || "—")}}</code></dd>
-      </dl>
-      <div class="compare-item-actions">
-        <button class="keeper-action" type="button" data-exact-duplicate-keeper="${{escapeCompareHtml(member.dataset.key || "")}}">${{state === "keep" ? "この1件を残しています" : "これを残す"}}</button>
+      <b class="compare-vehicle-user-data">${{escapeCompareHtml(member.querySelector(".vehicle")?.textContent || member.dataset.vehicle || "")}}</b>
+      ${{compareMetaHtml(member, members, [["Livery ID", card => card.dataset.liveryId || "—", false]])}}
+      ${{compareTagsHtml(member)}}
+      <div class="compare-topline">
+        ${{locationHtml}}
         ${{preview3dHtml}}
         ${{tempDeleteHtml}}
+      </div>
+      <div class="compare-item-actions">
+        <button class="keeper-action" type="button" data-exact-duplicate-keeper="${{escapeCompareHtml(member.dataset.key || "")}}">${{state === "keep" ? "この1件を残しています" : "これを残す"}}</button>
       </div>`;
     grid.appendChild(item);
   }});
+  wireCompareItems(grid, members, () => renderExactDuplicateModal(activeExactDuplicateGroup));
   grid.querySelectorAll("[data-exact-duplicate-keeper]").forEach(button => button.addEventListener("click", () => {{
     chooseExactDuplicateKeeper(button.dataset.exactDuplicateKeeper || "");
   }}));
@@ -22395,14 +22716,17 @@ const lightboxPreview = document.getElementById("lightboxPreview");
 // 開いたときの表示順の控え。整理して絞り込みから外れたカードも、閉じるまでは前後の並びに残します。
 let lightboxCards = [];
 let lightboxIndex = -1;
+// 比較画面から開いたときの、閉じた後の処理（一覧から開いたときは null）
+let lightboxOnClose = null;
 
 // FH6マイデザイン順の重複カード（写し）は、判定などを元のカードで扱います。
 function lightboxOriginalCard(card) {{
   return cards.find(item => item.dataset.key === card?.dataset.key) || card;
 }}
 
-function openLightbox(card) {{
-  const listed = cardsInCurrentDisplayOrder().filter(item => item.querySelector("img.livery-image"));
+function openLightbox(card, compare = null) {{
+  lightboxOnClose = compare?.onClose || null;
+  const listed = (compare?.members || cardsInCurrentDisplayOrder()).filter(item => item.querySelector("img.livery-image"));
   lightboxCards = listed.includes(card) ? listed : [card];
   lightboxIndex = lightboxCards.indexOf(card);
   lightbox.classList.add("open");
@@ -22452,7 +22776,7 @@ function moveLightbox(step) {{
 function setLightboxState(state) {{
   const card = lightboxOriginalCard(lightboxCards[lightboxIndex]);
   if (!card || !setState(card, state)) return;
-  // 連続整理が ON のときは、K / D と同じように次の未決定へ進みます。
+  // 連続整理がオンのときは、K / D と同じように次の未決定へ進みます。
   if (sequentialReviewMode && state !== "undecided") {{
     const next = lightboxCards.findIndex((item, index) =>
       index > lightboxIndex && getState(lightboxOriginalCard(item)) === "undecided");
@@ -22468,7 +22792,13 @@ function closeLightbox() {{
   lightbox.classList.remove("open");
   lightbox.setAttribute("aria-hidden", "true");
   lightboxImage.removeAttribute("src");
+  const onClose = lightboxOnClose;
+  lightboxOnClose = null;
   if (!shown) return;
+  if (onClose) {{
+    onClose(shown);
+    return;
+  }}
   // 最後に見ていたカードへ戻します（絞り込みで隠れたカード・作り直した写しのときは位置を変えません）。
   const target = shown.isConnected ? shown : lightboxOriginalCard(shown);
   if (!target.isConnected || target.classList.contains("hidden")) return;
@@ -22503,6 +22833,7 @@ document.addEventListener("keydown", e => {{
     const at = items.indexOf(document.activeElement);
     const next = e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at + 1) % items.length;
     e.preventDefault();
+    e.stopImmediatePropagation();
     items[next]?.focus();
     return;
   }}
@@ -22514,7 +22845,9 @@ document.addEventListener("keydown", e => {{
   else if (["k", "d", "u"].includes(key) && !e.repeat) setLightboxState({{k:"keep", d:"delete", u:"undecided"}}[key]);
   else return;
   e.preventDefault();
-}});
+  // 下にある比較画面が同じキーで閉じたり動いたりしないようにします。
+  e.stopImmediatePropagation();
+}}, true);
 
 document.getElementById("scrollTopFloat").addEventListener("click", () => window.scrollTo({{top:0, behavior:"smooth"}}));
 document.addEventListener("click", event => {{
@@ -22571,7 +22904,7 @@ updateStartupReadiness();
     _write_text_parts(html_path, doc_parts)
     del doc_parts, groups_html
 
-    # HTMLを先に利用可能にしてからExcelを生成します（「Excel（.xlsx）も作る」が入のときだけ）。
+    # HTMLを先に利用可能にしてからExcelを生成します（「Excel（.xlsx）も作る」がオンのときだけ）。
     # 1行目にはExcel標準のオートフィルターを設定し、固定表示します。
     stats["excel_exported"] = bool(export_excel)
     if export_excel:
@@ -24487,7 +24820,7 @@ class App:
             vehicle_db=stats.get("vehicle_db_count", 0),
         ))
         self.log(f"HTML: {display_path_text(report)}")
-        # 「Excel（.xlsx）も作る」が切のときは、前に作った xlsx が残っていても知らせに出さない
+        # 「Excel（.xlsx）も作る」がオフのときは、前に作った xlsx が残っていても知らせに出さない
         excel_path = report.parent / "livery-organizer-for-fh6.xlsx"
         if export_excel and excel_path.exists():
             self.log(f"Excel: {display_path_text(excel_path)}")

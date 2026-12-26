@@ -813,7 +813,7 @@ class GuiLocalizationAuditTests(unittest.TestCase):
         source = ORGANIZER_SOURCE.read_text(encoding="utf-8")
         self.assertIn('class="compare-vehicle-user-data"', source)
         self.assertIn('class="compare-title-user-data"', source)
-        self.assertIn('class="compare-description compare-user-data"', source)
+        self.assertIn('class="compare-description compare-user-data', source)
 
     def test_app_user_visible_literals_do_not_contain_japanese(self) -> None:
         """Appクラス内の表示文字列がtr()を迂回して日本語固定へ戻るのを防ぎます。"""

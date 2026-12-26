@@ -24,7 +24,7 @@ class CompareFh6TempDeleteR01Tests(unittest.TestCase):
             r".*?const location = fh6LocationForCard\(card\);"
             r".*?if \(!location\) return \"\";"
             r".*?data-compare-temp-delete=\"\$\{\{escapeCompareHtml\(location\.instanceId\)\}\}\""
-            r".*?>FH6で削除済み</button>`;",
+            r".*?aria-label=\"FH6で削除済み\"></button>`;",
             re.S,
         )
         self.assertRegex(self.text, pattern)

@@ -16,17 +16,17 @@ Microsoft、Xbox、Turn 10 Studios、Playground Games、Forzaとの提携・承�
 - FH6を前面に表示せずに送る（既定）：FH6 のウィンドウへキー入力（WM_KEYDOWN / WM_KEYUP）を PostMessage で送ります。
   FH6 はほかのウィンドウの後ろでも動作し、前面のウィンドウは変わりません。FH6 を最小化しているときは送りません。
 - FH6を前面に表示して送る（予備）：FH6 を前面に切り替えてから、SendInput でキーを送ります。
-任意設定の「画面の確認」がONのときは、(3) マイデザインの左端の列だけをキャプチャして、開き直した後の待ちと、
+任意設定の「画面の確認」がオンのときは、(3) マイデザインの左端の列だけをキャプチャして、開き直した後の待ちと、
 着いた位置の確認・送り直しに使うこと、も行います（下の安全境界を見てください）。
-任意設定の「その場から移動する」（初期値は切）がONのときは、(4) 移動の前に今の選択の位置を同じ読み取りで特定し、
+任意設定の「その場から移動する」（初期値はオフ）がオンのときは、(4) 移動の前に今の選択の位置を同じ読み取りで特定し、
 マイデザインを開き直さずに、行き先との差の分だけキーを送ります。
 
 【固定された安全境界】
 - 通常の位置移動でFH6へ送信可能なキーは、カーソル「左」「右」「下」の3種類だけです。
-- 任意設定の「その場から移動する」がONで、画面の選択枠が下の段にあると読めたときに限り、
+- 任意設定の「その場から移動する」がオンで、画面の選択枠が下の段にあると読めたときに限り、
   下の段から上の段へ移るためにカーソル「上」を送ります（1回の移動・1回の送り直しにつき1回まで）。
   #001U から数える今までの移動では、「上」は送りません。
-- 任意設定の「#001Uへ戻す」がONの場合に限り、移動開始前の固定シーケンスとして
+- 任意設定の「#001Uへ戻す」がオンの場合に限り、移動開始前の固定シーケンスとして
   Escを1回、Return(RET/Enter)を1回、この順序で送信します。
 - 初期位置リセットの標準待ち時間は、Esc後 500ms / Return後 1000ms です（2026-11-21 に 800ms から変更）。
 - 上に書いた場合以外の「上」と、文字キー、ファンクションキー、その他のキーはFH6へ送信しません。
@@ -37,15 +37,15 @@ Microsoft、Xbox、Turn 10 Studios、Playground Games、Forzaとの提携・承�
 - 標準のWindows入力APIを使用しますが、ゲームのメモリ・実行コード・ゲームファイル・
   セーブデータを変更しません。
 - ゲーム内部のペイント位置・カーソル位置（メモリ）は読み取りません。
-- 任意設定の「画面を見て待つ」「着いた位置を確認する」がONの場合に限り、FH6のウィンドウのうち、マイデザインの
+- 任意設定の「画面を見て待つ」「着いた位置を確認する」がオンの場合に限り、FH6のウィンドウのうち、マイデザインの
   左端の列（黄色の選択枠の付近）だけをキャプチャし、枠の位置と、枠の中の題名・作成者・日付を読み取ります。
   文字の読み取りは Windows に入っている機能（Windows.Media.Ocr）を Windows PowerShell から使い、
   キャプチャした画像は Bridge のデータ用フォルダーに一時的に置いて、読んだら消します。外部へは送りません。
   比べる相手（マイデザインの順の題名・作成者・日付）は、保存データの header を読むだけで作ります。
 - 着いた位置が移動先と違うときは、差の分だけ「左」「右」「下」を送り直します（2回まで）。
-  送り直しも、通常の移動と同じ関数・同じキー・同じ直前確認を通ります。「その場から移動する」がONのときだけ、
+  送り直しも、通常の移動と同じ関数・同じキー・同じ直前確認を通ります。「その場から移動する」がオンのときだけ、
   下の段にいると読めたら「上」と、#001 列と最終列の間の回り込み（左・右）も使います。
-- 「その場から移動する」がONで、FH6の画面がマイデザインだと確認できないとき（選択枠が見つからない・
+- 「その場から移動する」がオンで、FH6の画面がマイデザインだと確認できないとき（選択枠が見つからない・
   枠の文字は読めたのに日付が無い・保存データが無い）は、開き直しの Esc → Return も含め、
   キーを1つも送らずに止めます。同じ題名のペイントが並んで位置を決めきれないとき、選択枠はあるのに文字を
   読み直しても読み取れないとき、最初の移動キーで FH6 の画面が動かないとき（左右は 1 回だけ送り直す）は、開き直して #001U から数える
@@ -71,8 +71,8 @@ https://www.xbox.com/ja-JP/developers/rules
 前提:
 - 保存データの並びと FH6 のマイデザインの並びが一致していること（FH6で消したペイントは Organizer で
   「FH6で削除済み」にしておく）。#001U から数える移動も、その場からの移動も、同じ前提です。
-- 「#001Uへ戻す」がOFFの場合、FH6「マイデザイン」画面を開いた直後のカーソル位置が 001U。
-- 「#001Uへ戻す」がONの場合、Bridgeが Esc → RET でマイデザインを開き直してから移動します。
+- 「#001Uへ戻す」がオフの場合、FH6「マイデザイン」画面を開いた直後のカーソル位置が 001U。
+- 「#001Uへ戻す」がオンの場合、Bridgeが Esc → RET でマイデザインを開き直してから移動します。
 - 1列につき U/D の2スロット。
 - 001列で左カーソルを押すと最終列へ循環する。
 - 最終実スロット番号から最終列数を計算する。
@@ -266,7 +266,7 @@ BRIDGE_EN = {
     "{0} {1}/{2}（全体 {3}/{4}）": "{0} {1}/{2} (total {3}/{4})",
     "{0} が許容範囲外です。": "{0} is out of range.",
     "◀ 1/{0}：最終列への循環後 {1:.0f}ms 追加待機": "◀ 1/{0}: extra {1:.0f} ms wait after wrapping to the last column",
-    "「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確認できないときは、キーを1つも送らずに止めます。\n画面の確認がONのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、題名・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}": "“Move in FH6” sends keys to FH6 using the selected method. With “Send without bringing FH6 to the front” (default), FH6 keeps working even behind other windows (keys cannot be sent while FH6 is minimized). With “Bring FH6 to the front and send”, FH6 is brought to the front first. Normal moves use only Left, Right and Down; when reset is on, a fixed ESC → RET is sent once before moving.\nWhen “Move from the current position” is on, Bridge reads the current position on the screen before moving and sends only the difference. It sends Up once only to move from the lower row to the upper row. If Bridge cannot confirm that the FH6 screen is My Designs, it stops without sending any key.\nWhen the screen checks are on, Bridge captures only the leftmost column of the FH6 window (around the selection frame) and reads the title and date (this works even when FH6 is behind other windows; nothing is sent anywhere).\nIf the screen cannot be captured or read, Bridge only sends keys at the set intervals, and the cursor may end up in a different slot.\nShared settings are saved automatically: {0}",
+    "「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットオン時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がオンのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確認できないときは、キーを1つも送らずに止めます。\n画面の確認がオンのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、題名・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}": "“Move in FH6” sends keys to FH6 using the selected method. With “Send without bringing FH6 to the front” (default), FH6 keeps working even behind other windows (keys cannot be sent while FH6 is minimized). With “Bring FH6 to the front and send”, FH6 is brought to the front first. Normal moves use only Left, Right and Down; when reset is on, a fixed ESC → RET is sent once before moving.\nWhen “Move from the current position” is on, Bridge reads the current position on the screen before moving and sends only the difference. It sends Up once only to move from the lower row to the upper row. If Bridge cannot confirm that the FH6 screen is My Designs, it stops without sending any key.\nWhen the screen checks are on, Bridge captures only the leftmost column of the FH6 window (around the selection frame) and reads the title and date (this works even when FH6 is behind other windows; nothing is sent anywhere).\nIf the screen cannot be captured or read, Bridge only sends keys at the set intervals, and the cursor may end up in a different slot.\nShared settings are saved automatically: {0}",
     "お知らせ": "Information",
     "このユーティリティはWindows専用です。": "This utility works only on Windows.",
     "なし": "none",
@@ -279,7 +279,7 @@ BRIDGE_EN = {
     "キー間隔は数値で入力してください。": "Enter the key interval as a number.",
     "タイトルが「Forza Horizon 6」と完全一致し、所有プロセスが forzahorizon6.exe のウィンドウが見つかりません。\nFH6を起動し、「マイデザイン」画面を開いてから再実行してください。": "No window titled exactly “Forza Horizon 6” and owned by forzahorizon6.exe was found.\nStart FH6, open the “My Designs” screen and try again.",
     "マイデザイン再入場後にFH6として前面確認できなくなったため、安全のため中止しました。": "Stopped for safety: FH6 was no longer the foreground window after reopening My Designs.",
-    "リセットOFF時はFH6「マイデザイン」のカーソルを 001U にしてから実行してください。": "When reset is off, put the cursor on 001U in FH6 “My Designs” before running.",
+    "リセットオフ時はFH6「マイデザイン」のカーソルを 001U にしてから実行してください。": "When reset is off, put the cursor on 001U in FH6 “My Designs” before running.",
     "一度登録すると、Organizerの「FH6で選択デザインへ移動」から現在位置と最終実スロット数を受け取れます。\nBridge本体を別フォルダへ移動・ファイル名変更した場合は、移動後の場所から「連携を登録」を再実行してください。": "Once registered, Bridge receives the position and the last used slot from the Organizer's “Move to the selected design in FH6”.\nIf you move or rename Bridge, run “Register integration” again from the new location.",
     "上下移動前にFH6として前面確認できなくなったため、安全のため中止しました。": "Stopped for safety: FH6 was no longer the foreground window before the up/down move.",
     "中止": "Stop",
@@ -359,21 +359,21 @@ BRIDGE_EN = {
     "表示テーマを共有設定へ保存できませんでした: {0}": "Could not save the theme to the shared settings: {0}",
     "解除": "Remove",
     "起動中のNavigator Bridgeへ指示を渡せませんでした。\n{0}": "Could not pass the request to the running Navigator Bridge.\n{0}",
-    "通常移動は左・右・下だけです（「その場から移動する」がONで、画面で下の段にいると読めたときだけ上キーも送ります）。画面の確認がOFFのとき、または画面を読み取れないときは、指定間隔でキー入力を送るだけなので、PC/FH6の負荷で位置がずれる場合があります。": "Normal moves use only Left, Right and Down (Up is also sent only when “Move from the current position” is on and the screen shows the selection on the lower row). When the screen checks are off, or the screen cannot be read, Bridge only sends keys at set intervals, so PC or FH6 load may shift the result.",
+    "通常移動は左・右・下だけです（「その場から移動する」がオンで、画面で下の段にいると読めたときだけ上キーも送ります）。画面の確認がオフのとき、または画面を読み取れないときは、指定間隔でキー入力を送るだけなので、PC/FH6の負荷で位置がずれる場合があります。": "Normal moves use only Left, Right and Down (Up is also sent only when “Move from the current position” is on and the screen shows the selection on the lower row). When the screen checks are off, or the screen cannot be read, Bridge only sends keys at set intervals, so PC or FH6 load may shift the result.",
     "その場から移動する（マイデザインを開き直さない）": "Move from the current position (do not reopen My Designs)",
-    "（「移動後に位置を確認して補正する」が切のときは使えません）": "(Not available while “confirm and fix the position after moving” is off)",
+    "（「移動後に位置を確認して補正する」がオフのときは使えません）": "(Not available while “confirm and fix the position after moving” is off)",
     "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確認できないときは止めます）。": "Move from the current position: Bridge reads the current position on the FH6 screen before moving and sends only the difference (the plan above is used only when the position cannot be narrowed down; Bridge stops if it cannot confirm My Designs).",
-    "マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確認が入のときだけ）": "Move from the current position read on the FH6 screen without reopening My Designs (only while the position check is on)",
+    "マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確認がオンのときだけ）": "Move from the current position read on the FH6 screen without reopening My Designs (only while the position check is on)",
     "いつも #001U から移動する": "Always move from #001U",
     "FH6 の画面で今の位置を読んでいます…": "Reading the current position on the FH6 screen…",
     "安全のため中止: 移動前にFH6として前面確認できなくなりました。": "Stopped for safety: FH6 could no longer be confirmed as the foreground window before moving.",
-    "その場からの移動は切になっています": "Moving from the current position is off",
+    "その場からの移動はオフになっています": "Moving from the current position is off",
     "同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした": "Designs with the same title and date are next to each other, so the current position could not be determined",
     "選択枠の題名・日付を読み取れませんでした": "the title and date in the selection frame could not be read",
     "画面で読み取った内容: {0}": "Text read on the screen: {0}",
     "（なし）": "(none)",
     "FH6 が移動キーに反応しませんでした": "FH6 did not respond to the movement key",
-    "FH6 が移動キーに反応しなかったため、止めました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」を入にすると、Bridge が自動で開き直します）。": "Stopped because FH6 did not respond to the movement key.\nReopen My Designs in FH6 and try again (turn on “Return to #001U” and Bridge will reopen it for you).",
+    "FH6 が移動キーに反応しなかったため、止めました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」をオンにすると、Bridge が自動で開き直します）。": "Stopped because FH6 did not respond to the movement key.\nReopen My Designs in FH6 and try again (turn on “Return to #001U” and Bridge will reopen it for you).",
     "今の位置から移動先への道を組めませんでした": "No route could be planned from the current position to the target",
     " / その場から移動（#{0} から）": " / Moved from the current position (from #{0})",
     " / その場から移動（#{0} から。前の移動で着いた位置）": " / Moved from the current position (from #{0}, where the previous move arrived)",
@@ -401,7 +401,7 @@ BRIDGE_EN = {
     "画面の確認: RET後は選択枠が出るまで待つ": "Screen check: after RET, wait for the selection frame",
     "画面の確認: 移動後に位置を確認して補正する（2回まで）": "Screen check: confirm and fix the position after moving (up to 2 times)",
     "Organizer のレポートの件数（{0}件）と、保存データの件数（{1}件）が合っていません。レポートを作り直してください。": "The number of designs in the Organizer report ({0}) does not match the save data ({1}). Create the report again.",
-    "位置の確認は切になっています": "the check is turned off",
+    "位置の確認はオフになっています": "the check is turned off",
     "FH6 の画面から選択枠を見つけられませんでした": "the selection frame was not found on the FH6 screen",
     "保存データの場所が分からないか、読めませんでした（Organizer でレポートを一度作ると設定されます）": "the save data folder is not set or could not be read (it is set once you create a report in the Organizer)",
     "移動先のペイントが保存データの中に見つかりませんでした": "the target design was not found in the save data",
@@ -417,7 +417,7 @@ BRIDGE_EN = {
     "マイデザインの画面を待っています…": "Waiting for the My Designs screen…",
     "FH6での位置の確認": "Position check in FH6",
     "未対応の画面の種類です: {0}": "Unsupported screen type: {0}",
-    "マイバイナルグループへの移動には、「移動後に位置を確認して補正する」を入にしてください（画面で確認せずには送りません）。": "To move in My Vinyl Groups, turn on \"check the position after moving\" (Bridge does not send keys there without checking the screen).",
+    "マイバイナルグループへの移動には、「移動後に位置を確認して補正する」をオンにしてください（画面で確認せずには送りません）。": "To move in My Vinyl Groups, turn on \"check the position after moving\" (Bridge does not send keys there without checking the screen).",
     "FH6 の画面でマイバイナルグループの選択枠を見つけられなかったため、キーは送信していません。\nFH6 でマイバイナルグループの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。": "The selection frame of My Vinyl Groups was not found on the FH6 screen, so no keys were sent.\nOpen the My Vinyl Groups screen in FH6, select any group, and try again.",
     "開き直した後の選択が #1 ではありませんでした（画面で読み取った位置: {0}）。移動のキーは送信していません。\nマイバイナルグループは、開き直しても前の位置のままになるのかもしれません。FH6 の画面を確認してください。": "After reopening, the selection was not on #1 (position read from the screen: {0}). No movement keys were sent.\nMy Vinyl Groups may keep the previous position when reopened. Check the FH6 screen.",
     "マイバイナルグループの画面（#1 の選択枠）を {0:.0f} 秒待っても確認できなかったため、移動キーは送信していません。\nFH6 の画面を確認してから、もう一度実行してください。": "The My Vinyl Groups screen (the selection frame on #1) did not appear within {0:.0f} seconds, so no movement keys were sent.\nCheck the FH6 screen and try again.",
@@ -3697,7 +3697,7 @@ class ScreenAssist:
         if not self.screen.require_screen:
             return ""
         if not self.verify:
-            return _("マイバイナルグループへの移動には、「移動後に位置を確認して補正する」を入にしてください（画面で確認せずには送りません）。")
+            return _("マイバイナルグループへの移動には、「移動後に位置を確認して補正する」をオンにしてください（画面で確認せずには送りません）。")
         if self.layout is None:
             return _("FH6 の画面でマイバイナルグループの選択枠を見つけられなかったため、キーは送信していません。\nFH6 でマイバイナルグループの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。")
         return ""
@@ -3816,7 +3816,7 @@ class ScreenAssist:
         続けて届いた移動で、前の移動で着いた位置が分かっているときは、文字の読み直しを省く（枠の段が合うときだけ）。
         """
         if not self.inplace:
-            return InplaceStart("fallback", reason=_("その場からの移動は切になっています"))
+            return InplaceStart("fallback", reason=_("その場からの移動はオフになっています"))
         if self.layout is None:
             return InplaceStart("stop", reason=_("FH6 の画面でマイデザインの選択枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。"))
         entries = self._wait_entries()
@@ -3918,7 +3918,7 @@ class ScreenAssist:
         """
         outcome = VerifyOutcome("unverified")
         if not self.verify:
-            outcome.reason = _("位置の確認は切になっています")
+            outcome.reason = _("位置の確認はオフになっています")
             return outcome
         if self.layout is None:
             outcome.reason = _("FH6 の画面から選択枠を見つけられませんでした")
@@ -4290,7 +4290,7 @@ def wait_after_reopen(assist: "ScreenAssist | None", reset_ret_delay_s: float, s
     """マイデザインを開き直す RET の後の待ち。"ok"・"aborted"・"timeout" を返します。
 
     画面を見て待つ設定で、枠を見つけられる窓なら、#001U に枠が出て落ち着くまで待ちます。
-    画面を見られないときは、決まった待ち（設定の値と 1.5 秒の大きい方）を使います。設定が切なら、設定の値のままです。
+    画面を見られないときは、決まった待ち（設定の値と 1.5 秒の大きい方）を使います。設定がオフなら、設定の値のままです。
     """
     if assist is None or not assist.screen_wait:
         return "ok" if sleep(reset_ret_delay_s) else "aborted"
@@ -4338,12 +4338,12 @@ def decide_inplace_route(assist: "ScreenAssist", sleep,
 
 
 def keys_ignored_message() -> str:
-    """FH6 がキーに反応せず、開き直す設定も切のときの知らせ。"""
-    return _("FH6 が移動キーに反応しなかったため、止めました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」を入にすると、Bridge が自動で開き直します）。")
+    """FH6 がキーに反応せず、開き直す設定もオフのときの知らせ。"""
+    return _("FH6 が移動キーに反応しなかったため、止めました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」をオンにすると、Bridge が自動で開き直します）。")
 
 
 def route_note(start: "InplaceStart | None", reset_origin: bool) -> str:
-    """完了のメッセージに添える、どちらの道で移動したかの短い文。その場からの移動が切なら空。"""
+    """完了のメッセージに添える、どちらの道で移動したかの短い文。その場からの移動がオフなら空。"""
     if start is None:
         return ""
     if start.status == "found" and start.known:
@@ -4646,7 +4646,7 @@ class NavigatorApp:
         ).pack(anchor="w")
         ttk.Label(
             header_text,
-            text=_("リセットOFF時はFH6「マイデザイン」のカーソルを 001U にしてから実行してください。"),
+            text=_("リセットオフ時はFH6「マイデザイン」のカーソルを 001U にしてから実行してください。"),
         ).pack(anchor="w", pady=(2, 0))
 
         settings = ttk.LabelFrame(outer, text=_("入力・共通移動設定"), padding=10)
@@ -4738,7 +4738,7 @@ class NavigatorApp:
         self._follow_width(ttk.Label(
             settings,
             text=(
-                _("「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットON時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がONのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確認できないときは、キーを1つも送らずに止めます。\n画面の確認がONのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、題名・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}").format(shared_move_settings_path())
+                _("「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットオン時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がオンのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確認できないときは、キーを1つも送らずに止めます。\n画面の確認がオンのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、題名・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}").format(shared_move_settings_path())
             ),
             style="Muted.TLabel",
             wraplength=650,
@@ -4815,14 +4815,14 @@ class NavigatorApp:
 
         self._follow_width(ttk.Label(
             outer,
-            text=_("通常移動は左・右・下だけです（「その場から移動する」がONで、画面で下の段にいると読めたときだけ上キーも送ります）。画面の確認がOFFのとき、または画面を読み取れないときは、指定間隔でキー入力を送るだけなので、PC/FH6の負荷で位置がずれる場合があります。"),
+            text=_("通常移動は左・右・下だけです（「その場から移動する」がオンで、画面で下の段にいると読めたときだけ上キーも送ります）。画面の確認がオフのとき、または画面を読み取れないときは、指定間隔でキー入力を送るだけなので、PC/FH6の負荷で位置がずれる場合があります。"),
             style="Muted.TLabel",
             wraplength=650,
             anchor="w",
         )).grid(row=6, column=0, sticky="ew", pady=(8, 0))
 
     def _refresh_inplace_state(self) -> None:
-        """「その場から移動する」は、位置を確認する設定が入のときだけ選べる。切のときは理由を横に出す。"""
+        """「その場から移動する」は、位置を確認する設定がオンのときだけ選べる。オフのときは理由を横に出す。"""
         check = getattr(self, "inplace_check", None)
         if check is None:
             return
@@ -4831,7 +4831,7 @@ class NavigatorApp:
             check.configure(state="normal" if usable else "disabled")
         except tk.TclError:
             return
-        self.inplace_note_var.set("" if usable else _("（「移動後に位置を確認して補正する」が切のときは使えません）"))
+        self.inplace_note_var.set("" if usable else _("（「移動後に位置を確認して補正する」がオフのときは使えません）"))
 
     def _on_language_selected(self, *_args) -> None:
         code = {label: code for code, label in BRIDGE_LANGUAGES}.get(self.language_var.get(), "ja")
@@ -6017,7 +6017,7 @@ def parse_args() -> argparse.Namespace:
     verify_group.add_argument("--verify-position", dest="verify_position", action="store_true", help=_("移動の後、FH6 の画面で位置を確認し、違っていたら送り直す"))
     verify_group.add_argument("--no-verify-position", dest="verify_position", action="store_false", help=_("移動の後の確認をしない"))
     inplace_group = p.add_mutually_exclusive_group()
-    inplace_group.add_argument("--inplace-move", dest="inplace_move", action="store_true", help=_("マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確認が入のときだけ）"))
+    inplace_group.add_argument("--inplace-move", dest="inplace_move", action="store_true", help=_("マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確認がオンのときだけ）"))
     inplace_group.add_argument("--no-inplace-move", dest="inplace_move", action="store_false", help=_("いつも #001U から移動する"))
     p.set_defaults(screen_wait=bool(shared["screen_wait"]), verify_position=bool(shared["verify_position"]),
                    inplace_move=bool(shared["inplace_move"]))
