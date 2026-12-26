@@ -580,6 +580,7 @@ REPORT_TEXT = {
     "1列に上・下の2件を配置します。横スクロール、通常のマウスホイール（縦回転）、← / →キー、または「前へ / 次へ」で移動できます。端では反対側へ循環します。各カード下部にはFH6「マイデザイン」画面と同じ日付を DD/MM/YYYY 形式で表示します。": "Each column contains an upper and lower design. Move with horizontal scrolling, the normal mouse wheel, ← / →, or Previous / Next. Navigation wraps at either end. The date shown below each card matches FH6 My Designs and uses DD/MM/YYYY.",
     "重複・仮削除": "Duplicates & temporary deletion",
     "FH6で削除済み": "Deleted in FH6",
+    "ゴミ箱のアイコン（FH6で削除済み）": "trash icon (Deleted in FH6)",
     "#001Uへ戻す": "Return to #001U",
     "このオプションをONにした場合だけ、移動前に": "Only when this option is enabled, before navigation",
     "ESC後 500ms / RET後 1000ms": "500 ms after ESC / 1000 ms after RET",

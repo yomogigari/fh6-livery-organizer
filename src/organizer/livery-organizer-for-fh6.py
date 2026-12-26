@@ -6374,38 +6374,30 @@ def write_report(
          data-tags=""
          data-applied="{html.escape(r.applied_state)}"
          data-source="{html.escape(r.source_kind)}">
-  {image_html}
-  <div class="body">
-    <div class="topline">
+  <div class="card-media">
+    {image_html}
+    <div class="card-corner">
       <label class="select-box compact-optional-selection" title="一括操作の対象"><input class="card-select" type="checkbox"></label>
-      {move_target_html}
-      <span class="fh6-secondary-badges">
-        <span class="pill new-badge hidden">新規</span>
-        {preview_link_html}
-        <button class="pill flag-toggle favorite-toggle compact-optional-flags" type="button">☆ お気に入り</button>
-        <button class="pill flag-toggle review-toggle compact-optional-flags" type="button">後で確認</button>
-        {f'<button class="pill exact-duplicate open-exact-duplicate" type="button" title="再DL重複グループを比較して残す1件を選択">再DL重複 {exact_duplicate_count}件</button>' if exact_duplicate_count >= 2 else ''}
-        {f'<button class="pill similar compare-similar" type="button" title="{html.escape(similar_badge_title)}">{html.escape(similar_badge_text)}</button>' if similar_count >= 2 else ''}
-        {update_badge_html}
-        {applied_badge_html}
-        {dup}
-      </span>
+      <button class="card-icon icon-favorite flag-toggle favorite-toggle compact-optional-flags" type="button" title="お気に入り" aria-label="お気に入り" aria-pressed="false"></button>
+      <button class="card-icon icon-review flag-toggle review-toggle compact-optional-flags" type="button" title="後で確認" aria-label="後で確認" aria-pressed="false"></button>
     </div>
-
+    <span class="fh6-secondary-badges">
+      <span class="pill new-badge hidden">新規</span>
+      {f'<button class="pill exact-duplicate open-exact-duplicate" type="button" title="再DL重複グループを比較して残す1件を選択">再DL重複 {exact_duplicate_count}件</button>' if exact_duplicate_count >= 2 else ''}
+      {f'<button class="pill similar compare-similar" type="button" title="{html.escape(similar_badge_title)}">{html.escape(similar_badge_text)}</button>' if similar_count >= 2 else ''}
+      {update_badge_html}
+      {applied_badge_html}
+      {dup}
+    </span>
+  </div>
+  <div class="body">
     <h3 class="vehicle quick-filter card-vehicle-sort-only"
         data-filter-type="car" data-filter-value="{r.car_id}"
         title="クリックしてこの車種だけ表示">{html.escape(r.vehicle_display_name or f"Car ID {r.car_id:04d}")}</h3>
-    <div class="vehicle-meta compact-optional-make-year">{
-      (f'<button class="link-filter" type="button" data-filter-type="make" data-filter-value="{html.escape((r.vehicle_make or "").lower())}">{html.escape(r.vehicle_make)}</button>' if r.vehicle_make else html.escape(report_fallback_manufacturer))
-      + (" / " + str(r.vehicle_year) if r.vehicle_year else "")
-    }</div>
-    <div class="asset compact-optional-asset">{html.escape(r.vehicle_asset or report_fallback_asset)}</div>
     <h4>{
       f'<button class="link-filter title-filter" type="button" data-filter-type="title" data-filter-value="{html.escape(r.title)}" title="クリックしてこのタイトルで検索">{html.escape(r.title)}</button>'
       if r.title else html.escape(report_fallback_title)
     }</h4>
-    <p class="desc compact-optional-description">{html.escape(r.description or "—")}</p>
-
     <div class="fh6-creator-display" title="FH6画面の作成者">{creator_color_control_html}</div>
     <div class="fh6-display-date{' hidden' if not r.fh6_date_display else ''}" title="FH6画面の日付">{html.escape(r.fh6_date_display or "")}</div>
 
@@ -6415,6 +6407,15 @@ def write_report(
       <dt class="compact-optional-acquired compact-detail-label">取得日時</dt><dd class="compact-optional-acquired compact-detail-value" title="{html.escape(format_display_date_text(r.timestamp_local_guess, report_language))}">{html.escape(format_display_date_text(r.timestamp_local_guess, report_language))}</dd>
       <dt class="compact-optional-vinyl compact-detail-label">バイナル数</dt><dd class="compact-optional-vinyl compact-detail-value">{f"{r.vinyl_count:,}" if r.vinyl_count is not None else "—"}</dd>
     </dl>
+
+    <p class="desc compact-optional-description">{html.escape(r.description or "—")}</p>
+    <div class="card-sub">
+      <div class="vehicle-meta compact-optional-make-year">{
+        (f'<button class="link-filter" type="button" data-filter-type="make" data-filter-value="{html.escape((r.vehicle_make or "").lower())}">{html.escape(r.vehicle_make)}</button>' if r.vehicle_make else html.escape(report_fallback_manufacturer))
+        + (" / " + str(r.vehicle_year) if r.vehicle_year else "")
+      }</div>
+      <div class="asset compact-optional-asset">{html.escape(r.vehicle_asset or report_fallback_asset)}</div>
+    </div>
 
     <details class="authorship-audit authorship-audit-{html.escape(audit_band)}">
       <summary>作成方法監査: <span class="authorship-audit-score">{html.escape(audit_score_label)}</span></summary>
@@ -6433,6 +6434,10 @@ def write_report(
       <label>タグ<input class="tag-input" type="text" placeholder="例: 痛車, レーシング"></label>
       <label>メモ<textarea class="note-input" rows="2" placeholder="このペイントについてのメモ"></textarea></label>
     </details>
+    <div class="topline">
+      {move_target_html}
+      {preview_link_html}
+    </div>
     <div class="decision" role="group" aria-label="整理状態">
       <button type="button" data-state="keep">残す</button>
       <button type="button" data-state="delete">削除候補</button>
@@ -12647,6 +12652,272 @@ body.fh6-my-design-view-mode .fh6-my-design-column {{
   contain-intrinsic-size:auto 300px auto 400px;
 }}
 
+/* カードの配置：画像の下に題名・作成者を置き、選択・お気に入り・後で確認は画像の角、
+   新規・類似候補などの札は画像の下端、FH6の番号・プレビュー・削除済みは判定ボタンの上にまとめます。 */
+.card {{
+  display:flex;
+  flex-direction:column;
+}}
+.card > .body {{
+  flex:1 1 auto;
+  display:flex;
+  flex-direction:column;
+}}
+.card-media {{
+  position:relative;
+  flex:0 0 auto;
+}}
+.card-corner {{
+  position:absolute;
+  inset:7px 7px auto;
+  display:flex;
+  gap:5px;
+  pointer-events:none;
+}}
+.card-corner > * {{
+  pointer-events:auto;
+}}
+.card-corner .select-box {{
+  width:30px;
+  height:30px;
+  min-height:0;
+  margin-right:auto;
+  border-radius:9px;
+  background:rgba(15, 17, 22, .66);
+  cursor:pointer;
+}}
+.card-corner .review-toggle:first-of-type {{
+  margin-left:auto;
+}}
+.card-icon {{
+  flex:0 0 auto;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:30px;
+  height:30px;
+  min-height:0;
+  padding:0;
+  border:1px solid var(--line);
+  border-radius:9px;
+  cursor:pointer;
+}}
+.card-icon::before {{
+  content:"";
+  width:17px;
+  height:17px;
+  background:currentColor;
+  -webkit-mask:var(--icon) center / contain no-repeat;
+  mask:var(--icon) center / contain no-repeat;
+}}
+.icon-favorite {{
+  --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z'/%3E%3C/svg%3E");
+}}
+.icon-favorite.active {{
+  --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z'/%3E%3C/svg%3E");
+}}
+.icon-review {{
+  --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E");
+}}
+.icon-trash {{
+  --icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5'/%3E%3C/svg%3E");
+}}
+.card-corner .card-icon {{
+  border-color:rgba(255, 255, 255, .2);
+  background:rgba(15, 17, 22, .66);
+  color:#fff;
+}}
+.card-corner .card-icon:hover {{
+  background:rgba(15, 17, 22, .92);
+}}
+.card-corner .icon-favorite.active {{
+  border:1px solid #ffd978;
+  background:#e0a526;
+  color:#201600;
+}}
+.card-corner .icon-review.active {{
+  border:1px solid #a9b8ff;
+  background:#3f55c9;
+  color:#fff;
+}}
+.card-media .fh6-secondary-badges {{
+  position:absolute;
+  inset:auto 7px 7px;
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:4px;
+  pointer-events:none;
+}}
+.card-media .fh6-secondary-badges > .pill {{
+  min-height:22px;
+  padding:2px 8px;
+  border-color:rgba(255, 255, 255, .32);
+  background:rgba(15, 17, 22, .8);
+  color:#fff;
+  font-size:10.5px;
+  line-height:1.3;
+  pointer-events:auto;
+}}
+.card-media .fh6-secondary-badges > button.pill:hover {{
+  background:#3f55c9;
+}}
+.card .topline {{
+  flex-wrap:nowrap;
+  margin:auto 0 0;
+  padding-top:8px;
+}}
+.card .topline > :first-child {{
+  margin-right:auto;
+}}
+.card .topline .icon-trash {{
+  width:28px;
+  height:28px;
+}}
+.card .decision {{
+  margin-top:7px;
+}}
+
+/* 通常表示 */
+body:not(.compact):not(.fh6-my-design-view-mode) .card .body {{
+  padding:9px 11px 11px;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card h4 {{
+  margin:0;
+  font-size:15.5px;
+  line-height:1.3;
+}}
+.card h4 .title-filter {{
+  text-align:left;
+  overflow-wrap:anywhere;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card dl {{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:3px 6px;
+  margin:3px 0 0;
+  color:var(--muted);
+  font-size:11px;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card dl > * {{
+  flex:0 0 auto;
+  min-width:0;
+  font-weight:400;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card dl dt:is(.fh6-normal-creator-row, .fh6-normal-upload-date-row) {{
+  display:none;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card dl dd.fh6-normal-creator-row {{
+  flex:1 1 calc(100% - 96px);
+  color:CanvasText;
+  font-size:12.5px;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card dl .compact-optional-vinyl {{
+  order:1;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card dl .compact-optional-acquired {{
+  order:2;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card dl dt.compact-optional-acquired {{
+  margin-left:6px;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card dl dd.compact-optional-acquired {{
+  flex:1 1 60px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}}
+body:not(.compact):not(.fh6-my-design-view-mode) .card .desc {{
+  margin:5px 0 0;
+}}
+body:not(.compact) .card-sub {{
+  display:flex;
+  gap:8px;
+  align-items:baseline;
+  margin-top:3px;
+}}
+body:not(.compact) .card-sub > * {{
+  flex:0 1 auto;
+  min-width:0;
+  margin:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}}
+body:not(.compact) .card-sub .vehicle-meta {{
+  flex-shrink:0;
+}}
+
+/* FH6マイデザイン順では、ゲーム画面と見比べる番号を画像のすぐ下に残します。 */
+body.fh6-my-design-view-mode .fh6-my-design-column .card .topline {{
+  order:-1;
+  margin:0 0 3px;
+  padding-top:0;
+}}
+
+/* コンパクト表示 */
+body.compact .card-corner {{
+  inset:4px 4px auto;
+  gap:3px;
+}}
+body.compact .card-corner :is(.card-icon, .select-box) {{
+  width:23px;
+  height:23px;
+  border-radius:7px;
+}}
+body.compact .card-corner .card-icon::before,
+body.compact .card .topline .icon-trash::before {{
+  width:13px;
+  height:13px;
+}}
+body.compact .card-media .fh6-secondary-badges {{
+  inset:auto 4px 4px;
+  flex-wrap:nowrap;
+  gap:2px;
+}}
+body.compact .card-media .fh6-secondary-badges > .pill {{
+  display:block;
+  flex:0 1 auto;
+  min-width:0;
+  min-height:17px;
+  padding:1px 5px;
+  overflow:hidden;
+  font-size:8.5px;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}}
+body.compact .card-media .fh6-secondary-badges > .new-badge {{
+  flex-shrink:0;
+}}
+body.compact .card-media .fh6-secondary-badges > .pill.hidden {{
+  display:none;
+}}
+body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .card-corner > .compact-optional-selection,
+body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline > .fh6-move-target-group {{
+  order:0;
+}}
+body.compact .card .topline {{
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  gap:3px;
+  padding-top:3px;
+}}
+body.compact .card .topline .fh6-move-target-caption {{
+  display:none;
+}}
+body.compact .card .topline > .pill {{
+  min-height:22px;
+  padding:2px 6px;
+  font-size:9px;
+  white-space:nowrap;
+}}
+body.compact .card .topline .icon-trash {{
+  width:23px;
+  height:22px;
+  border-radius:7px;
+}}
+
 @media (max-width:540px) {{
   header > :not(.stat-quick-filter-panel) {{
     margin-inline:8px;
@@ -13341,7 +13612,7 @@ body.fh6-my-design-view-mode .fh6-my-design-column {{
     <div class="fh6-my-design-foot small">
       <p><b class="fh6-foot-label">表示と基本移動</b>1 列に上段と下段の 2 件を表示します。横スクロール、通常のマウスホイール（縦回転）、← / → キー、「前へ / 次へ」のいずれでも 1 列ずつ移動できます。端では反対側へ循環します。各カードの下部には、FH6 の「マイデザイン」に表示される日付を DD/MM/YYYY 形式で表示します。</p>
       <p><b class="fh6-foot-label">位置・車種ジャンプ</b><b>537 / #537</b> の実スロット通し番号、<b>#269U / #269D</b> の列＋U/D 位置（U = 上段、D = 下段）、または <b>RX-7</b> のような車種名を指定できます。車種名は年式・メーカー・車名を対象に部分一致し、↑ / ↓ で候補を選択できます。候補を選ばずに Enter または「移動」を押すと、一致した各車種を1車種1位置ずつ巡回します。候補を選んで Enter すると、その1車種に属する実スロットを巡回します。検索を確定した後は <b>Shift+→</b> で次の一致、<b>Shift+←</b> で前の一致へ移動し、末尾では先頭へ循環します。<b>J</b> でジャンプ入力欄へ戻れます。</p>
-      <p><b class="fh6-foot-label">重複と仮削除</b>完全一致の再ダウンロードも別ペイントとして表示し、FH6 本体の実スロット位置を維持します。FH6 で削除したデザインをカードの <b>FH6で削除済み</b> で一時的に非表示にすると、残りの実スロット番号と FH6 位置をその場で詰め直します。上部の <b>FH6削除済み（仮）</b> から、1 件ずつまたは全件を復元できます。仮削除は現在の生成 HTML 専用の localStorage に保存し、新しい HTML には引き継ぎません。再 DL 完全一致は {stats.get("fh6_exact_duplicate_groups", 0)} 組 / {stats.get("fh6_exact_duplicate_cards", 0)} 件（余分 {stats.get("fh6_exact_duplicate_instances", 0)} 件）です。「再DL重複のみ」から直接絞り込めます。</p>
+      <p><b class="fh6-foot-label">重複と仮削除</b>完全一致の再ダウンロードも別ペイントとして表示し、FH6 本体の実スロット位置を維持します。FH6 で削除したデザインをカードの <b>ゴミ箱のアイコン（FH6で削除済み）</b> で一時的に非表示にすると、残りの実スロット番号と FH6 位置をその場で詰め直します。上部の <b>FH6削除済み（仮）</b> から、1 件ずつまたは全件を復元できます。仮削除は現在の生成 HTML 専用の localStorage に保存し、新しい HTML には引き継ぎません。再 DL 完全一致は {stats.get("fh6_exact_duplicate_groups", 0)} 組 / {stats.get("fh6_exact_duplicate_cards", 0)} 件（余分 {stats.get("fh6_exact_duplicate_instances", 0)} 件）です。「再DL重複のみ」から直接絞り込めます。</p>
       <p><b class="fh6-foot-label">FH6で選択デザインへ移動</b>カードの実スロット番号 <b>#603</b> または FH6 位置 <b>#302U</b> をクリックすると、そのデザインを Organizer 全体の FH6 移動対象に設定します。メーカー順・車名順・作成者順などの他の並び順や、類似ペイント比較・再 DL 重複整理画面からも同じ対象を選択できます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定を行いません。目的の位置へ移動した後、利用者が FH6 で「デザインを読み込み」を実行すると、現在運転しているマシンへそのペイントを適用できます。FH6 で不要なペイントを削除した場合は「FH6で削除済み（仮）」へ反映すると、残りの実スロット番号と FH6 位置を再計算して次の整理へ進めます。</p>
       <p><b class="fh6-foot-label">#001Uへ戻す</b>このオプションを ON にした場合だけ、移動前に <b>ESC → RET</b> を各 1 回、固定順序で送って「マイデザイン」を開き直します。標準待ち時間は <b>ESC 後 500 ms / RET 後 1000 ms</b> です。任意のキーコード・キー名・キー順序は指定できず、文字キー、ファンクションキーなどは送信しません。上キーは、Bridge の「その場から移動する」が入で、FH6 の画面の選択枠が下段にあると読めたときだけ、上段へ移るために送ります。</p>
       <p><b class="fh6-foot-label">プレビュー</b>FH6本体パスを確認できたレポートでは、各カードからLivery Viewer for FH6でペイントを3D表示できます。表示はゲーム内の見た目と完全には一致しません。初回だけ、Livery Viewer for FH6の設定画面で「Organizer連携を登録」を実行してください。GameSaveやFH6本体へ書き込みません。</p>
@@ -15077,8 +15348,10 @@ function applyCardMeta(card) {{
   card.classList.toggle("review-later", Boolean(meta.reviewLater));
   const fav = card.querySelector(".favorite-toggle");
   const review = card.querySelector(".review-toggle");
-  if (fav) {{ fav.classList.toggle("active", Boolean(meta.favorite)); fav.textContent = meta.favorite ? "★ お気に入り" : "☆ お気に入り"; }}
-  if (review) review.classList.toggle("active", Boolean(meta.reviewLater));
+  [[fav, meta.favorite], [review, meta.reviewLater]].forEach(([button, on]) => {{
+    button?.classList.toggle("active", Boolean(on));
+    button?.setAttribute("aria-pressed", on ? "true" : "false");
+  }});
   const tag = card.querySelector(".tag-input");
   const note = card.querySelector(".note-input");
   if (tag && document.activeElement !== tag) tag.value = meta.tags || "";
@@ -15371,9 +15644,9 @@ function ensureFh6TempDeleteButton(card, instance) {{
   if (!button) {{
     button = document.createElement("button");
     button.type = "button";
-    button.className = "pill fh6-temp-delete-action";
-    button.textContent = "FH6で削除済み";
-    button.title = "FH6でこのデザインを削除した後、現在のHTML上でも一時的に除外して位置を詰め直します";
+    button.className = "card-icon icon-trash fh6-temp-delete-action";
+    button.setAttribute("aria-label", "FH6で削除済み");
+    button.title = "FH6で削除済み: FH6でこのデザインを削除した後、現在のHTML上でも一時的に除外して位置を詰め直します";
     const top = card.querySelector(".topline");
     if (top) top.appendChild(button);
   }}

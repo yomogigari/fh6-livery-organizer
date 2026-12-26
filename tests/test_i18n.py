@@ -1250,7 +1250,14 @@ class GuiLocalizationAuditTests(unittest.TestCase):
         self.assertIn('width:clamp(150px,12vw,180px);', source)
         self.assertIn('flex:1 0 100%;', source)
         self.assertIn('body.compact.fh6-my-design-view-mode .fh6-my-design-column .fh6-secondary-badges', source)
-        self.assertIn('☆ お気に入り', source)
+        # 選択・お気に入り・後で確認は画像の角、札は画像の下端、番号・プレビュー・削除済みは判定ボタンの上
+        card = source[source.index('<article class="card" data-key='):source.index('</article>"""')]
+        media = card[card.index('<div class="card-media">'):card.index('<div class="body">')]
+        for part in ('card-select', 'favorite-toggle', 'review-toggle', 'fh6-secondary-badges', 'new-badge'):
+            self.assertIn(part, media)
+        order = [card.index(part) for part in ('<h4>{', '<dl>', 'class="desc ', 'class="card-sub"', '<div class="topline">', '<div class="decision"')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('button.className = "card-icon icon-trash fh6-temp-delete-action";', source)
         self.assertIn('新規', source)
 
 if __name__ == "__main__":
