@@ -177,6 +177,23 @@ SMOKE_SCRIPT = r"""
     sortOrder.value = "manufacturer";
     applySort();
 
+    // スクロール中に残すのは検索の 1 行だけ・車種の組は表示中の枚数と同じ列の幅・拡大表示からの整理
+    assert(getComputedStyle(document.querySelector("body > header")).display === "contents", "header must not stay on screen as a whole");
+    layoutCarGroups();
+    document.querySelectorAll("#groupedSections .car-group:not(.hidden)").forEach(group => {
+      const shown = group.querySelectorAll(".card:not(.hidden)").length;
+      assert(group.style.gridColumn === `span ${Math.min(carGroupColumns, shown)}`, `car group width does not match ${shown} cards`);
+    });
+    openLightbox(first);
+    assert(lightbox.classList.contains("open"), "enlarged view did not open");
+    assert(document.getElementById("lightboxTitle").textContent === first.dataset.titleDisplay, "enlarged view title is wrong");
+    setLightboxState("keep");
+    assert(getState(first) === "keep", "enlarged view decision did not reach setState");
+    assert(lightbox.querySelector('[data-lightbox-state="keep"]').getAttribute("aria-pressed") === "true", "enlarged view did not redraw the decision");
+    setLightboxState("undecided");
+    closeLightbox();
+    assert(!lightbox.classList.contains("open"), "enlarged view did not close");
+
     renderCompareMembers([first, second], {mode:"selected", title:"Browser smoke"});
     let grid = document.getElementById("compareGrid");
     assert(grid?.querySelectorAll(".compare-item").length === 2, "compare view did not render 2 cards");

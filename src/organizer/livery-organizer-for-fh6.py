@@ -6455,7 +6455,7 @@ def write_report(
         groups_html.append(f"""
 <section class="car-group" data-car-group="{car_id}" data-paint-count="{len(rs)}">
   <div class="group-heading">
-    <h2>{html.escape(group_title)}</h2>
+    <h2 title="{html.escape(group_title)}">{html.escape(group_title)}</h2>
     <span class="group-count-badge">{len(rs)}件</span>
     <button type="button" class="group-progress-badge" data-group-progress data-progress-state="none"
             data-progress-car="{car_id}" title="クリックしてこの車種だけ表示">
@@ -6791,7 +6791,7 @@ body.creator-sort-mode #creatorGroupedSections {{
   max-width:94vw; max-height:90vh; object-fit:contain;
   border-radius:12px; box-shadow:0 24px 80px rgba(0,0,0,.55);
 }}
-.lightbox button {{
+.lightbox > button {{
   position:absolute; top:18px; right:22px;
   font-size:28px; line-height:1; border:0; border-radius:999px;
   width:44px; height:44px; cursor:pointer;
@@ -7015,7 +7015,7 @@ body.creator-sort-mode #creatorGroupedSections {{
     border-radius: 8px;
   }}
 
-  .lightbox button {{
+  .lightbox > #lightboxClose {{
     top: max(12px, env(safe-area-inset-top));
     right: 12px;
   }}
@@ -12375,6 +12375,314 @@ body.dark-theme .creator-color-palette {{
   .creator-color-chevron {{ min-width:6px; padding-left:2px; font-size:7px; line-height:10px; }}
 }}
 
+/* =======================================================================
+   v1.1.0 — スクロール中の帯・車種の組の詰め・画像の拡大表示・キー操作の案内
+   ======================================================================= */
+/* 帯のうち、検索・並び順・絞り込みの 1 行だけを画面の上に残します。
+   header の箱を無くすと、この 1 行がページ全体の中で貼り付き、件数・車種整理・FH6移動設定は一緒に流れます。 */
+header {{
+  display:contents;
+}}
+header > :not(.stat-quick-filter-panel) {{
+  width:auto;
+  margin-inline:12px;
+}}
+.card-first-hero {{
+  margin-top:7px;
+}}
+.card-first-toolbar {{
+  top:0;
+  background:color-mix(in srgb, var(--surface, Canvas) 97%, transparent);
+}}
+.fh6-global-move-bar {{
+  position:sticky;
+  top:62px;
+  z-index:70;
+  background:color-mix(in srgb, var(--accent) 12%, var(--surface, Canvas));
+}}
+.toolbar-vehicle-nav {{
+  display:none;
+  gap:6px;
+}}
+@media (min-width:1200px) {{
+  body.header-scrolled:not(.fh6-my-design-view-mode) .toolbar-vehicle-nav {{
+    display:flex;
+  }}
+}}
+.toolbar-vehicle-nav button {{
+  white-space:nowrap;
+}}
+.hero-copyright {{
+  color:inherit;
+  font-size:11px;
+  font-weight:650;
+  letter-spacing:.02em;
+  opacity:.7;
+  text-decoration:none;
+}}
+.hero-copyright:hover {{
+  text-decoration:underline;
+}}
+/* 0 件の項目は控えめにします（押すことはできます）。 */
+.stat-card.is-zero:not(.active) {{
+  opacity:.42;
+}}
+.stat-card.is-zero:not(.active):is(:hover, :focus-visible) {{
+  opacity:1;
+}}
+
+/* 枚数の少ない車種を横に並べます。幅（列の数）は layoutCarGroups が決めます。 */
+#groupedSections {{
+  --card-min:280;
+  --card-gap:9;
+  --group-min-span:1;
+  display:grid;
+  grid-template-columns:repeat(var(--group-columns, 1), minmax(0, 1fr));
+  column-gap:calc(var(--card-gap) * 1px);
+  align-items:start;
+}}
+body.compact #groupedSections {{
+  --card-min:150;
+  --card-gap:6;
+  --group-min-span:2;
+}}
+#groupedSections > :not(.car-group) {{
+  grid-column:1 / -1;
+}}
+#groupedSections .car-group {{
+  min-width:0;
+  contain-intrinsic-size:auto 280px auto 540px;
+}}
+.car-group[data-packed="1"] > .group-heading {{
+  display:grid;
+  grid-template-columns:auto minmax(0, 1fr);
+  align-items:center;
+  gap:3px 8px;
+}}
+.car-group[data-packed="1"] > .group-heading h2 {{
+  grid-column:1 / -1;
+  overflow:hidden;
+  font-size:14px;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}}
+.car-group[data-packed="1"] > .group-heading .group-count-badge {{
+  margin:0;
+}}
+.car-group[data-packed="1"] > .group-heading .group-progress-badge {{
+  justify-self:end;
+  margin:0;
+  font-size:11px;
+}}
+
+/* キー操作の案内は、押したときだけ開きます。 */
+.keyboard-guide {{
+  z-index:80;
+  display:flex;
+  flex-direction:row;
+  align-items:flex-end;
+  gap:6px;
+  pointer-events:none;
+}}
+.keyboard-guide > * {{
+  pointer-events:auto;
+}}
+.keyboard-guide details {{
+  position:relative;
+}}
+.keyboard-guide summary,
+.scroll-top-float {{
+  min-height:32px;
+  padding:7px 12px;
+  border:1px solid var(--line);
+  border-radius:999px;
+  background:var(--surface-elevated, Canvas);
+  color:inherit;
+  box-shadow:var(--shadow-xs);
+  font-size:11px;
+  font-weight:700;
+  line-height:1.4;
+  list-style:none;
+  cursor:pointer;
+}}
+.keyboard-guide summary::-webkit-details-marker {{
+  display:none;
+}}
+.keyboard-guide .keyboard-guide-keys {{
+  position:absolute;
+  right:0;
+  bottom:calc(100% + 6px);
+  display:grid;
+  grid-template-columns:repeat(2, max-content);
+  gap:6px 14px;
+  padding:12px 14px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--surface-elevated, Canvas);
+  box-shadow:0 12px 34px rgba(0, 0, 0, .28);
+}}
+.keyboard-guide .keyboard-guide-keys span {{
+  padding:0;
+  border:0;
+  background:none;
+  backdrop-filter:none;
+  font-size:12px;
+  opacity:1;
+}}
+body:not(.header-scrolled) .scroll-top-float {{
+  display:none;
+}}
+
+/* 画像の拡大表示：前後へ移りながら、そのまま整理できます。 */
+.lightbox {{
+  flex-direction:column;
+  gap:12px;
+  padding:18px 76px;
+  background:#08090c;
+  color:#fff;
+  outline:none;
+}}
+.lightbox .lightbox-stage {{
+  flex:1 1 auto;
+  min-height:0;
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}}
+.lightbox img {{
+  width:min(100%, 1000px);
+  height:100%;
+  max-width:100%;
+  max-height:100%;
+  min-height:0;
+  border-radius:0;
+  box-shadow:none;
+  pointer-events:none;
+}}
+.lightbox > .lightbox-step {{
+  top:42%;
+  right:14px;
+  width:50px;
+  height:64px;
+  border-radius:14px;
+}}
+.lightbox > #lightboxPrev {{
+  right:auto;
+  left:14px;
+}}
+.lightbox button:focus-visible,
+.lightbox a:focus-visible {{
+  outline:3px solid #a9b8ff;
+  outline-offset:2px;
+}}
+.lightbox button:disabled {{
+  opacity:.25;
+  cursor:default;
+}}
+.lightbox-panel {{
+  flex:0 0 auto;
+  width:min(1100px, 100%);
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px 20px;
+}}
+.lightbox-info {{
+  flex:1 1 280px;
+  min-width:0;
+  line-height:1.45;
+}}
+.lightbox-title {{
+  font-size:18px;
+  font-weight:750;
+  overflow-wrap:anywhere;
+}}
+.lightbox-detail {{
+  font-size:12.5px;
+  color:rgba(255, 255, 255, .78);
+}}
+.lightbox-actions {{
+  display:flex;
+  flex-wrap:wrap;
+  gap:7px;
+}}
+.lightbox-actions button,
+.lightbox-actions a {{
+  display:inline-flex;
+  align-items:center;
+  min-height:38px;
+  padding:7px 14px;
+  border:1px solid rgba(255, 255, 255, .3);
+  border-radius:11px;
+  background:rgba(255, 255, 255, .1);
+  color:#fff;
+  font-size:13px;
+  font-weight:700;
+  line-height:1.2;
+  text-decoration:none;
+  cursor:pointer;
+}}
+.lightbox-actions button:hover,
+.lightbox-actions a:hover {{
+  background:rgba(255, 255, 255, .2);
+}}
+.lightbox-actions button[aria-pressed="true"] {{
+  border-color:#a9b8ff;
+  background:#3f55c9;
+}}
+.lightbox-actions button[data-lightbox-state="keep"][aria-pressed="true"] {{
+  border-color:#7fe0b0;
+  background:#1c7a4d;
+}}
+.lightbox-actions button[data-lightbox-state="delete"][aria-pressed="true"] {{
+  border-color:#ffa6a6;
+  background:#a63a3a;
+}}
+
+/* FH6マイデザイン順：画面の外の列は、見えるときまで描画の準備をしません。 */
+body.fh6-my-design-view-mode .fh6-my-design-column {{
+  content-visibility:auto;
+  contain-intrinsic-size:auto 300px auto 400px;
+}}
+
+@media (max-width:540px) {{
+  header > :not(.stat-quick-filter-panel) {{
+    margin-inline:8px;
+  }}
+  .card-first-hero {{
+    margin:0;
+  }}
+  .fh6-global-move-bar {{
+    top:4px;
+  }}
+  .hero-copyright {{
+    display:none;
+  }}
+  .keyboard-guide details {{
+    display:none;
+  }}
+  .lightbox {{
+    padding:56px 10px calc(12px + env(safe-area-inset-bottom));
+  }}
+  .lightbox > .lightbox-step {{
+    top:auto;
+    bottom:calc(50% - 32px);
+    right:4px;
+    width:42px;
+    background:rgba(0, 0, 0, .5);
+  }}
+  .lightbox > #lightboxPrev {{
+    left:4px;
+  }}
+  .lightbox-actions > * {{
+    flex:1 1 30%;
+    justify-content:center;
+    padding-inline:6px;
+  }}
+}}
+
 </style>
 </head>
 <body>
@@ -12383,6 +12691,7 @@ body.dark-theme .creator-color-palette {{
     <div class="hero-brand">
       <h1>Livery Organizer for FH6 <span class="pill strong">v{VERSION}</span></h1>
       <div class="hero-sub">ダウンロードしたペイントの整理ツール</div>
+      <a class="hero-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©yomogigari</a>
     </div>
     <div class="stats-grid" aria-label="ペイント統計">
       <div class="stat-card"><div class="stat-value">{paint_count:,}</div><div class="stat-label">ペイント数</div>{auction_note}</div>
@@ -12518,6 +12827,10 @@ body.dark-theme .creator-color-palette {{
     <button id="reportInfoAction" type="button" aria-expanded="false" aria-controls="reportInfoPanel">レポート情報</button>
     <button id="secondaryActionsToggle" class="secondary-actions-trigger" type="button"
       aria-expanded="false" aria-controls="secondaryActions">その他の操作</button>
+    <span class="toolbar-vehicle-nav">
+      <button type="button" data-previous-unfinished-vehicle title="現在の表示条件で前の未完了車種へ移動します">前の未完了車種へ</button>
+      <button type="button" data-next-unfinished-vehicle title="現在の表示条件で次の未完了車種へ移動します">次の未完了車種へ</button>
+    </span>
     <button id="helpAction" class="help-action" type="button">ヘルプ</button>
 
     <div id="filterPanel" class="filter-panel hidden" aria-hidden="true">
@@ -13049,7 +13362,8 @@ body.dark-theme .creator-color-palette {{
   <button id="selectionClearFloat" class="side-by-side-float selection-clear-float" type="button" title="選んでいるペイントの選択を、すべて外します（Esc キー）">選択解除</button>
 </div>
 <div class="keyboard-guide">
-  <a class="keyboard-copyright" href="https://x.com/Yomogigari" target="_blank" rel="noopener noreferrer" aria-label="YomogigariのXアカウントを開く">©yomogigari</a><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>C 3Dで並べる</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span>
+  <button id="scrollTopFloat" class="scroll-top-float" type="button" title="ページの一番上へ戻ります">↑ 上へ</button>
+  <details id="keyboardGuide"><summary>キー操作</summary><div class="keyboard-guide-keys"><span>← → 前後へ移動</span><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>C 3Dで並べる</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span></div></details>
 </div>
 <nav class="mobile-bottom-nav" aria-label="スマホ用ナビゲーション">
   <button type="button" data-mobile-action="all">一覧</button>
@@ -13212,7 +13526,7 @@ body.dark-theme .creator-color-palette {{
         <h4>カードの見方と整理</h4>
         <p>
           各カードには、サムネイル、車両情報、タイトル、説明、作成者、アップロード日、取得日時、バイナル数などを表示します。
-          サムネイルをクリックすると拡大できます。
+          サムネイルをクリックすると拡大し、← / → で前後のペイントへ移りながら、残す・削除候補・お気に入りなどを選べます。
         </p>
         <ul>
           <li><b>残す / 削除候補 / 未決定</b>：整理状態を設定します。</li>
@@ -13544,6 +13858,7 @@ body.dark-theme .creator-color-palette {{
         <h4>キーボード操作</h4>
         <div class="help-shortcuts">
           <span><kbd>← ↑ → ↓</kbd> カード移動</span>
+          <span><kbd>← / →</kbd> 画像の拡大表示中は、前 / 次のペイントへ移動</span>
           <span><kbd>/</kbd> 検索欄へ移動</span>
           <span><kbd>?</kbd> ヘルプを開く</span>
           <span><kbd>F</kbd> FH6で選択デザインへ移動</span>
@@ -13772,9 +14087,26 @@ body.dark-theme .creator-color-palette {{
     <div id="removedBody"></div>
   </div>
 </div>
-<div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="サムネイル拡大表示" aria-hidden="true">
+<div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="サムネイル拡大表示" aria-hidden="true" tabindex="-1">
   <button id="lightboxClose" type="button" aria-label="閉じる">×</button>
-  <img id="lightboxImage" alt="">
+  <button id="lightboxPrev" class="lightbox-step" type="button" aria-label="前のペイント" title="前のペイント（← キー）">‹</button>
+  <div class="lightbox-stage"><img id="lightboxImage" alt=""></div>
+  <button id="lightboxNext" class="lightbox-step" type="button" aria-label="次のペイント" title="次のペイント（→ キー）">›</button>
+  <div class="lightbox-panel">
+    <div class="lightbox-info">
+      <div id="lightboxTitle" class="lightbox-title compare-user-data"></div>
+      <div id="lightboxVehicle" class="lightbox-detail compare-user-data"></div>
+      <div class="lightbox-detail"><span>作成者</span> <span id="lightboxCreator" class="compare-user-data"></span> · <span>アップロード日</span> <span id="lightboxDate"></span> · <span id="lightboxCount"></span></div>
+    </div>
+    <div class="lightbox-actions">
+      <button type="button" data-lightbox-state="keep" title="残す（K キー）">残す</button>
+      <button type="button" data-lightbox-state="delete" title="削除候補（D キー）">削除候補</button>
+      <button type="button" data-lightbox-state="undecided" title="未決定（U キー）">未決定</button>
+      <button id="lightboxFavorite" type="button">お気に入り</button>
+      <button id="lightboxReview" type="button">後で確認</button>
+      <a id="lightboxPreview" class="hidden" href="#">プレビュー</a>
+    </div>
+  </div>
 </div>
 <script>
 const FH6_BUILD = "v{VERSION}";
@@ -16258,14 +16590,7 @@ function wireFh6DuplicateCard(clone, original) {{
 
   const image = clone.querySelector("img.livery-image");
   if (image) {{
-    image.addEventListener("click", () => {{
-      const lightbox = document.getElementById("lightbox");
-      const lightboxImage = document.getElementById("lightboxImage");
-      if (!lightbox || !lightboxImage) return;
-      lightboxImage.src = image.dataset.full || image.src;
-      lightboxImage.alt = image.alt || "";
-      lightbox.classList.add("open");
-    }});
+    image.addEventListener("click", () => openLightbox(clone));
   }}
 }}
 
@@ -16294,8 +16619,18 @@ function fitFh6MyDesignTitle(card) {{
   }}
 }}
 
+// 題名の大きさは、画面の近くに来たカードだけ合わせる（全部を先に合わせると、画面の外の列まで計算して遅くなる）。
+let fh6MyDesignTitleObserver = null;
 function fitAllFh6MyDesignTitles() {{
-  document.querySelectorAll("#fh6MyDesignTrack .card").forEach(card => fitFh6MyDesignTitle(card));
+  fh6MyDesignTitleObserver?.disconnect();
+  fh6MyDesignTitleObserver = new IntersectionObserver((entries, observer) => {{
+    entries.filter(entry => entry.isIntersecting).forEach(entry => {{
+      observer.unobserve(entry.target);
+      entry.target.querySelectorAll(".card").forEach(card => fitFh6MyDesignTitle(card));
+    }});
+  }}, {{root:document.getElementById("fh6MyDesignViewport"), rootMargin:"0px 100% 0px 100%"}});
+  document.querySelectorAll("#fh6MyDesignTrack .fh6-my-design-column").forEach(column =>
+    fh6MyDesignTitleObserver.observe(column));
 }}
 
 function applyFh6InstanceData(card, instance) {{
@@ -17603,6 +17938,34 @@ function updateSimilarityFilterUi() {{
   exactStat?.setAttribute("aria-pressed", exactDuplicateOnlyMode ? "true" : "false");
 }}
 
+// 枚数の少ない車種を横に並べる。画面に入る列の数を数え、車種ごとに「表示中の枚数」と同じ列の幅を割り当てる。
+let carGroupColumns = 0;
+let carGroupMinSpan = 1;
+function setCarGroupSpan(group, shown) {{
+  group.dataset.shown = String(shown);
+  if (!carGroupColumns) return;
+  const span = Math.min(carGroupColumns, Math.max(carGroupMinSpan, shown));
+  group.style.gridColumn = `span ${{span}}`;
+  group.dataset.packed = span < carGroupColumns ? "1" : "0";
+}}
+function layoutCarGroups() {{
+  const host = document.getElementById("groupedSections");
+  const width = host?.clientWidth || 0;
+  if (!width) return;
+  const style = getComputedStyle(host);
+  const gap = Number(style.getPropertyValue("--card-gap"));
+  const columns = Math.max(1, Math.floor((width + gap) / (Number(style.getPropertyValue("--card-min")) + gap)));
+  const minSpan = Number(style.getPropertyValue("--group-min-span"));
+  if (columns === carGroupColumns && minSpan === carGroupMinSpan) return;
+  carGroupColumns = columns;
+  carGroupMinSpan = minSpan;
+  host.style.setProperty("--group-columns", String(columns));
+  host.querySelectorAll(".car-group").forEach(group =>
+    setCarGroupSpan(group, Number(group.dataset.shown || group.dataset.paintCount || 1)));
+}}
+// 監視の中で幅を変えると「ResizeObserver loop」の誤りになるため、次の描画のときに組み直す。
+new ResizeObserver(() => requestAnimationFrame(layoutCarGroups)).observe(document.getElementById("groupedSections"));
+
 function refreshFilteredView(options = {{}}) {{
   const settings = {{dynamicCounts:true, ...options}};
   restoreCardsToGroups();
@@ -17619,6 +17982,7 @@ function refreshFilteredView(options = {{}}) {{
     const groupCards = [...group.querySelectorAll(".card")];
     const shown = groupCards.filter(c => !c.classList.contains("hidden")).length;
     group.classList.toggle("hidden", shown === 0);
+    setCarGroupSpan(group, shown);
     const count = group.querySelector(".group-count-badge");
     if (count) {{
       count.textContent = shown === groupCards.length
@@ -17664,6 +18028,8 @@ function refreshFilteredView(options = {{}}) {{
   document.getElementById("statReview").textContent = stateSummary.review;
   document.getElementById("statNew").textContent = stateSummary.newCount;
   document.getElementById("statSimilar").textContent = stateSummary.similar;
+  document.querySelectorAll(".stat-card.live-stat").forEach(card =>
+    card.classList.toggle("is-zero", Number.parseInt(card.querySelector(".stat-value")?.textContent || "0", 10) === 0));
 
   const selectedDecisions = new Set(selectedFilterValues(filter));
   document.querySelectorAll(".counter-filter").forEach(btn => {{
@@ -17701,6 +18067,7 @@ function updateGroupedLiveSearchVisibility() {{
     const members = [...group.querySelectorAll(".card")];
     const shown = members.filter(card => !card.classList.contains("hidden")).length;
     group.classList.toggle("hidden", shown === 0);
+    setCarGroupSpan(group, shown);
     const count = group.querySelector(".group-count-badge");
     if (count) count.textContent = shown === members.length
       ? `${{members.length}}件`
@@ -20543,6 +20910,7 @@ document.querySelectorAll("[data-compact-field]").forEach(input => {{
 
 document.getElementById("compactToggle").addEventListener("click", () => {{
   document.body.classList.toggle("compact");
+  layoutCarGroups();
   document.getElementById("compactToggle").textContent =
     document.body.classList.contains("compact") ? "通常表示" : "コンパクト表示";
   saveUiState();
@@ -21533,46 +21901,143 @@ mobileFilterToggle.addEventListener("click", () => {{
 const lightbox = document.getElementById("lightbox");
 const lightboxImage = document.getElementById("lightboxImage");
 const lightboxClose = document.getElementById("lightboxClose");
-let lightboxReturnFocus = null;
+const lightboxPrev = document.getElementById("lightboxPrev");
+const lightboxNext = document.getElementById("lightboxNext");
+const lightboxPreview = document.getElementById("lightboxPreview");
+// 開いたときの表示順の控え。整理して絞り込みから外れたカードも、閉じるまでは前後の並びに残します。
+let lightboxCards = [];
+let lightboxIndex = -1;
 
-document.querySelectorAll("img.livery-image").forEach(img => {{
-  img.addEventListener("click", () => {{
-    lightboxReturnFocus = img;
-    lightboxImage.src = img.dataset.full || img.src;
-    lightboxImage.alt = img.alt || "";
-    lightbox.classList.add("open");
-    lightbox.setAttribute("aria-hidden", "false");
-    requestAnimationFrame(() => lightboxClose.focus());
-  }});
-}});
+// FH6マイデザイン順の重複カード（写し）は、判定などを元のカードで扱います。
+function lightboxOriginalCard(card) {{
+  return cards.find(item => item.dataset.key === card?.dataset.key) || card;
+}}
+
+function openLightbox(card) {{
+  const listed = cardsInCurrentDisplayOrder().filter(item => item.querySelector("img.livery-image"));
+  lightboxCards = listed.includes(card) ? listed : [card];
+  lightboxIndex = lightboxCards.indexOf(card);
+  lightbox.classList.add("open");
+  lightbox.setAttribute("aria-hidden", "false");
+  renderLightbox();
+  requestAnimationFrame(() => lightbox.focus({{preventScroll:true}}));
+}}
+
+function renderLightbox() {{
+  const shown = lightboxCards[lightboxIndex];
+  if (!shown) return;
+  const card = lightboxOriginalCard(shown);
+  const image = shown.querySelector("img.livery-image");
+  const source = image?.dataset.full || image?.src || "";
+  if (lightboxImage.getAttribute("src") !== source) lightboxImage.src = source;
+  lightboxImage.alt = image?.alt || "";
+  document.getElementById("lightboxTitle").textContent = shown.dataset.titleDisplay || "—";
+  document.getElementById("lightboxVehicle").textContent =
+    shown.querySelector(".card-vehicle-sort-only")?.textContent.trim() || "";
+  document.getElementById("lightboxCreator").textContent = shown.dataset.creatorDisplay || "—";
+  document.getElementById("lightboxDate").textContent =
+    shown.querySelector(".fh6-upload-date-value")?.textContent.trim() || "—";
+  document.getElementById("lightboxCount").textContent = `${{lightboxIndex + 1}} / ${{lightboxCards.length}}`;
+  const state = getState(card);
+  lightbox.querySelectorAll("[data-lightbox-state]").forEach(button =>
+    button.setAttribute("aria-pressed", button.dataset.lightboxState === state ? "true" : "false"));
+  const meta = loadCardMeta(card);
+  document.getElementById("lightboxFavorite").setAttribute("aria-pressed", meta.favorite ? "true" : "false");
+  document.getElementById("lightboxReview").setAttribute("aria-pressed", meta.reviewLater ? "true" : "false");
+  const previewUri = shown.dataset.previewUri || "";
+  lightboxPreview.classList.toggle("hidden", !previewUri);
+  if (previewUri) lightboxPreview.href = previewUri;
+  lightboxPrev.disabled = lightboxIndex <= 0;
+  lightboxNext.disabled = lightboxIndex >= lightboxCards.length - 1;
+  // 次の画像を先に読んでおき、移ったときにすぐ出します。
+  const following = lightboxCards[lightboxIndex + 1]?.querySelector("img.livery-image");
+  if (following) new Image().src = following.dataset.full || following.src;
+}}
+
+function moveLightbox(step) {{
+  const next = Math.max(0, Math.min(lightboxCards.length - 1, lightboxIndex + step));
+  if (next === lightboxIndex) return;
+  lightboxIndex = next;
+  renderLightbox();
+}}
+
+function setLightboxState(state) {{
+  const card = lightboxOriginalCard(lightboxCards[lightboxIndex]);
+  if (!card || !setState(card, state)) return;
+  // 連続整理が ON のときは、K / D と同じように次の未決定へ進みます。
+  if (sequentialReviewMode && state !== "undecided") {{
+    const next = lightboxCards.findIndex((item, index) =>
+      index > lightboxIndex && getState(lightboxOriginalCard(item)) === "undecided");
+    if (next >= 0) lightboxIndex = next;
+  }}
+  renderLightbox();
+}}
+
 function closeLightbox() {{
-  const returnTarget = lightboxReturnFocus;
-  lightboxReturnFocus = null;
+  const shown = lightboxCards[lightboxIndex];
+  lightboxCards = [];
+  lightboxIndex = -1;
   lightbox.classList.remove("open");
   lightbox.setAttribute("aria-hidden", "true");
   lightboxImage.removeAttribute("src");
-  if (returnTarget instanceof HTMLElement && returnTarget.isConnected) {{
-    // 画像自体は通常のTab順には入れませんが、拡大表示を閉じた後の位置は戻します。
-    if (!returnTarget.hasAttribute("tabindex")) returnTarget.setAttribute("tabindex", "-1");
-    requestAnimationFrame(() => returnTarget.focus({{preventScroll:true}}));
-  }}
+  if (!shown) return;
+  // 最後に見ていたカードへ戻します（絞り込みで隠れたカード・作り直した写しのときは位置を変えません）。
+  const target = shown.isConnected ? shown : lightboxOriginalCard(shown);
+  if (!target.isConnected || target.classList.contains("hidden")) return;
+  const returnTarget = target.querySelector("img.livery-image");
+  if (!returnTarget) return;
+  if (!returnTarget.hasAttribute("tabindex")) returnTarget.setAttribute("tabindex", "-1");
+  focusKeyboardCard(target, false);
+  requestAnimationFrame(() => returnTarget.focus({{preventScroll:true}}));
 }}
+
+cards.forEach(card => {{
+  card.querySelector("img.livery-image")?.addEventListener("click", () => openLightbox(card));
+}});
 lightboxClose.addEventListener("click", closeLightbox);
+lightboxPrev.addEventListener("click", () => moveLightbox(-1));
+lightboxNext.addEventListener("click", () => moveLightbox(1));
+lightbox.querySelectorAll("[data-lightbox-state]").forEach(button =>
+  button.addEventListener("click", () => setLightboxState(button.dataset.lightboxState)));
+[["lightboxFavorite", ".favorite-toggle"], ["lightboxReview", ".review-toggle"]].forEach(([id, selector]) => {{
+  document.getElementById(id).addEventListener("click", () => {{
+    lightboxOriginalCard(lightboxCards[lightboxIndex])?.querySelector(selector)?.click();
+    renderLightbox();
+  }});
+}});
 lightbox.addEventListener("click", e => {{
-  if (e.target === lightbox) closeLightbox();
+  if (e.target === lightbox || e.target.classList.contains("lightbox-stage")) closeLightbox();
 }});
 document.addEventListener("keydown", e => {{
   if (!lightbox.classList.contains("open")) return;
   if (e.key === "Tab") {{
+    const items = [...lightbox.querySelectorAll("button:not(:disabled), a:not(.hidden)")];
+    const at = items.indexOf(document.activeElement);
+    const next = e.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at + 1) % items.length;
     e.preventDefault();
-    lightboxClose.focus();
+    items[next]?.focus();
     return;
   }}
-  if (e.key === "Escape") {{
-    e.preventDefault();
-    closeLightbox();
-  }}
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key.toLowerCase();
+  if (e.key === "Escape") closeLightbox();
+  else if (e.key === "ArrowLeft") moveLightbox(-1);
+  else if (e.key === "ArrowRight") moveLightbox(1);
+  else if (["k", "d", "u"].includes(key) && !e.repeat) setLightboxState({{k:"keep", d:"delete", u:"undecided"}}[key]);
+  else return;
+  e.preventDefault();
 }});
+
+document.getElementById("scrollTopFloat").addEventListener("click", () => window.scrollTo({{top:0, behavior:"smooth"}}));
+document.addEventListener("click", event => {{
+  const guide = document.getElementById("keyboardGuide");
+  if (guide?.open && !guide.contains(event.target)) guide.open = false;
+}});
+// 車種整理の帯が画面の上へ流れたら、上の 1 行に前 / 次の未完了車種と「上へ」を出します。
+new IntersectionObserver(entries => {{
+  const entry = entries[entries.length - 1];
+  document.body.classList.toggle("header-scrolled", !entry.isIntersecting && entry.boundingClientRect.top < 0);
+}}).observe(document.getElementById("vehicleWorkflowBar"));
 
 multiFilterSelects.forEach(normalizeNativeMultiSelection);
 applyCompactFields(DEFAULT_COMPACT_FIELDS);
