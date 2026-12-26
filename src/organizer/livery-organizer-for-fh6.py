@@ -6248,9 +6248,9 @@ def write_report(
             if preview_uri:
                 preview_label = report_text("プレビュー", "Preview")
                 preview_title = report_text(
-                    "Livery Viewer for FH6でこのペイントを3D表示します。"
+                    "Livery Viewer for FH6でこのペイントを3D表示します。Viewerの「前のペイント」「次のペイント」で、今の並び順のまま続けて見られます。"
                     "初回だけ、Livery Viewer for FH6の設定画面で「Organizer連携を登録」が必要です。",
-                    "Open this paint in 3D with Livery Viewer for FH6. "
+                    "Open this paint in 3D with Livery Viewer for FH6. In the Viewer, use Previous and Next to go through the paints in the current order. "
                     "Run 'Register Organizer integration' in the Livery Viewer for FH6 settings window once first.",
                 )
                 preview_link_html = (
@@ -14838,7 +14838,7 @@ const REPORT_BASELINE_NOT_SET = {json.dumps(report_baseline_not_set, ensure_asci
 const REPORT_BASELINE_PREFIX = {json.dumps(report_baseline_prefix, ensure_ascii=False)};
 const REPORT_ITEM_SUFFIX = {json.dumps(report_item_suffix, ensure_ascii=False)};
 const REPORT_PREVIEW_3D_LABEL = {json.dumps(report_text("プレビュー", "Preview"), ensure_ascii=False)};
-const REPORT_PREVIEW_3D_TITLE = {json.dumps(report_text("Livery Viewer for FH6でこのペイントを3D表示します。", "Open this paint in 3D with Livery Viewer for FH6."), ensure_ascii=False)};
+const REPORT_PREVIEW_3D_TITLE = {json.dumps(report_text("Livery Viewer for FH6でこのペイントを3D表示します。Viewerの「前のペイント」「次のペイント」で、今の並び順のまま続けて見られます。", "Open this paint in 3D with Livery Viewer for FH6. In the Viewer, use Previous and Next to go through the paints in the current order."), ensure_ascii=False)};
 
 function reportRuntimeError(message) {{
   const status = document.getElementById("uiStatus");
@@ -16954,6 +16954,53 @@ function fh6LocationButtonsHtml(card) {{
     <button type="button" class="fh6-location-button" data-fh6-move-target-instance="${{escapeCompareHtml(location.instanceId)}}" aria-pressed="${{pressed}}" title="${{title}}">${{escapeCompareHtml(location.position)}}</button>
   </div>`;
 }}
+
+// プレビューを開くとき、今の絞り込みと並びの順を Viewer に渡します（Viewer の「前のペイント」「次のペイント」で使います）。
+// 順番は、目録の番号の順列を1つの数にして渡します。ブラウザが渡せる長さに約1,000件を収めるためで、
+// 入らないときは、開くペイントから離れた側から外します。
+const PREVIEW_URI_LIMIT = 2000;
+function previewOrderCode(indexes, total) {{
+  const left = Array.from({{length:total}}, (_, index) => index);
+  const digits = indexes.map(index => {{
+    const place = left.indexOf(index);
+    left.splice(place, 1);
+    return place;
+  }});
+  let number = 0n;
+  for (let i = digits.length - 1; i >= 0; i--) number = number * BigInt(total - i) + BigInt(digits[i]);
+  const hex = number.toString(16);
+  const bytes = (hex.length % 2 ? `0${{hex}}` : hex).match(/../g).map(pair => parseInt(pair, 16));
+  return `${{indexes.length}}.${{btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}}`;
+}}
+function previewUriWithOrder(uri) {{
+  const check = KEEP_COPIES_URI.match(/[?&]check=([0-9a-f]+)/)?.[1];
+  const opened = cards.find(card => card.dataset.previewUri === uri);
+  if (!check || !opened) return uri;
+  const listed = lightbox.classList.contains("open") ? lightboxCards
+    : !document.getElementById("compareModal").classList.contains("hidden") ? activeCompareMembers
+    : !document.getElementById("exactDuplicateModal").classList.contains("hidden") ? cards.filter(card => card.dataset.exactDuplicateGroup === activeExactDuplicateGroup)
+    : cardsInCurrentDisplayOrder();
+  // 購入したペイントは保存の形が違い、Viewer の一覧から開けないので、開く物だけを入れます。
+  const current = opened.dataset.previewIndex;
+  let indexes = [...new Set(listed
+    .filter(card => card.dataset.source !== "auction" || card.dataset.previewIndex === current)
+    .map(card => card.dataset.previewIndex).filter(value => value !== undefined && value !== ""))].map(Number);
+  const total = cards.filter(card => card.dataset.previewIndex).length;
+  while (indexes.length > 1 && indexes.includes(Number(current))) {{
+    const result = `${{uri}}&check=${{check}}&order=${{previewOrderCode(indexes, total)}}`;
+    if (result.length <= PREVIEW_URI_LIMIT) return result;
+    const at = indexes.indexOf(Number(current));
+    const excess = Math.ceil((result.length - PREVIEW_URI_LIMIT) / 2) + 1;
+    indexes = at >= indexes.length - at ? indexes.slice(Math.min(excess, at)) : indexes.slice(0, Math.max(at + 1, indexes.length - excess));
+  }}
+  return uri;
+}}
+document.addEventListener("click", event => {{
+  const link = event.target?.closest?.("a.preview-3d-link, #lightboxPreview");
+  if (!link || event.button !== 0) return;
+  event.preventDefault();
+  window.location.href = previewUriWithOrder(link.getAttribute("href"));
+}});
 
 function preview3dLinkHtml(card) {{
   const uri = String(card?.dataset.previewUri || "").trim();

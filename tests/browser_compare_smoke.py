@@ -194,6 +194,9 @@ SMOKE_SCRIPT = r"""
     closeLightbox();
     assert(!lightbox.classList.contains("open"), "enlarged view did not close");
 
+    // Viewer の試験（test_viewer_open_order.py）と同じ値：5 件のうち 3・1・4・0 の順
+    assert(previewOrderCode([3, 1, 4, 0], 5) === "4.MA", "preview order code changed");
+
     document.getElementById("statsAction").click();
     const statsBar = document.querySelector("#statsMake button");
     assert(statsBar, "statistics did not render manufacturers");

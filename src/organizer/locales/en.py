@@ -1409,7 +1409,7 @@ REPORT_TEXT.update({
     "未取得": "unavailable",
     "類似条件一致": "Similarity match",
     "例: サーキット": "e.g. circuit",
-    "Livery Viewer for FH6でこのペイントを3D表示します。": "Open this paint in 3D with Livery Viewer for FH6.",
+    "Livery Viewer for FH6でこのペイントを3D表示します。Viewerの「前のペイント」「次のペイント」で、今の並び順のまま続けて見られます。": "Open this paint in 3D with Livery Viewer for FH6. In the Viewer, use Previous and Next to go through the paints in the current order.",
     "比較するペイントを2件以上選択してください。": "Select 2 or more paints to compare.",
     "現在の絞り込み条件では対象が非表示です。": "The target is hidden by the current filters.",
     "移動位置を入力してください。": "Enter a position to move to.",
