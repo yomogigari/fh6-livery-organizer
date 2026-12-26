@@ -13198,6 +13198,129 @@ body.compact .card .topline .icon-trash {{
   padding:4px 12px;
 }}
 
+/* 集計 */
+.stats-panel {{
+  max-width:1400px;
+}}
+.stats-tiles {{
+  display:grid;
+  grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));
+  gap:10px;
+  margin:12px 0 10px;
+}}
+.stats-tiles > div,
+.stats-chart {{
+  min-width:0;
+  padding:12px 16px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--surface);
+}}
+.stats-tiles span {{
+  display:block;
+  color:var(--muted);
+  font-size:12px;
+}}
+.stats-tiles b {{
+  font-size:23px;
+  font-weight:650;
+}}
+.stats-grid {{
+  display:grid;
+  grid-template-columns:repeat(auto-fit, minmax(min(100%, 370px), 1fr));
+  gap:10px;
+}}
+.stats-wide {{
+  grid-column:1 / -1;
+}}
+.stats-chart h4 {{
+  margin:0;
+  font-size:15px;
+}}
+.stats-chart p {{
+  margin:2px 0 10px;
+}}
+#statsModal .stats-chart button {{
+  min-height:0;
+  padding:0;
+  border:0;
+  border-radius:4px;
+  background:none;
+  box-shadow:none;
+  color:inherit;
+  font-size:12px;
+}}
+#statsModal .stats-chart button:hover:not(:disabled) {{
+  transform:none;
+  background:color-mix(in srgb, var(--accent) 14%, transparent);
+}}
+.stats-chart i {{
+  display:block;
+  background:var(--accent);
+}}
+.stats-chart button span {{
+  font-weight:400;
+}}
+.stats-columns {{
+  display:flex;
+  height:200px;
+  overflow-x:auto;
+}}
+.stats-columns button {{
+  display:flex;
+  flex:1 0 46px;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-end;
+}}
+.stats-columns i {{
+  order:2;
+  width:24px;
+  height:calc(var(--ratio) * 148px);
+  margin-top:3px;
+  border-radius:4px 4px 0 0;
+}}
+.stats-columns b {{
+  order:1;
+}}
+.stats-columns span {{
+  order:3;
+  width:100%;
+  padding:5px 0 2px;
+  border-top:1px solid var(--line);
+  color:var(--muted);
+  font-size:10.5px;
+  text-align:center;
+  white-space:nowrap;
+}}
+.stats-bars {{
+  display:grid;
+  gap:2px;
+}}
+#statsModal .stats-bars button {{
+  display:grid;
+  grid-template-columns:minmax(0, 42%) minmax(0, 1fr);
+  align-items:center;
+  gap:10px;
+  position:relative;
+  min-height:22px;
+  text-align:left;
+}}
+.stats-bars span {{
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}}
+.stats-bars i {{
+  width:calc(var(--ratio) * (100% - 44px));
+  height:13px;
+  border-radius:0 4px 4px 0;
+}}
+.stats-bars b {{
+  position:absolute;
+  left:calc(42% + 16px + var(--ratio, 0) * (58% - 54px));
+}}
+
 @media (max-width:540px) {{
   header > :not(.stat-quick-filter-panel) {{
     margin-inline:8px;
@@ -13381,6 +13504,7 @@ body.compact .card .topline .icon-trash {{
     <button id="filterPanelToggle" class="filter-panel-trigger" type="button"
       aria-expanded="false" aria-controls="filterPanel">絞り込み</button>
     <button id="clearFilters" type="button">絞り込み解除</button>
+    <button id="statsAction" type="button" aria-haspopup="dialog" title="ペイントの件数を月・メーカー・作成者などのグラフで表示します">集計</button>
     <button id="reportInfoAction" type="button" aria-expanded="false" aria-controls="reportInfoPanel">レポート情報</button>
     <button id="secondaryActionsToggle" class="secondary-actions-trigger" type="button"
       aria-expanded="false" aria-controls="secondaryActions">その他の操作</button>
@@ -14018,6 +14142,8 @@ body.compact .card .topline .icon-trash {{
             <tr><th><code>d:</code></th><td>Description。説明を検索します。</td></tr>
             <tr><th><code>t:</code></th><td>Tag。ブラウザで設定したタグを検索します。カードのタグをクリックすると、同じタグのペイントだけを表示します。「+」を押すと、よく使うタグを付け外しできます。</td></tr>
             <tr><th><code>m:</code></th><td>Memo。ブラウザで入力したメモを検索します。</td></tr>
+            <tr><th><code>u:</code></th><td>Upload。アップロード日を年・月・日の順で検索します（例: u:2026/12）。</td></tr>
+            <tr><th><code>a:</code></th><td>Acquired。取得日時を年・月・日の順で検索します（例: a:2026/12/24）。</td></tr>
           </tbody>
         </table>
         <p>
@@ -14609,6 +14735,28 @@ body.compact .card .topline .icon-trash {{
     </div>
     <div id="exactDuplicateGrid" class="compare-grid"></div>
     <div class="small" style="margin-top:10px">「これを残す」はOrganizer上の整理状態だけを変更します。FH6のGameSaveからペイントを削除しません。</div>
+  </div>
+</div>
+<div id="statsModal" class="modal hidden" aria-hidden="true">
+  <div class="modal-panel stats-panel" role="dialog" aria-modal="true" aria-labelledby="statsTitle">
+    <div class="modal-head">
+      <div>
+        <h3 id="statsTitle">集計</h3>
+        <div class="small">グラフの棒をクリックすると、今の絞り込みを解除して、そのペイントだけを一覧に表示します。</div>
+      </div>
+      <button data-close-modal="statsModal">閉じる</button>
+    </div>
+    <div id="statsTiles" class="stats-tiles"></div>
+    <div class="stats-grid">
+      <section class="stats-chart"><h4>ダウンロードした月</h4><p class="small">取得日時の月ごとの件数</p><div id="statsAcquired"></div></section>
+      <section class="stats-chart"><h4>アップロードされた月</h4><p class="small">作成者が公開した月ごとの件数</p><div id="statsUploaded"></div></section>
+      <section class="stats-chart"><h4>車の年代</h4><p class="small">車両の年式を10年ごとに集計</p><div id="statsDecade"></div></section>
+      <section class="stats-chart"><h4>メーカー</h4><p class="small">件数の多い10社</p><div id="statsMake"></div></section>
+      <section class="stats-chart"><h4>作成者</h4><p class="small">件数の多い10人</p><div id="statsCreator"></div></section>
+      <section class="stats-chart"><h4>車種</h4><p class="small">件数の多い10車種</p><div id="statsVehicle"></div></section>
+      <section class="stats-chart"><h4>タグ</h4><p class="small">件数の多い10個</p><div id="statsTag"></div></section>
+      <section class="stats-chart stats-wide"><h4>バイナル数の分布</h4><p class="small">同じ間隔で区切った件数</p><div id="statsVinyl"></div></section>
+    </div>
   </div>
 </div>
 <div id="fh6TempDeletedModal" class="modal hidden" aria-hidden="true">
@@ -18080,7 +18228,7 @@ function trapModalTab(event, modal) {{
   return false;
 }}
 // v0.4.19 検索構文:
-//   v: 車種 / Car ID、c: 作成者、n: 名前（タイトル）、d: 説明、t: タグ、m: メモ。
+//   v: 車種 / Car ID、c: 作成者、n: 名前（タイトル）、d: 説明、t: タグ、m: メモ、u: アップロード日、a: 取得日時。
 // フィールド指定はAND条件です。複数語の値は引用符で囲めます。例:
 //   c:DemoWorks n:"デモペイント 001"
 // 接頭辞なしの文字列は、従来どおり全項目を対象に部分一致検索します。
@@ -18088,7 +18236,7 @@ function parseSearchQuery(rawValue) {{
   const text = String(rawValue || "").trim();
   const fields = [];
   const generalParts = [];
-  const validFields = new Set(["v", "c", "n", "d", "t", "m"]);
+  const validFields = new Set(["v", "c", "n", "d", "t", "m", "u", "a"]);
   const isSpace = ch => Boolean(ch) && ch.charCodeAt(0) <= 32;
   let i = 0;
 
@@ -18217,6 +18365,10 @@ function cardMatchesCriteria(card, overrides = {{}}, criteria = null) {{
       if (!cardTags.includes(needle)) return false;
     }} else if (clause.field === "m") {{
       if (!cardNote.includes(needle)) return false;
+    }} else if (clause.field === "u") {{
+      if (!String(card.dataset.fh6Date || "").startsWith(needle.replaceAll("/", "-"))) return false;
+    }} else if (clause.field === "a") {{
+      if (!String(card.dataset.timestampDisplay || "").startsWith(needle.replaceAll("/", "-"))) return false;
     }}
   }}
 
@@ -20728,6 +20880,111 @@ document.getElementById("runtimeDiagnosticsAction")?.addEventListener("click", (
 document.getElementById("startupHelpAction")?.addEventListener("click", event => {{
   openHelpDialog("environment", event.currentTarget);
 }});
+
+// 集計：一覧のペイント（FH6で削除済みにした物を除く）を数え、棒のクリックで一覧を絞り込みます。
+function openStats() {{
+  const english = REPORT_LOCALE.startsWith("en");
+  const number = value => value.toLocaleString(REPORT_LOCALE);
+  const listed = cards.filter(card => !fh6CardIsTempDeleted(card));
+  const count = values => {{
+    const result = new Map();
+    values.forEach(value => {{ if (value) result.set(value, (result.get(value) || 0) + 1); }});
+    return result;
+  }};
+  const top = (values, label, select) => [...count(values)].sort((a, b) => b[1] - a[1]).slice(0, 10)
+    .map(([value, total]) => ({{label:label(value), total, apply:() => setFilterValues(select, [value])}}));
+  const months = (values, field) => {{
+    const totals = count(values.map(value => String(value || "").slice(0, 7)).filter(value => /^\\d{{4}}-\\d{{2}}$/.test(value)));
+    const keys = [...totals.keys()].sort();
+    const rows = [];
+    if (!keys.length) return rows;
+    let [year, month] = keys[0].split("-").map(Number);
+    for (let key = keys[0]; key <= keys.at(-1);) {{
+      const text = `${{year}}/${{String(month).padStart(2, "0")}}`;
+      rows.push({{label:english ? `${{String(month).padStart(2, "0")}}/${{year}}` : text, total:totals.get(key) || 0, apply:() => {{ q.value = `${{field}}:${{text}}`; }}}});
+      month += 1;
+      if (month > 12) {{ month = 1; year += 1; }}
+      key = `${{year}}-${{String(month).padStart(2, "0")}}`;
+    }}
+    return rows;
+  }};
+  const render = (id, rows, columns) => {{
+    const host = document.getElementById(id);
+    const most = Math.max(1, ...rows.map(row => row.total));
+    host.className = columns ? "stats-columns" : "stats-bars";
+    host.closest(".stats-chart").classList.toggle("hidden", !rows.length);
+    host.replaceChildren(...rows.map(row => {{
+      const button = document.createElement("button");
+      button.type = "button";
+      button.disabled = !row.total;
+      button.title = english ? `${{row.label}}: ${{number(row.total)}} paints` : `${{row.label}}：${{number(row.total)}}件`;
+      button.setAttribute("aria-label", button.title);
+      const label = Object.assign(document.createElement("span"), {{className:"compare-user-data", textContent:row.label}});
+      const bar = document.createElement("i");
+      button.style.setProperty("--ratio", String(row.total / most));
+      button.append(label, bar, Object.assign(document.createElement("b"), {{textContent:number(row.total)}}));
+      button.addEventListener("click", () => {{
+        document.getElementById("clearFilters").click();
+        row.apply();
+        closeModal("statsModal", false);
+        applyAndPersist();
+        window.scrollTo({{top:0}});
+      }});
+      return button;
+    }}));
+  }};
+
+  const vinyls = listed.map(card => Number(card.dataset.vinylCount)).filter(value => value > 0);
+  const vinylTotal = vinyls.reduce((sum, value) => sum + value, 0);
+  const purchased = listed.filter(card => card.dataset.source === "auction").length;
+  const distinct = name => new Set(listed.map(card => card.dataset[name]).filter(Boolean)).size;
+  const tiles = [
+    [english ? "Paints" : "ペイント数", number(listed.length - purchased) + (purchased ? (english ? ` + purchased ${{purchased}}` : ` ＋購入 ${{purchased}}`) : "")],
+    [english ? "Vehicles" : "車種", number(distinct("car"))],
+    [english ? "Manufacturers" : "メーカー", number(distinct("make"))],
+    [english ? "Creators" : "作成者", number(distinct("creator"))],
+    [english ? "Total vinyls" : "バイナル数の合計", number(vinylTotal)],
+    [english ? "Average vinyls per paint" : "1件あたりのバイナル数", vinyls.length ? number(Math.round(vinylTotal / vinyls.length)) : "—"]
+  ];
+  document.getElementById("statsTiles").replaceChildren(...tiles.map(([label, value]) => {{
+    const tile = document.createElement("div");
+    tile.append(Object.assign(document.createElement("span"), {{textContent:label}}), Object.assign(document.createElement("b"), {{textContent:value}}));
+    return tile;
+  }}));
+
+  render("statsAcquired", months(listed.map(card => card.dataset.timestampDisplay), "a"), true);
+  render("statsUploaded", months(listed.map(card => card.dataset.fh6Date), "u"), true);
+  const years = [...new Set(listed.map(card => Number(card.dataset.year)).filter(year => year > 0))];
+  const decadeOf = year => Math.floor(year / 10) * 10;
+  render("statsDecade", [...count(listed.map(card => decadeOf(Number(card.dataset.year) || 0)))].sort((a, b) => a[0] - b[0]).map(([decade, total]) => ({{
+    label:english ? `${{decade}}s` : `${{decade}}年代`, total,
+    apply:() => setFilterValues(yearFilter, years.filter(year => decadeOf(year) === decade).map(String))
+  }})), true);
+  render("statsMake", top(listed.map(card => card.dataset.make), value => makeLabels.get(value) || value, makeFilter));
+  render("statsCreator", top(listed.map(card => card.dataset.creator), value => creatorLabels.get(value) || value, creatorFilter));
+  const vehicleLabel = value => listed.find(card => card.dataset.car === value)?.querySelector(".card-vehicle-sort-only")?.textContent.trim() || value;
+  render("statsVehicle", top(listed.map(card => card.dataset.car), vehicleLabel, vehicleFilter));
+  const tagNames = new Map();
+  const tagValues = listed.flatMap(card => [...new Set(splitUserTags(loadCardMeta(card).tags).map(tag => {{
+    const key = normFilterValue(tag);
+    if (!tagNames.has(key)) tagNames.set(key, tag);
+    return key;
+  }}))]);
+  render("statsTag", top(tagValues, value => tagNames.get(value), tagFilter));
+  const vinylMax = Math.max(0, ...vinyls);
+  const step = [1000, 2000, 5000, 10000, 20000, 50000].find(value => vinylMax / value < 16) || 100000;
+  render("statsVinyl", vinyls.length ? Array.from({{length:Math.floor(vinylMax / step) + 1}}, (_, index) => ({{
+    label:english ? `${{number(index * step)}}+` : `${{number(index * step)}}～`,
+    total:vinyls.filter(value => Math.floor(value / step) === index).length,
+    apply:() => {{
+      vinylMinInput.value = String(Math.max(1, index * step));
+      vinylMaxInput.value = String((index + 1) * step - 1);
+    }}
+  }})) : [], true);
+  openModal("statsModal");
+  document.querySelectorAll("#statsModal .stats-columns").forEach(host => {{ host.scrollLeft = host.scrollWidth; }});
+}}
+document.getElementById("statsAction").addEventListener("click", openStats);
 
 document.getElementById("themeToggle").addEventListener("click",()=>{{document.body.classList.toggle("dark-theme");document.getElementById("themeToggle").textContent=document.body.classList.contains("dark-theme")?"ライトテーマ":"ダークテーマ";saveUiState();}});
 

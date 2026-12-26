@@ -194,7 +194,17 @@ SMOKE_SCRIPT = r"""
     closeLightbox();
     assert(!lightbox.classList.contains("open"), "enlarged view did not close");
 
+    document.getElementById("statsAction").click();
+    const statsBar = document.querySelector("#statsMake button");
+    assert(statsBar, "statistics did not render manufacturers");
+    const statsTotal = Number(statsBar.querySelector("b").textContent.replaceAll(",", ""));
+    statsBar.click();
+    assert(document.getElementById("statsModal").classList.contains("hidden"), "statistics did not close after choosing a bar");
+    assert(cards.filter(card => !card.classList.contains("hidden")).length === statsTotal, "statistics bar did not filter the list");
+    document.getElementById("clearFilters").click();
+
     renderCompareMembers([first, second], {mode:"selected", title:"Browser smoke"});
+    openModal("compareModal");
     let grid = document.getElementById("compareGrid");
     assert(grid?.querySelectorAll(".compare-item").length === 2, "compare view did not render 2 cards");
     assert(grid?.textContent?.includes("作成方法監査"), "authorship audit is missing from compare view");
