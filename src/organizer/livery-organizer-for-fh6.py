@@ -12779,6 +12779,27 @@ body.fh6-my-design-view-mode .fh6-my-design-column {{
   margin-top:7px;
 }}
 
+/* 幅の狭いコンパクトのFH6マイデザイン順でも、番号・プレビュー・削除済みを1行に収めます。 */
+body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline {{
+  gap:2px;
+}}
+body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .fh6-move-target-caption {{
+  padding:2px 4px;
+}}
+body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .pill.fh6-move-target-trigger {{
+  padding:2px 3px;
+}}
+body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .pill.fh6-my-design-position::after {{
+  content:none !important;
+}}
+body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline > .pill {{
+  padding:2px 4px;
+  font-size:8.5px;
+}}
+body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .icon-trash {{
+  width:20px;
+}}
+
 /* 「FH6で移動」：押すとすぐに移動するので、番号（選択だけ）と見分けられる色にします。 */
 .fh6-move-target-group .fh6-move-now,
 .fh6-location-buttons .fh6-move-now {{
