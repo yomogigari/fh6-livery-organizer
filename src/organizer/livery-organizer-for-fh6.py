@@ -12872,10 +12872,11 @@ body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .icon-
   gap:4px;
   overflow:hidden;
 }}
-.card .tag-peek > span {{
+.card .tag-peek > button {{
   box-sizing:border-box;
   max-width:100%;
   height:18px;
+  min-height:0;
   padding:0 7px;
   overflow:hidden;
   border:1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
@@ -12887,6 +12888,19 @@ body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .icon-
   text-overflow:ellipsis;
   white-space:nowrap;
 }}
+.card .tag-peek > button:hover {{
+  transform:none;
+  border-color:var(--accent);
+  background:var(--accent);
+  color:white;
+}}
+/* 開いているときは、全部のタグを折り返して出します。 */
+.card .personal-meta[open] .tag-peek {{
+  height:auto;
+}}
+.card .personal-meta[open] .tag-more {{
+  display:none;
+}}
 .card .tag-more {{
   flex:0 0 22px;
   color:var(--muted);
@@ -12895,7 +12909,7 @@ body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .icon-
 body.compact .card .personal-label {{
   font-size:9.5px;
 }}
-body.compact .card .tag-peek > span {{
+body.compact .card .tag-peek > button {{
   padding:0 5px;
   font-size:9px;
 }}
@@ -13184,7 +13198,7 @@ body.compact .card .topline .icon-trash {{
     <span id="mobileFilterSummary">条件なし</span>
   </div>
   <div class="toolbar card-first-toolbar" id="filterToolbar">
-    <input id="q" type="search" placeholder='検索…  例 v:0363 c:creator n:"title" t:tag'>
+    <input id="q" type="search" placeholder='検索…  例 v:0363 c:creator n:"title" t:tag m:memo'>
     <select id="sortOrder" aria-label="並び順">
       <optgroup label="基本">
         <option value="manufacturer">メーカー順</option>
@@ -13856,7 +13870,8 @@ body.compact .card .topline .icon-trash {{
             <tr><th><code>c:</code></th><td>Creator。作成者を検索します。</td></tr>
             <tr><th><code>n:</code></th><td>Name。タイトルを検索します。</td></tr>
             <tr><th><code>d:</code></th><td>Description。説明を検索します。</td></tr>
-            <tr><th><code>t:</code></th><td>Tag。ブラウザで設定したタグを検索します。</td></tr>
+            <tr><th><code>t:</code></th><td>Tag。ブラウザで設定したタグを検索します。カードのタグをクリックすると、同じタグのペイントだけを表示します。</td></tr>
+            <tr><th><code>m:</code></th><td>Memo。ブラウザで入力したメモを検索します。</td></tr>
           </tbody>
         </table>
         <p>
@@ -15504,13 +15519,17 @@ function renderPersonalSummary(card, meta) {{
   const colon = english ? ": " : "：";
   summary.title = [
     tags.length ? `${{english ? "Tags" : "タグ"}}${{colon}}${{tags.join(", ")}}` : "",
-    note ? `${{english ? "Notes" : "メモ"}}${{colon}}${{note}}` : ""
+    note ? `${{english ? "Notes" : "メモ"}}${{colon}}${{note}}` : "",
+    tags.length ? (english
+      ? "(Click a tag to show only paints with that tag; click it again to clear)"
+      : "（タグをクリックすると、同じタグのペイントだけを表示します。もう一度押すと解除します）") : ""
   ].filter(Boolean).join("\\n") || (english ? "No tags or notes yet" : "タグ・メモはまだありません");
   summary.classList.toggle("has-note", Boolean(note));
   const peek = summary.querySelector(".tag-peek");
   const more = summary.querySelector(".tag-more");
   peek.replaceChildren(...tags.map(tag => {{
-    const chip = document.createElement("span");
+    const chip = document.createElement("button");
+    chip.type = "button";
     chip.textContent = tag;
     return chip;
   }}));
@@ -17906,7 +17925,7 @@ function trapModalTab(event, modal) {{
   return false;
 }}
 // v0.4.19 検索構文:
-//   v: 車種 / Car ID、c: 作成者、n: 名前（タイトル）、d: 説明、t: タグ。
+//   v: 車種 / Car ID、c: 作成者、n: 名前（タイトル）、d: 説明、t: タグ、m: メモ。
 // フィールド指定はAND条件です。複数語の値は引用符で囲めます。例:
 //   c:DemoWorks n:"デモペイント 001"
 // 接頭辞なしの文字列は、従来どおり全項目を対象に部分一致検索します。
@@ -17914,7 +17933,7 @@ function parseSearchQuery(rawValue) {{
   const text = String(rawValue || "").trim();
   const fields = [];
   const generalParts = [];
-  const validFields = new Set(["v", "c", "n", "d", "t"]);
+  const validFields = new Set(["v", "c", "n", "d", "t", "m"]);
   const isSpace = ch => Boolean(ch) && ch.charCodeAt(0) <= 32;
   let i = 0;
 
@@ -18041,6 +18060,8 @@ function cardMatchesCriteria(card, overrides = {{}}, criteria = null) {{
       if (!cardDescription.includes(needle)) return false;
     }} else if (clause.field === "t") {{
       if (!cardTags.includes(needle)) return false;
+    }} else if (clause.field === "m") {{
+      if (!cardNote.includes(needle)) return false;
     }}
   }}
 
@@ -18694,6 +18715,19 @@ document.querySelectorAll("[data-filter-type]").forEach(el => {{
   }});
 }});
 
+// カードのタグをクリックすると、同じタグのペイントだけを表示する。もう一度押すと解除する
+document.addEventListener("click", event => {{
+  const chip = event.target?.closest?.(".tag-peek > button");
+  if (!chip) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const tag = chip.textContent.toLowerCase();
+  const current = selectedFilterValues(tagFilter);
+  setFilterValues(tagFilter, current.length === 1 && current[0] === tag ? [] : [tag]);
+  applyAndPersist();
+  window.scrollTo({{top:0, behavior:"smooth"}});
+}}, true);
+
 document.getElementById("deleteReview").addEventListener("click", () => {{
   setFilterValues(filter, ["delete"]);
   similarOnlyMode = false;
@@ -19320,7 +19354,11 @@ cards.forEach(card => {{
     applyAndPersist();
   }});
   card.querySelector(".tag-input")?.addEventListener("change", e => {{ saveCardMeta(card,{{tags:e.target.value}}); applyAndPersist(); }});
-  card.querySelector(".note-input")?.addEventListener("change", e => saveCardMeta(card,{{note:e.target.value}}));
+  card.querySelector(".note-input")?.addEventListener("change", e => {{
+    saveCardMeta(card,{{note:e.target.value}});
+    // 検索中は、書き換えたメモに合わせて表示を直す
+    if (q.value.trim()) applyAndPersist();
+  }});
 }});
 rebuildTagFilter();
 
