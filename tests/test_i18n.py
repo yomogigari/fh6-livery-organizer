@@ -415,8 +415,8 @@ class ReportLocalizationTests(unittest.TestCase):
             )
             text = html_path.read_text(encoding="utf-8")
         self.assertIn('class="fh6-move-target-group" role="group" aria-label="FH6移動位置"', text)
-        self.assertIn('<span class="fh6-move-target-caption">FH6移動:</span>', text)
-        self.assertIn('<span class="fh6-location-caption">FH6移動:</span>', text)
+        self.assertIn('<button class="fh6-move-target-caption fh6-move-now" type="button" ', text)
+        self.assertIn('<button type="button" class="fh6-location-caption fh6-move-now" ', text)
         self.assertIn('.fh6-move-target-group:has(.fh6-move-target-trigger[aria-pressed="true"])', text)
         self.assertIn('.fh6-location-button:focus-visible', text)
         self.assertIn('content:none !important;', text)
@@ -434,8 +434,9 @@ class ReportLocalizationTests(unittest.TestCase):
                 root, [record], self._stats(), out, embed_images=True, fh6_records=[record]
             )
             text = html_path.read_text(encoding="utf-8")
-        self.assertIn('<span class="fh6-move-target-caption">FH6移動:</span>', text)
-        self.assertIn('"FH6移動:":"FH6 move:"', text)
+        self.assertIn('>FH6で移動</button>', text)
+        self.assertIn('"FH6で移動":"Move in FH6"', text)
+        self.assertIn('<span class="personal-label">Tags &amp; Notes</span>', text)
         self.assertIn('reportI18nEnglishOverrides', text)
 
     def test_report_translation_script_has_user_data_protection(self) -> None:
@@ -900,7 +901,7 @@ class GuiLocalizationAuditTests(unittest.TestCase):
         self.assertEqual(ja_locale.REPORT_LOCALE, "ja-JP")
         self.assertEqual(en_locale.REPORT_LOCALE, "en-US")
         self.assertGreaterEqual(len(en_locale.REPORT_TEXT), 900)
-        self.assertEqual(len(en_locale.REPORT_ATTR), 114)
+        self.assertEqual(len(en_locale.REPORT_ATTR), 115)
         self.assertEqual(
             en_locale.REPORT_ATTR.get(
                 "Navigator Bridge for FH6へ選択デザインの現在位置と移動設定を渡します。Fキーでも実行できます。Navigator Bridge側で連携を一度登録してください。"
@@ -908,8 +909,8 @@ class GuiLocalizationAuditTests(unittest.TestCase):
             "Pass the selected design position and navigation settings to Navigator Bridge for FH6. You can also press F. Register Organizer integration once in Navigator Bridge before using it.",
         )
         self.assertGreaterEqual(en_locale.REPORT_DYNAMIC_RULES_JS.count("[/^"), 100)
-        self.assertIn("FH6移動:", en_locale.REPORT_TEXT)
-        self.assertIn("FH6 move:", en_locale.REPORT_TEXT.values())
+        self.assertIn("FH6で移動", en_locale.REPORT_TEXT)
+        self.assertIn("Move in FH6", en_locale.REPORT_TEXT.values())
         self.assertIn("const rules", i18n.build_report_i18n_script("en"))
 
     def test_r08_rewritten_help_static_text_is_covered_by_english_locale(self):
@@ -993,10 +994,10 @@ class GuiLocalizationAuditTests(unittest.TestCase):
         import locales.en as en_locale
         expected = {
             "タイトル": "Title",
-            "取得日時:降順": "Acquired: newest first",
-            "取得日時:昇順": "Acquired: oldest first",
-            "バイナル数:降順": "Vinyl count: most first",
-            "バイナル数:昇順": "Vinyl count: fewest first",
+            "取得日時:新しい順": "Acquired: newest first",
+            "取得日時:古い順": "Acquired: oldest first",
+            "バイナル数:多い順": "Vinyl count: most first",
+            "バイナル数:少ない順": "Vinyl count: fewest first",
         }
         for source, translated in expected.items():
             self.assertEqual(en_locale.REPORT_TEXT.get(source), translated)

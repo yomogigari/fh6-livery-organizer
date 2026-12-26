@@ -6281,7 +6281,8 @@ def write_report(
             else:
                 move_target_html = (
                     '<span class="fh6-move-target-group" role="group" aria-label="FH6移動位置">\n'
-                    '        <span class="fh6-move-target-caption">FH6移動:</span>\n'
+                    '        <button class="fh6-move-target-caption fh6-move-now" type="button" '
+                    'title="クリックすると、FH6でこのデザインの位置へすぐに移動します（番号の選択とFキーの操作を1回で行います）">FH6で移動</button>\n'
                     '        <button class="pill my-design-index fh6-move-target-trigger" type="button" '
                     f'title="クリックしてFH6移動対象に設定">{my_design_index_label}</button>\n'
                     '        <button class="pill fh6-my-design-position fh6-move-target-trigger" type="button" '
@@ -6430,7 +6431,7 @@ def write_report(
     </details>
 
     <details class="personal-meta compact-optional-personal">
-      <summary>タグ・メモ</summary>
+      <summary class="compare-user-data"><span class="personal-label">{html.escape(report_text("タグ・メモ", "Tags & Notes"))}</span><span class="tag-peek"></span><span class="tag-more"></span></summary>
       <label>タグ<input class="tag-input" type="text" placeholder="例: 痛車, レーシング"></label>
       <label>メモ<textarea class="note-input" rows="2" placeholder="このペイントについてのメモ"></textarea></label>
     </details>
@@ -12778,6 +12779,106 @@ body.fh6-my-design-view-mode .fh6-my-design-column {{
   margin-top:7px;
 }}
 
+/* 「FH6で移動」：押すとすぐに移動するので、番号（選択だけ）と見分けられる色にします。 */
+.fh6-move-target-group .fh6-move-now,
+.fh6-location-buttons .fh6-move-now {{
+  gap:5px;
+  min-height:0;
+  margin:0;
+  border:0;
+  border-right:1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius:0;
+  background:color-mix(in srgb, var(--accent) 24%, var(--surface));
+  box-shadow:none;
+  cursor:pointer;
+}}
+.fh6-location-buttons .fh6-move-now {{
+  align-self:stretch;
+}}
+.fh6-move-now::before {{
+  content:"";
+  border-left:7px solid currentColor;
+  border-block:4.5px solid transparent;
+}}
+.fh6-move-target-group .fh6-move-now:hover,
+.fh6-location-buttons .fh6-move-now:hover {{
+  background:var(--accent);
+  color:white;
+}}
+.fh6-move-now:focus-visible {{
+  outline:2px solid var(--accent);
+  outline-offset:-2px;
+}}
+.fh6-move-target-group:has(.fh6-move-target-trigger:disabled) .fh6-move-now {{
+  display:none;
+}}
+
+/* 折りたたんだ「タグ・メモ」の行に出すタグ */
+.card .personal-meta > summary {{
+  display:flex;
+  align-items:center;
+  gap:5px;
+}}
+.card .personal-meta > summary::before {{
+  content:"";
+  flex:0 0 auto;
+  border-left:6px solid currentColor;
+  border-block:4px solid transparent;
+}}
+.card .personal-meta[open] > summary::before {{
+  rotate:90deg;
+}}
+.card .personal-label {{
+  flex:0 0 auto;
+}}
+.card .personal-meta > summary.has-note .personal-label::after {{
+  content:"";
+  display:inline-block;
+  width:6px;
+  height:6px;
+  margin-left:4px;
+  border-radius:50%;
+  background:#e0a526;
+  vertical-align:middle;
+}}
+.card .tag-peek {{
+  position:relative;
+  flex:1 1 0;
+  min-width:0;
+  height:18px;
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+  overflow:hidden;
+}}
+.card .tag-peek > span {{
+  box-sizing:border-box;
+  max-width:100%;
+  height:18px;
+  padding:0 7px;
+  overflow:hidden;
+  border:1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  border-radius:9px;
+  background:color-mix(in srgb, var(--accent) 12%, var(--surface));
+  font-size:10.5px;
+  font-weight:600;
+  line-height:16px;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}}
+.card .tag-more {{
+  flex:0 0 22px;
+  color:var(--muted);
+  font-size:10.5px;
+}}
+body.compact .card .personal-label {{
+  font-size:9.5px;
+}}
+body.compact .card .tag-peek > span {{
+  padding:0 5px;
+  font-size:9px;
+}}
+
 /* 通常表示 */
 body:not(.compact):not(.fh6-my-design-view-mode) .card .body {{
   padding:9px 11px 11px;
@@ -12903,8 +13004,12 @@ body.compact .card .topline {{
   gap:3px;
   padding-top:3px;
 }}
-body.compact .card .topline .fh6-move-target-caption {{
-  display:none;
+/* コンパクト表示では三角のアイコンだけを出します。 */
+body.compact .card .topline .fh6-move-target-caption,
+body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .fh6-move-target-caption {{
+  display:inline-flex;
+  padding:2px 7px;
+  font-size:0;
 }}
 body.compact .card .topline > .pill {{
   min-height:22px;
@@ -13661,7 +13766,7 @@ body.compact .card .topline .icon-trash {{
     <section class="help-fh6-move-workflow" aria-labelledby="helpFh6MoveWorkflowTitle">
       <h4 id="helpFh6MoveWorkflowTitle">Organizer で目的のデザインを探し、FH6 上の位置へ移動する</h4>
       <ol>
-        <li>車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探します。カードまたは比較画面の <b>#603 / #302U</b> などをクリックすると、FH6 移動対象として設定できます。</li>
+        <li>車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探します。カードまたは比較画面の <b>#603 / #302U</b> などをクリックすると、FH6 移動対象として設定できます。<br><span>番号の左の「FH6で移動」を押すと、設定と移動を1回で行います。</span></li>
         <li><b>F</b> キー、または <b>FH6で選択デザインへ移動</b> を実行します。</li>
         <li>Navigator Bridge は FH6 のウィンドウへ（既定では FH6 を前面に表示せずに）設定した間隔でキー入力を送り、選択した位置までカーソルを移動します。Bridge の「画面の確認」が入のときは、マイデザインを開き直した後に選択枠が出るまで待ち、着いた後に題名と日付を読んで位置を確認し、ずれていれば直します（2 回まで）。到着後の読み込み・確認・削除・確定は、利用者が FH6 で行います。</li>
       </ol>
@@ -13746,7 +13851,7 @@ body.compact .card .topline .icon-trash {{
           <thead><tr><th>並び替え</th><th>動作</th></tr></thead>
           <tbody>
             <tr><td>メーカー順 / 車名順 / 年式順</td><td>車種グループを保ったまま、それぞれの基準で並び替えます。年式を取得できなかった車種は、年式順では最後に表示します。</td></tr>
-            <tr><td>マイデザイン順</td><td>FH6 の「マイデザイン」と同じ基準で、Car ID の小さい車種から並べます。同じ車種では取得日時の古い順です。カード左上には <b>#001</b> からの通し番号を表示し、絞り込み中も番号を詰め直しません。FH6 側に昇順 / 降順の切り替えがないため、この並び順も固定です。</td></tr>
+            <tr><td>マイデザイン順</td><td>FH6 の「マイデザイン」と同じ基準で、Car ID の小さい車種から並べます。同じ車種では取得日時の古い順です。カード左上には <b>#001</b> からの通し番号を表示し、絞り込み中も番号を詰め直しません。FH6 側に新しい順 / 古い順の切り替えがないため、この並び順も固定です。</td></tr>
             <tr><td>FH6マイデザイン順</td><td>
               <div class="help-sort-fh6-detail">
                 <p><b>表示</b><br>FH6 に近い <b>2 段の横スクロール</b>で表示します。1 列目は <b>#001U / #001D</b>、2 列目は <b>#002U / #002D</b> のように位置を示します。カード内は <b>タイトル → 作成者 → 日付</b> の順です。完全一致の再ダウンロードも別ペイントとして扱い、FH6 本体と同じ実スロット位置を保ちます。</p>
@@ -13763,8 +13868,8 @@ body.compact .card .topline .icon-trash {{
             <tr><td>ペイント件数順</td><td>車種ごとのペイント件数で車種グループを並び替えます。</td></tr>
             <tr><td>監査スコア順</td><td>作成方法監査のスコアでカードを並び替えます。スコアを算出できないカードは、高い順と低い順のどちらでも最後に表示します。</td></tr>
             <tr><td>類似候補順</td><td>カードに表示している中身の一致の割合でカードを並び替えます。サムネイル完全一致は 100% として扱います。同じ割合では同じグループのカードが続けて並びます。類似候補でないカードは、高い順と低い順のどちらでも最後に表示します。</td></tr>
-            <tr><td>アップロード日順</td><td>作成者が FH6 へアップロードした日付でカード単位に並び替えます。日付を取得できなかったカードは、昇順 / 降順のどちらでも最後に表示します。</td></tr>
-            <tr><td>バイナル数順 / 取得日時順</td><td>カード単位で昇順 / 降順に並び替えます。取得日時は、フォルダ名の UTC 時刻を JST（UTC+9）へ変換して表示します。</td></tr>
+            <tr><td>アップロード日順</td><td>作成者が FH6 へアップロードした日付でカード単位に並び替えます。日付を取得できなかったカードは、新しい順 / 古い順のどちらでも最後に表示します。</td></tr>
+            <tr><td>バイナル数順 / 取得日時順</td><td>カード単位で並び替えます。バイナル数は多い順 / 少ない順、取得日時は新しい順 / 古い順を選べます。取得日時は、フォルダ名の UTC 時刻を JST（UTC+9）へ変換して表示します。</td></tr>
           </tbody>
         </table>
       </section>
@@ -15357,6 +15462,46 @@ function applyCardMeta(card) {{
   if (tag && document.activeElement !== tag) tag.value = meta.tags || "";
   if (note && document.activeElement !== note) note.value = meta.note || "";
   card.dataset.tags = String(meta.tags || "").toLowerCase();
+  renderPersonalSummary(card, meta);
+}}
+// 折りたたんだ「タグ・メモ」の行に、1行に収まる分のタグを切れない形で並べる。
+// 収まらない数は「+N」で示し、全部のタグとメモはツールチップで読めるようにする
+const tagPeekObserver = new ResizeObserver(entries => entries.forEach(entry => updateTagPeekCount(entry.target)));
+function updateTagPeekCount(peek) {{
+  const chips = [...peek.children];
+  if (!chips.length || !peek.clientWidth) return;
+  const top = chips[0].offsetTop;
+  const rest = chips.filter(chip => chip.offsetTop > top).length;
+  peek.nextElementSibling.textContent = rest ? `+${{rest}}` : "";
+}}
+function renderPersonalSummary(card, meta) {{
+  const summary = card.querySelector(".personal-meta > summary");
+  if (!summary) return;
+  const english = REPORT_LOCALE.startsWith("en");
+  const tags = [...new Set(String(meta.tags || "").split(",").map(tag => tag.trim()).filter(Boolean))];
+  const note = String(meta.note || "").trim();
+  const colon = english ? ": " : "：";
+  summary.title = [
+    tags.length ? `${{english ? "Tags" : "タグ"}}${{colon}}${{tags.join(", ")}}` : "",
+    note ? `${{english ? "Notes" : "メモ"}}${{colon}}${{note}}` : ""
+  ].filter(Boolean).join("\\n") || (english ? "No tags or notes yet" : "タグ・メモはまだありません");
+  summary.classList.toggle("has-note", Boolean(note));
+  const peek = summary.querySelector(".tag-peek");
+  const more = summary.querySelector(".tag-more");
+  peek.replaceChildren(...tags.map(tag => {{
+    const chip = document.createElement("span");
+    chip.textContent = tag;
+    return chip;
+  }}));
+  more.textContent = "";
+  // 「+N」の幅を先に空けておき、数を出しても並べる幅が変わらないようにする
+  more.hidden = tags.length < 2;
+  if (tags.length > 1) {{
+    tagPeekObserver.observe(peek);
+    updateTagPeekCount(peek);
+  }} else {{
+    tagPeekObserver.unobserve(peek);
+  }}
 }}
 function rebuildTagFilter() {{
   const current = selectedFilterValues(tagFilter);
@@ -16461,7 +16606,7 @@ function fh6LocationButtonsHtml(card) {{
   const pressed = selected ? "true" : "false";
   const title = selected ? "クリックしてFH6移動対象の選択を解除" : "クリックしてFH6移動対象に設定";
   return `<div class="fh6-location-buttons" aria-label="FH6移動位置">
-    <span class="fh6-location-caption">FH6移動:</span>
+    <button type="button" class="fh6-location-caption fh6-move-now" title="クリックすると、FH6でこのデザインの位置へすぐに移動します（番号の選択とFキーの操作を1回で行います）">FH6で移動</button>
     <button type="button" class="fh6-location-button" data-fh6-move-target-instance="${{escapeCompareHtml(location.instanceId)}}" aria-pressed="${{pressed}}" title="${{title}}">${{escapeCompareHtml(location.slotLabel)}}</button>
     <button type="button" class="fh6-location-button" data-fh6-move-target-instance="${{escapeCompareHtml(location.instanceId)}}" aria-pressed="${{pressed}}" title="${{title}}">${{escapeCompareHtml(location.position)}}</button>
   </div>`;
@@ -16795,6 +16940,17 @@ function launchFh6NavigatorForCurrent() {{
   window.location.href = uri;
   return true;
 }}
+
+// 「FH6で移動」— 番号の選択とFキーの操作を1回で行う。一覧・FH6マイデザイン順・比較画面で共通
+document.addEventListener("click", event => {{
+  const button = event.target?.closest?.(".fh6-move-now");
+  if (!button) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const id = String(button.parentElement.querySelector("[data-fh6-move-target-instance]")?.dataset.fh6MoveTargetInstance || "");
+  const instance = id && FH6_CURRENT_MY_DESIGN_INSTANCES.find(item => String(item.instance_id || "") === id);
+  if (instance && setFh6NavigatorTargetInstance(instance)) launchFh6NavigatorForCurrent();
+}}, true);
 
 // v0.4.57-r21 — Fキーで選択済みデザインへ移動
 function fh6MoveShortcutAllowed(event) {{
@@ -17373,7 +17529,7 @@ function applySort() {{
         return String(a.dataset.timestamp || "").localeCompare(String(b.dataset.timestamp || ""));
       }});
       if (flatTitle) flatTitle.textContent =
-        direction === "desc" ? "バイナル数:降順" : "バイナル数:昇順";
+        direction === "desc" ? "バイナル数:多い順" : "バイナル数:少ない順";
     }} else if (mode.startsWith("audit-")) {{
       sortedCards.sort((a, b) => {{
         const av = Number(a.dataset.authorshipAuditScore ?? -1);
@@ -17426,7 +17582,7 @@ function applySort() {{
         return String(a.dataset.key || "").localeCompare(String(b.dataset.key || ""));
       }});
       if (flatTitle) flatTitle.textContent =
-        direction === "desc" ? "アップロード日:降順" : "アップロード日:昇順";
+        direction === "desc" ? "アップロード日:新しい順" : "アップロード日:古い順";
     }} else {{
       sortedCards.sort((a, b) => {{
         // timestamp_rawはYYYYMMDDhhmmss（UTC）なので、文字列順がそのまま時系列順になります。
@@ -17438,7 +17594,7 @@ function applySort() {{
         return Number(a.dataset.car || 0) - Number(b.dataset.car || 0);
       }});
       if (flatTitle) flatTitle.textContent =
-        direction === "desc" ? "取得日時:降順" : "取得日時:昇順";
+        direction === "desc" ? "取得日時:新しい順" : "取得日時:古い順";
     }}
 
     flatSortOrderCache = sortedCards;
