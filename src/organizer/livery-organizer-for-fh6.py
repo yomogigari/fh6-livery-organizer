@@ -19032,8 +19032,49 @@ const UI_REFRESH_DEFAULTS = Object.freeze({{
   dynamicCounts:true
 }});
 
+// 画面に見えているカードと、その縦の位置を覚えます。
+function cardsOnScreen() {{
+  return cards.map(card => [card, card.getBoundingClientRect()])
+    .filter(([, box]) => box.height > 0 && box.bottom > 0 && box.top < window.innerHeight)
+    .map(([card, box]) => [card, box.top]);
+}}
+
+// 覚えたカードが元の位置に見えるように、スクロールの位置を合わせます。
+// 押したカードや車種のグループは別の場所へ移ることがあるので、元のスクロールの位置（scrollBefore）に一番近くなるカードに合わせます。
+// 見えていたカードがまとめて遠くへ移ったときは、付いて行かずに元のスクロールの位置へ戻します。
+function keepCardsInPlace(before, scrollBefore) {{
+  let target = scrollBefore;
+  let nearest = 2 * window.innerHeight;
+  before.forEach(([card, top]) => {{
+    const box = card.isConnected ? card.getBoundingClientRect() : null;
+    if (!box?.height) return;
+    const wanted = window.scrollY + box.top - top;
+    if (Math.abs(wanted - scrollBefore) < nearest) {{
+      nearest = Math.abs(wanted - scrollBefore);
+      target = wanted;
+    }}
+  }});
+  if (Math.abs(target - window.scrollY) >= 1) window.scrollTo({{top:target, behavior:"instant"}});
+}}
+
+// FH6マイデザイン順は列を作り直し、列の高さは次の描画で決まります。それまでページが縮まないように、今の高さを保ちます。
+function holdFh6ViewportHeight() {{
+  const viewport = document.getElementById("fh6MyDesignViewport");
+  if (!viewport) return;
+  viewport.style.minHeight = `${{viewport.offsetHeight}}px`;
+  clearTimeout(holdFh6ViewportHeight.timer);
+  holdFh6ViewportHeight.timer = setTimeout(() => {{ viewport.style.minHeight = ""; }}, 300);
+}}
+
+let lastSortedMode = null;
+
 function refreshOrganizerUi(options = {{}}) {{
   const settings = {{...UI_REFRESH_DEFAULTS, ...options}};
+  // 並び順を選び直したときは対象にしません。横に動かすFH6マイデザイン順では、縦の位置だけを戻します。
+  const sameSort = settings.sort && lastSortedMode === sortOrder.value;
+  const inPlace = sameSort && lastSortedMode !== "fh6-my-designs" ? cardsOnScreen() : [];
+  const scrollBefore = window.scrollY;
+  if (sameSort && lastSortedMode === "fh6-my-designs") holdFh6ViewportHeight();
   const viewState = settings.view ? refreshFilteredView({{dynamicCounts:settings.dynamicCounts}}) : null;
 
   if (settings.backup) updateBackupStatus(viewState?.stateSummary || null);
@@ -19041,6 +19082,13 @@ function refreshOrganizerUi(options = {{}}) {{
   if (settings.navigation) updateVehicleNavigationUi(viewState?.vehicleSummary || null);
   if (settings.mobile) updateMobileFilterSummary();
   if (settings.persist) saveUiState();
+  if (settings.sort) lastSortedMode = sortOrder.value;
+  if (sameSort) {{
+    keepCardsInPlace(inPlace, scrollBefore);
+    // 新しく見えたカードの高さが決まってから、もう一度だけ合わせます。
+    const settled = window.scrollY;
+    requestAnimationFrame(() => {{ if (Math.abs(window.scrollY - settled) < 1) keepCardsInPlace(inPlace, scrollBefore); }});
+  }}
 
   return viewState;
 }}
