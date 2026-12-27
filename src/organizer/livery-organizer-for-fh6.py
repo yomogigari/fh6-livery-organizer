@@ -2515,7 +2515,7 @@ def ensure_safe_output_directory(scan_root: Path, outdir: Path) -> None:
 # =======================================================================
 # 保存データ全体の ZIP の控え。保存データのフォルダーの中のファイルを全部、1 つの ZIP に写します。
 # 保存データは読むだけです。ZIP からゲームへ戻す機能は持ちません。
-# 「選択→控えを残す」と同じく Documents\Livery-Organizer-for-FH6 の下に置き、
+# 既定では「選択→控えを残す」と同じく「ドキュメント」の Livery-Organizer-for-FH6 の下に置き（置き場は選べます）、
 # 書いた物を読み直して確認してから、名前を付けて置きます（途中の物は .partial のまま消します）。
 SAVE_BACKUP_DIR_NAME = "save-backups"
 # もう圧縮されている物は、圧縮し直さずにそのまま入れます（時間だけかかり、ほとんど小さくならない）。
@@ -2525,8 +2525,40 @@ SAVE_BACKUP_READ_CHUNK = 1 << 20
 FH6_PROCESS_IMAGE_NAME = "forzahorizon6.exe"
 
 
+def configured_save_backup_root() -> str:
+    """利用者が選んだZIP控えの置き場。既定のままなら空です（共有の設定の apps.organizer.save_backup_folder）。"""
+    if SUITE_SETTINGS is None:
+        return ""
+    try:
+        value = SUITE_SETTINGS.load_settings()["apps"]["organizer"].get("save_backup_folder")
+    except Exception:  # 壊れた共有設定は読まない（既定の置き場を使う）
+        return ""
+    return value.strip() if isinstance(value, str) else ""
+
+
 def save_backup_root() -> Path:
-    return default_app_folder(SAVE_BACKUP_DIR_NAME)
+    """ZIP控えの置き場。選んだ置き場が今つながっていなくても、黙って既定の場所へは書きません。"""
+    chosen = configured_save_backup_root()
+    return Path(chosen) if chosen else default_app_folder(SAVE_BACKUP_DIR_NAME)
+
+
+def set_save_backup_root(value: str) -> None:
+    """ZIP控えの置き場を覚えます（空なら既定へ戻します）。前のZIPは動かしません。"""
+    SUITE_SETTINGS.update_settings({"apps": {"organizer": {
+        "save_backup_folder": os.path.normpath(value) if value else ""}}})
+
+
+def save_backup_location_error(save_root: Path, game_root: Optional[Path], dest_root: Path) -> str:
+    """置き場にできない場所（保存データの中・FH6のフォルダーの中）なら、理由を返します。"""
+    error = output_location_error(save_root, dest_root)
+    if error or game_root is None:
+        return error
+    game = Path(os.path.realpath(game_root))
+    install = game.parent if game.name.casefold() == "content" else game
+    dest = Path(os.path.realpath(dest_root))
+    if dest == install or install in dest.parents:
+        return tr("save_backup.in_game_folder", path=display_path_text(install))
+    return ""
 
 
 class SaveBackupPlan(NamedTuple):
@@ -24433,11 +24465,6 @@ class App:
             except tk.TclError:
                 pass
         dest_root = save_backup_root()
-        try:
-            ensure_safe_output_directory(root, dest_root)
-        except ValueError as error:
-            messagebox.showerror(tr("save_backup.title"), str(error))
-            return
 
         win = tk.Toplevel(self.master)
         win.withdraw()
@@ -24454,8 +24481,15 @@ class App:
         ttk.Label(outer, text=tr("save_backup.intro"), wraplength=620, justify="left").pack(anchor="w", pady=(6, 8))
         ttk.Label(outer, text=tr("save_backup.source", path=display_path_text(root)), wraplength=620,
                   justify="left").pack(anchor="w")
-        ttk.Label(outer, text=tr("save_backup.destination", path=display_path_text(dest_root)), wraplength=620,
-                  justify="left").pack(anchor="w", pady=(2, 8))
+        destination_var = tk.StringVar(value=tr("save_backup.destination", path=display_path_text(dest_root)))
+        ttk.Label(outer, textvariable=destination_var, wraplength=620, justify="left").pack(anchor="w", pady=(2, 4))
+        places = ttk.Frame(outer)
+        change_button = ttk.Button(places, text=tr("save_backup.change_folder"))
+        change_button.pack(side="left")
+        default_button = ttk.Button(places, text=tr("save_backup.default_folder"))
+        default_button.pack(side="left", padx=(8, 0))
+        if SUITE_SETTINGS is not None:  # 覚える先（共有の設定）が無いときは、既定の置き場だけを使う
+            places.pack(anchor="w", pady=(0, 8))
         plan_var = tk.StringVar(value=tr("save_backup.counting"))
         ttk.Label(outer, textvariable=plan_var, wraplength=620, justify="left").pack(anchor="w")
         bar = ttk.Progressbar(outer, mode="determinate", maximum=1000, length=620)
@@ -24499,8 +24533,48 @@ class App:
             except Exception as error:
                 events.put(("failed", error))
 
+        def show_destination() -> None:
+            nonlocal dest_root
+            dest_root = save_backup_root()
+            destination_var.set(tr("save_backup.destination", path=display_path_text(dest_root)))
+            busy = state["running"]
+            change_button.configure(state="disabled" if busy else "normal")
+            default_button.configure(state="normal" if configured_save_backup_root() and not busy else "disabled")
+
+        def location_error(dest: Path) -> str:
+            game_text = native_path_text(self.game_root_var.get().strip())
+            return save_backup_location_error(root, Path(game_text) if game_text else None, dest)
+
+        def remember_destination(value: str) -> None:
+            try:
+                set_save_backup_root(value)
+            except Exception as error:
+                messagebox.showerror(tr("save_backup.title"), tr("save_backup.folder_not_saved", error=error), parent=win)
+                return
+            show_destination()
+            status_var.set(tr("save_backup.folder_changed"))
+            fit_window_to_content(win)  # 長い場所で行が増えても、下のボタンを隠さない
+
+        def change_folder() -> None:
+            if state["running"]:
+                return
+            chosen = filedialog.askdirectory(
+                parent=win, title=tr("save_backup.choose_folder"),
+                initialdir=str(dest_root) if dest_root.is_dir() else None)
+            if not chosen:
+                return
+            error = location_error(Path(chosen))
+            if error:
+                messagebox.showerror(tr("save_backup.title"), error, parent=win)
+                return
+            remember_destination(chosen)
+
         def start() -> None:
             if state["running"] or state["plan"] is None:
+                return
+            error = location_error(dest_root)
+            if error:
+                messagebox.showerror(tr("save_backup.title"), error, parent=win)
                 return
             if fh6_process_running() and not messagebox.askyesno(
                     tr("save_backup.title"), tr("save_backup.fh6_running"), parent=win):
@@ -24511,6 +24585,7 @@ class App:
             bar.configure(value=0)
             start_button.configure(state="disabled")
             stop_button.configure(state="normal")
+            show_destination()
             status_var.set("")
             threading.Thread(target=run, name="lo4fh6-save-backup", daemon=True).start()
 
@@ -24563,6 +24638,7 @@ class App:
                         state["running"] = False
                         stop_button.configure(state="disabled")
                         start_button.configure(state="normal")
+                        show_destination()
                         if kind == "failed":
                             bar.configure(value=0)
                             status_var.set(tr("save_backup.failed", error=values[0]))
@@ -24587,6 +24663,9 @@ class App:
         start_button.configure(command=start)
         stop_button.configure(command=stop)
         open_button.configure(command=open_folder)
+        change_button.configure(command=change_folder)
+        default_button.configure(command=lambda: remember_destination(""))
+        show_destination()
         close_button.configure(command=close)
         win.protocol("WM_DELETE_WINDOW", close)
         threading.Thread(target=count, name="lo4fh6-save-backup-count", daemon=True).start()

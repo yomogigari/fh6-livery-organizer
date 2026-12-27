@@ -103,7 +103,8 @@ class SaveBackupTests(unittest.TestCase):
 
     def test_default_place_is_next_to_kept_liveries(self):
         home = self.save.parent / "別のホーム"
-        with mock.patch.object(Path, "home", return_value=home):
+        with mock.patch.object(Path, "home", return_value=home), \
+                mock.patch.object(self.o, "configured_save_backup_root", return_value=""):
             self.assertEqual(self.o.save_backup_root(),
                              home / "Documents" / "Livery-Organizer-for-FH6" / "save-backups")
 
@@ -114,6 +115,7 @@ class SaveBackupTests(unittest.TestCase):
         app = "Livery-Organizer-for-FH6"
         folders = {"Profile": home, "Documents": moved}
         with mock.patch.object(Path, "home", return_value=home), \
+                mock.patch.object(self.o, "configured_save_backup_root", return_value=""), \
                 mock.patch.object(user_folders, "_registered_folder", side_effect=folders.get):
             self.assertEqual(self.o.default_app_folder(), moved / app)
             self.assertEqual(self.o.save_backup_root(), moved / app / "save-backups")
@@ -122,6 +124,25 @@ class SaveBackupTests(unittest.TestCase):
             self.assertEqual(self.o.normalize_legacy_output_root(str(former)), str(moved / app))
             former.mkdir(parents=True)
             self.assertEqual(self.o.normalize_legacy_output_root(str(former)), str(former))
+
+    def test_place_can_be_chosen(self):
+        chosen = self.save.parent.parent / "別のドライブ"
+        with mock.patch.dict(os.environ, {"APPDATA": str(self.save.parent.parent / "appdata")}):
+            self.o.SUITE_SETTINGS.update_settings({"apps": {"organizer": {"other": 1}}})
+            self.o.set_save_backup_root(str(chosen))
+            self.assertEqual(self.o.save_backup_root(), chosen)
+            self.o.set_save_backup_root("")
+            self.assertEqual(self.o.configured_save_backup_root(), "")
+            self.assertEqual(self.o.SUITE_SETTINGS.load_settings()["apps"]["organizer"]["other"], 1)
+
+    def test_place_inside_save_data_or_the_game_is_refused(self):
+        base = self.save.parent.parent
+        game = base / "Forza Horizon 6" / "Content"
+        error = self.o.save_backup_location_error
+        self.assertTrue(error(self.save, game, self.save.parent / "x"))
+        self.assertTrue(error(self.save, game, game.parent / "x"))
+        self.assertEqual(error(self.save, game, base / "別のドライブ"), "")
+        self.assertEqual(error(self.save, None, game.parent / "x"), "")
 
 
 if __name__ == "__main__":

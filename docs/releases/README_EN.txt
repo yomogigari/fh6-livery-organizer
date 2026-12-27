@@ -193,7 +193,8 @@ or the FH6 installation.
 From the settings window, "Choose" next to "Paint" opens a thumbnail list (a ZIP
 with one livery can also be chosen, or dragged onto the window). Switching the
 list to "Saved copies" shows the liveries kept with "Selected -> Save copies" in
-Organizer (Documents\Livery-Organizer-for-FH6\kept-liveries).
+Organizer (Documents\Livery-Organizer-for-FH6\kept-liveries; the folder can be
+changed in the "Saved copies" field of the settings window).
 
 To open a livery from the settings window, check "FH6 folder", "Livery_* folder",
 and "preview-cache", then run "Open 3D preview".
@@ -679,7 +680,8 @@ LocalCache\Local\LocalStorage_Cache\CacheThumbnails\.manifest).
 GameSave save data folder (the "Save data" folder in the main window) into one
 ZIP. Use it as a backup before deleting many liveries in FH6.
 - The destination is Documents\Livery-Organizer-for-FH6\save-backups, and the
-  file is named FH6-save-date-time.zip.
+  file is named FH6-save-date-time.zip. "Change destination..." lets you choose
+  another drive or folder (ZIP files created earlier are not moved).
 - The window shows the number of files and the size first. While the ZIP is
   being created, it shows the size written, the number of files, and the
   elapsed time; "Stop" stops it (the partial ZIP is deleted).
