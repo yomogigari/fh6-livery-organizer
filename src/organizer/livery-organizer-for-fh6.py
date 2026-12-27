@@ -186,6 +186,19 @@ APP_NAME = "Livery Organizer for FH6"
 VERSION = "1.0.0"
 
 DEFAULT_REPORT_DIR_NAME = "Livery-Organizer-for-FH6"
+
+def default_app_folder(*parts: str) -> Path:
+    """「ドキュメント」の中の、このアプリのフォルダー。
+
+    「ドキュメント」を別のドライブや OneDrive へ移しているときは、移した先を使います（部品が無いときは %USERPROFILE% の下）。
+    """
+    try:
+        from lo4fh6_desktop_suite.user_folders import app_folder
+    except ImportError:
+        return (Path.home() / "Documents" / DEFAULT_REPORT_DIR_NAME).joinpath(*parts)
+    return app_folder(*parts)
+
+
 LEGACY_REPORT_DIR_RE = re.compile(r"FH6-Livery-Report(?:-v\d+)?", re.IGNORECASE)
 
 NAVIGATOR_SHARED_SETTINGS_DEFAULTS = {
@@ -234,14 +247,18 @@ def load_shared_navigator_settings() -> dict:
     return settings
 
 def normalize_legacy_output_root(value: str | Path | None) -> str:
-    """開発中の旧既定出力フォルダ名だけを新名称へ読み替えます。"""
+    """開発中の旧既定出力フォルダ名を新名称へ、移した「ドキュメント」の中を今の場所へ読み替えます。"""
     text = str(value or "").strip()
     if not text:
         return ""
     path = Path(text)
     if LEGACY_REPORT_DIR_RE.fullmatch(path.name):
-        return str(path.with_name(DEFAULT_REPORT_DIR_NAME))
-    return text
+        text = str(path.with_name(DEFAULT_REPORT_DIR_NAME))
+    try:
+        from lo4fh6_desktop_suite.user_folders import follow_documents
+    except ImportError:
+        return text
+    return follow_documents(text)
 
 LIVERY_SCAN_WORKERS = 4
 
@@ -2509,7 +2526,7 @@ FH6_PROCESS_IMAGE_NAME = "forzahorizon6.exe"
 
 
 def save_backup_root() -> Path:
-    return Path.home() / "Documents" / DEFAULT_REPORT_DIR_NAME / SAVE_BACKUP_DIR_NAME
+    return default_app_folder(SAVE_BACKUP_DIR_NAME)
 
 
 class SaveBackupPlan(NamedTuple):
@@ -23328,7 +23345,7 @@ class App:
         detected_root = str(roots[0]) if roots else r"C:\XboxGames\GameSave\pgs"
         game_roots = default_game_roots()
         detected_game_root = str(game_roots[0]) if game_roots else ""
-        detected_out = str(Path.home() / "Documents" / DEFAULT_REPORT_DIR_NAME)
+        detected_out = str(default_app_folder())
 
         default_root = str(saved.get("save_root") or detected_root)
         default_game_root = str(saved.get("game_root") or detected_game_root)
@@ -25548,7 +25565,7 @@ def main() -> int:
         saved_output = normalize_legacy_output_root(saved.get("output_root"))
         scan_root = args.root or (Path(saved_root) if saved_root else (roots[0] if roots else None))
         game_root = args.game_root or (Path(saved_game_root) if saved_game_root else (game_roots[0] if game_roots else None))
-        outdir = args.out or (Path(saved_output) if saved_output else (Path.home() / "Documents" / DEFAULT_REPORT_DIR_NAME))
+        outdir = args.out or (Path(saved_output) if saved_output else default_app_folder())
         embed_images = not args.no_embed_images if args.no_embed_images else bool(saved.get("embed_thumbnails", saved.get("copy_thumbnails", True)))
         export_analysis_data = bool(args.export_analysis_data or saved.get("export_analysis_data", False))
         export_excel = (bool(saved.get(EXPORT_EXCEL_SETTINGS_KEY, EXPORT_EXCEL_DEFAULT))
@@ -25585,7 +25602,7 @@ def main() -> int:
             return 2
         scan_root = roots[0]
 
-    out = args.out or (Path.home() / "Documents" / DEFAULT_REPORT_DIR_NAME)
+    out = args.out or default_app_folder()
 
     if not scan_root.exists():
         print(tr("cli.root_not_found", path=display_path_text(scan_root)), file=sys.stderr)

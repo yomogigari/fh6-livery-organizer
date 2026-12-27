@@ -224,7 +224,12 @@ The GameDB is not included in the distribution, and Organizer and the Viewer do
 not create, decrypt, copy, or modify it. A GameDB that the user has prepared
 locally is used, read-only, when it is placed at the following location:
 
-%USERPROFILE%\Documents\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
+Documents\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
+
+"Documents" is your Windows Documents folder. If you have moved it to another
+drive or to OneDrive, use the folder at its new location (it is normally
+%USERPROFILE%\Documents, which is also checked when the GameDB is not found at
+the new location).
 
 If it is somewhere else, open the Livery Viewer for FH6 settings window
 (Livery-Viewer-for-FH6\Livery-Viewer-for-FH6.exe) and choose the file with
@@ -552,7 +557,7 @@ starts faster; if you delete it, the next start is as slow as the very first one
 
 Livery Viewer for FH6 prepared data (per-car models, images, and similar):
 When opened from Organizer, preview-cache inside the report-output folder
-(by default %USERPROFILE%\Documents\Livery-Organizer-for-FH6\preview-cache\).
+(by default Documents\Livery-Organizer-for-FH6\preview-cache\).
 When opened from the Viewer settings window, the location in its "preview-cache"
 field.
 

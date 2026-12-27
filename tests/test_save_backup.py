@@ -8,6 +8,7 @@ import unittest
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from tests.test_creator_links import ORGANIZER_SOURCE, load_module
 
@@ -101,8 +102,26 @@ class SaveBackupTests(unittest.TestCase):
         self.assertFalse((self.save / "backups").exists())
 
     def test_default_place_is_next_to_kept_liveries(self):
-        root = self.o.save_backup_root()
-        self.assertEqual(root.parts[-3:], ("Documents", "Livery-Organizer-for-FH6", "save-backups"))
+        home = self.save.parent / "別のホーム"
+        with mock.patch.object(Path, "home", return_value=home):
+            self.assertEqual(self.o.save_backup_root(),
+                             home / "Documents" / "Livery-Organizer-for-FH6" / "save-backups")
+
+    def test_default_place_follows_moved_documents(self):
+        from lo4fh6_desktop_suite import user_folders
+        base = self.save.parent
+        home, moved = base / "別のホーム", base / "移した先"
+        app = "Livery-Organizer-for-FH6"
+        folders = {"Profile": home, "Documents": moved}
+        with mock.patch.object(Path, "home", return_value=home), \
+                mock.patch.object(user_folders, "_registered_folder", side_effect=folders.get):
+            self.assertEqual(self.o.default_app_folder(), moved / app)
+            self.assertEqual(self.o.save_backup_root(), moved / app / "save-backups")
+            # 保存した出力先が前の「ドキュメント」の中で、もう無いときは、移した先に読み替える
+            former = home / "Documents" / app
+            self.assertEqual(self.o.normalize_legacy_output_root(str(former)), str(moved / app))
+            former.mkdir(parents=True)
+            self.assertEqual(self.o.normalize_legacy_output_root(str(former)), str(former))
 
 
 if __name__ == "__main__":

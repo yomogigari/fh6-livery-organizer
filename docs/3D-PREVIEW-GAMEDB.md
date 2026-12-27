@@ -25,8 +25,10 @@ GameDBを使うのは3Dプレビューだけです。Organizerの一覧化・検
 用意したGameDBは、次の名前で、次の場所に置くと、指定しなくても使います。
 
 ```text
-%USERPROFILE%\Documents\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
+ドキュメント\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
 ```
+
+「ドキュメント」を別のドライブやOneDriveへ移しているときは、移した先の「ドキュメント」の中に置いてください（ふだんは `%USERPROFILE%\Documents` です。移した先に無いときは、こちらも見ます）。
 
 - ほかの場所に置いたときは、Livery Viewer for FH6 の設定画面の「GameDB」の欄で指定します（下の「Viewerの設定画面で指定する」）。GameDBを指定する欄はViewerの設定画面だけにあります。Organizerには欄はありませんが、Viewerで指定したGameDBをOrganizerも使います。
 - 同じフォルダーに置いた `fh6-gamedb-*.sqlite` の形の名前のファイルも使います。`fh6-gamedb.sqlite` が無い（使えない）ときは、更新日時の新しい物から順に、使える物を使います。
@@ -47,8 +49,10 @@ Viewerは次の順にGameDBを探し、最初に使える物を使います。�
 2. 環境変数 `LO4FH6_GAMEDB`
 3. 3つのツールの共有設定 `%APPDATA%\Livery-Organizer-for-FH6\desktop-suite-settings.json` の `paths.gamedb_file`（Viewerの設定画面の「GameDB」の欄で設定できます）
 4. 以前の形の設定 `%LOCALAPPDATA%\Livery Organizer for FH6\PreviewBridge\preview-settings.json` に記録された場所
-5. `%USERPROFILE%\Documents\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite`
+5. `ドキュメント\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite`
 6. 5と同じフォルダーの `fh6-gamedb-*.sqlite`（更新日時の新しい順）
+
+「ドキュメント」を移しているときは、5・6を移した先で探し、無ければ `%USERPROFILE%\Documents` の中でも同じように探します。
 
 「使える」とは、ファイルがあり、SQLiteのファイルで、必要な車の表がそろっていることです。
 

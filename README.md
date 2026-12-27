@@ -70,7 +70,7 @@ v1.0.0 は、最初の正式版です。このバージョンから「Preview」
 - 名前が変わった作成者を同じ人として数える「作成者のまとめ」（Navigator Bridge が FH6 の画面で読んだ今の名前も候補に出します）
 - 同じ作成者が出し直したペイントの「更新版あり」「これが最新」の印と、古い版をまとめて削除候補にする操作
 - 今の車に貼ってあるペイントの「車に使用中」の印と、使用中・未使用での絞り込み（削除候補にするときは確認します）
-- メインウィンドウの **「保存データのZIP控え」** で、GameSave の保存データのフォルダーの中のファイルを全部、1つのZIPにコピーします（`Documents\Livery-Organizer-for-FH6\save-backups\FH6-save-日時.zip`）。サイズ・進行状況・経過時間を表示し、途中で止められます。保存データは読むだけで、ZIPからゲームへ戻す機能はありません
+- メインウィンドウの **「保存データのZIP控え」** で、GameSave の保存データのフォルダーの中のファイルを全部、1つのZIPにコピーします（`ドキュメント\Livery-Organizer-for-FH6\save-backups\FH6-save-日時.zip`）。サイズ・進行状況・経過時間を表示し、途中で止められます。保存データは読むだけで、ZIPからゲームへ戻す機能はありません
 - 購入したペイント（オークション・アフターマーケットで買った物。保存データの `SoulBoundLivery_*`）も一覧に出し、「購入」のラベルと「購入のみ」「マイデザインのみ」で絞り込めます。マイデザインには並ばないため、FH6での位置は無く、Navigator Bridge の移動と「選択→控えを残す」の対象にはなりません（3D表示・類似候補・車に使用中の印は使えます）。縮小画像は FH6 の縮小画像の一覧から取得します
 - レポートの後にペイントが増えた・消えたときの、Organizer の画面での通知
 - 2つのペイントを左右に並べて3Dで比べる表示（Livery Viewer for FH6）
@@ -135,7 +135,7 @@ Windowsへの連携登録には、Viewerの**絶対パス**が保存されます
 
 ### キャッシュ（preview-cache）
 
-- 車ごとの準備の結果は、レポートの出力先の中の `preview-cache` に残します（既定は `%USERPROFILE%\Documents\Livery-Organizer-for-FH6\preview-cache`）。Viewerの設定画面から開くときは、設定画面の「preview-cache」の欄の場所を使います。
+- 車ごとの準備の結果は、レポートの出力先の中の `preview-cache` に残します（既定は `ドキュメント\Livery-Organizer-for-FH6\preview-cache`）。Viewerの設定画面から開くときは、設定画面の「preview-cache」の欄の場所を使います。
 - 増えすぎないように、ペイントの準備は最近の3件だけ残し、最近使った3台のほかの車は、車体の形を消して、次に開くときに作り直します。古い版のViewerが作った物も自動で消します。車体の形は圧縮して保存します。
 - 大きさの上限は、既定では決めていません。決めるときは、`preview-settings.json` に `"vehicle_cache_limit_gb": 2` のようにGBで書きます（表示中の車と7日以内に使った物は残すので、少し超えることがあります）。
 - 消すときは、Viewerが終わってから（上の待機と、Organizerの起動時の準備に注意）、`preview-cache` のフォルダーを消してください。次に開くときに作り直します（その分、時間がかかります）。
@@ -152,8 +152,10 @@ FH6のGameDB（ゲームのデータベースを復号したSQLiteのファイ�
 GameDBは配布物にもリポジトリにも含めません。Organizer・ViewerがGameDBを作成・復号・コピー・変更することもありません。利用者がローカルに用意したGameDBを次の場所に置くと、読み取り専用で使用します（ほかの指定の仕方は [docs/3D-PREVIEW-GAMEDB.md](docs/3D-PREVIEW-GAMEDB.md)）。
 
 ```text
-%USERPROFILE%\Documents\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
+ドキュメント\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
 ```
+
+「ドキュメント」を別のドライブやOneDriveへ移しているときは、移した先の「ドキュメント」の中に置いてください（ふだんは `%USERPROFILE%\Documents` です。移した先に無いときは、こちらも見ます）。
 
 ほかの場所に置いたときは、Livery Viewer for FH6 の設定画面の **「GameDB」** の欄で指定します（使えるかを確認してから登録します。Organizerも同じ設定を使います）。
 

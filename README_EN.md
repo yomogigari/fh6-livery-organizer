@@ -135,7 +135,7 @@ The first time you open a 3D preview, the Viewer downloads three.js (MIT License
 
 ### Cache (preview-cache)
 
-- Prepared data for each car is kept in `preview-cache` inside the report-output folder (by default `%USERPROFILE%\Documents\Livery-Organizer-for-FH6\preview-cache`). When you open a preview from the Viewer settings window, the location in its "preview-cache" field is used.
+- Prepared data for each car is kept in `preview-cache` inside the report-output folder (by default `Documents\Livery-Organizer-for-FH6\preview-cache`). When you open a preview from the Viewer settings window, the location in its "preview-cache" field is used.
 - To keep the cache from growing, the Viewer keeps only the three most recent livery preparations, deletes the body shapes of cars other than the three most recently used (they are rebuilt the next time the car is opened), and automatically deletes data made by older Viewer versions. Body shapes are stored compressed.
 - No size limit is set by default. To set one, add a value in GB such as `"vehicle_cache_limit_gb": 2` to `preview-settings.json` (the car being shown and data used within the last 7 days are kept, so the cache can slightly exceed the limit).
 - To delete the cache, make sure the Viewer has ended (see the background waiting and Organizer startup preparation above), then delete the `preview-cache` folder. It is rebuilt the next time a car is opened (which takes extra time).
@@ -152,8 +152,10 @@ With the FH6 GameDB (a decrypted SQLite file of the game's database), liveries a
 The GameDB is not included in the distribution or in this repository, and Organizer and the Viewer do not create, decrypt, copy, or modify it. A GameDB that the user has prepared locally is used, read-only, when it is placed at the following location (for other ways to specify it, see [docs/3D-PREVIEW-GAMEDB.md](docs/3D-PREVIEW-GAMEDB.md), Japanese):
 
 ```text
-%USERPROFILE%\Documents\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
+Documents\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
 ```
+
+`Documents` is your Windows Documents folder. If you have moved it to another drive or to OneDrive, use the folder at its new location (it is normally `%USERPROFILE%\Documents`, which is also checked when the GameDB is not found at the new location).
 
 If you keep it somewhere else, specify it in the **GameDB** field of the Livery Viewer for FH6 settings window (it is checked before it is registered, and Organizer uses the same setting).
 

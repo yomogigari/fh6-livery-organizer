@@ -185,7 +185,10 @@ Viewerの設定画面の「GameDB を使う」を外すと、GameDBを置いた�
 GameDBは配布物に含めません。Organizer・ViewerがGameDBを作成・復号・コピー・変更することもありません。
 利用者がローカルに用意したGameDBを、次の場所に置くと、読み取り専用で使用します。
 
-%USERPROFILE%\Documents\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
+ドキュメント\Livery-Organizer-for-FH6\game-data\fh6-gamedb.sqlite
+
+「ドキュメント」を別のドライブやOneDriveへ移しているときは、移した先の「ドキュメント」の中に置いてください
+（ふだんは %USERPROFILE%\Documents です。移した先に無いときは、こちらも見ます）。
 
 ほかの場所に置いたときは、Livery Viewer for FH6 の設定画面（Livery-Viewer-for-FH6\Livery-Viewer-for-FH6.exe を開く）の
 「GameDB」の欄で、「参照...」から選びます。使えるかを確認してから登録し、欄の下に今の状態を表示します
@@ -527,7 +530,7 @@ Livery Viewer for FH6 の設定・ログ・取得した three.js・ウィンド�
 
 Livery Viewer for FH6 の準備の結果（車ごとの形・画像など）:
 Organizerから開くときは、レポートの出力先の中の preview-cache
-（既定は %USERPROFILE%\Documents\Livery-Organizer-for-FH6\preview-cache\）。
+（既定は ドキュメント\Livery-Organizer-for-FH6\preview-cache\）。
 Viewerの設定画面から開くときは、設定画面の「preview-cache」の欄の場所。
 
 増えすぎないように、次のようにしています。
@@ -626,7 +629,7 @@ LocalCache\Local\LocalStorage_Cache\CacheThumbnails\.manifest）から読みま�
 
 メインウィンドウの「保存データのZIP控え」で、GameSave の保存データのフォルダー（メインウィンドウの「保存領域」）の中の
 ファイルを全部、1つのZIPにコピーします。FH6で大量に消す前の控えに使ってください。
-・置き場は Documents\Livery-Organizer-for-FH6\save-backups で、名前は FH6-save-日時.zip です。
+・置き場は ドキュメント\Livery-Organizer-for-FH6\save-backups で、名前は FH6-save-日時.zip です。
 ・ウィンドウを開くと、入れるファイルの数と大きさを出します。作っている間は、書いた大きさ・ファイルの数・経過時間を表示し、
   「止める」で途中で止められます（途中のZIPは消します）。
 ・書いた後に読み直して確認してから、ZIPの名前を付けます。
