@@ -1,4 +1,4 @@
-"""作成者の SNS のリンク（X・Bluesky）を登録する、小さいアプリの画面です（creator_sns.py が読み書きします）。"""
+"""作成者のリンク（X・Bluesky・そのほかのページ）を登録する、小さいアプリの画面です（creator_sns.py が読み書きします）。"""
 from __future__ import annotations
 
 import queue
@@ -16,17 +16,17 @@ except ImportError:
 
 TEXTS = {
     "ja": {
-        "title": "作成者のSNSリンク", "search": "検索", "only": "登録済みだけ表示", "creator": "作成者", "count": "件数", "link": "SNS",
+        "title": "作成者のリンク", "search": "検索", "only": "登録済みだけ表示", "creator": "作成者", "count": "件数", "link": "リンク",
         "loading": "ペイントの作成者を読み取っています…", "loaded": "作成者 {people} 人・登録済み {links} 人", "failed": "作成者を読み取れませんでした：{error}",
-        "pick": "一覧から作成者を選んでください。", "input": "XかBlueskyのURL", "hint": "例：https://x.com/名前　https://bsky.app/profile/名前.bsky.social　（@名前 だけなら X とみなします）",
-        "is": "{service} の {handle} として登録します。", "unknown": "XかBlueskyのプロフィールのURLを入力してください。", "now": "登録済み：{service} {handle}",
+        "pick": "一覧から作成者を選んでください。", "input": "URL", "hint": "例：https://x.com/名前　https://bsky.app/profile/名前.bsky.social　（ほかのページの URL も登録できます）",
+        "is": "{service} の {handle} として登録します。", "unknown": "URLとして読み取れません。https:// から始まるURLを貼り付けてください。", "now": "登録済み：{service} {handle}",
         "save": "登録", "remove": "登録を消す", "open": "ブラウザーで開く", "close": "閉じる", "save_failed": "保存できませんでした：{error}",
     },
     "en": {
-        "title": "Creator social links", "search": "Search", "only": "Registered only", "creator": "Creator", "count": "Paints", "link": "Link",
+        "title": "Creator pages", "search": "Search", "only": "Registered only", "creator": "Creator", "count": "Paints", "link": "Link",
         "loading": "Reading creators from your paints…", "loaded": "{people} creators, {links} registered", "failed": "Could not read creators: {error}",
-        "pick": "Select a creator from the list.", "input": "X or Bluesky URL", "hint": "e.g. https://x.com/name   https://bsky.app/profile/name.bsky.social   (@name alone is treated as X)",
-        "is": "Will be registered as {service} {handle}.", "unknown": "Enter the URL of an X or Bluesky profile.", "now": "Registered: {service} {handle}",
+        "pick": "Select a creator from the list.", "input": "URL", "hint": "e.g. https://x.com/name   https://bsky.app/profile/name.bsky.social   (any other page also works)",
+        "is": "Will be registered as {service} {handle}.", "unknown": "This is not a URL. Paste one that starts with https://.", "now": "Registered: {service} {handle}",
         "save": "Register", "remove": "Remove", "open": "Open in browser", "close": "Close", "save_failed": "Could not save: {error}",
     },
 }

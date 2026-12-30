@@ -35,6 +35,7 @@ STRINGS = {
     "button.support_info": "Environment / Support Info",
     "button.integration": "Integration…",
     "button.creator_links": "Creator links…",
+    "button.creator_sns": "Creator pages…",
     "button.save_backup": "Back up save data (ZIP)…",
     "save_backup.title": "Save Data ZIP Backup",
     "save_backup.intro": "Copies every file in the GameSave save data folder (My Designs paints, purchased paints, tunes, and so on) into one ZIP. The save data is only read and never changed. There is no function to put the ZIP back into the game. Use it as a backup before deleting many paints in FH6.",

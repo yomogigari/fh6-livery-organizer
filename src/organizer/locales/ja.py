@@ -45,6 +45,7 @@ STRINGS = {
     "button.support_info": "環境・サポート情報",
     "button.integration": "連携の登録・解除",
     "button.creator_links": "作成者のまとめ",
+    "button.creator_sns": "作成者のリンク",
     "button.save_backup": "保存データのZIP控え",
     "save_backup.title": "保存データのZIP控え",
     "save_backup.intro": "GameSave の保存データのフォルダーの中のファイルを全部（マイデザインのペイント・購入したペイント・チューニングなど）、1つのZIPに写します。保存データは読むだけで、変えません。ZIPからゲームへ戻す機能はありません。FH6で大量に消す前の控えに使ってください。",

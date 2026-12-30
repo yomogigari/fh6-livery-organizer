@@ -1,8 +1,8 @@
-"""作成者の SNS のリンク（X・Bluesky）を 1 人 1 つ覚えます。
+"""作成者のリンク（X・Bluesky・そのほかのページ）を 1 人 1 つ覚えます。
 
 保存先は Organizer の設定と同じフォルダーの creator-sns.json です。HTML レポートと Viewer が同じファイルを読みます。
   {"version": 1, "links": {"作成者名": "https://x.com/名前"}}
-開けるのは X と Bluesky のプロフィールだけです。貼られた URL はそのまま使わず、名前だけを取り出して作り直します。
+X と Bluesky は、投稿などの URL からも名前を取り出し、プロフィールの URL にします。それ以外は http・https の普通のリンクです。
 """
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ import os
 import re
 from pathlib import Path
 from typing import Iterable, Optional
-from urllib.parse import unquote, urlsplit
+from urllib.parse import SplitResult, quote, unquote, urlsplit
 
 FILE_NAME = "creator-sns.json"
 REPORT_FILE_NAME = "creator-sns.js"  # レポートの隣に置く写し。登録を変えたとき、レポートを作り直さずに表示へ反映する
 VERSION = 1
-SERVICE_NAMES = {"x": "X", "bluesky": "Bluesky"}
+SERVICE_NAMES = {"x": "X", "bluesky": "Bluesky", "link": "Web"}  # link は、X でも Bluesky でもない普通の URL
 _X_HOSTS = {"x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"}
 _X_NAME = re.compile(r"[A-Za-z0-9_]{1,15}")
 _X_PAGES = {"home", "explore", "search", "i", "intent", "share", "settings", "messages", "notifications", "hashtag", "login", "compose"}
@@ -27,13 +27,14 @@ _DID = re.compile(r"did:(?:plc|web):[A-Za-z0-9._:%-]{1,200}")
 def parse(text: object) -> Optional[dict[str, str]]:
     """入力（URL・@名前・名前.bsky.social）から {"service", "handle", "url"} を作ります。見分けられなければ None です。"""
     value = str(text or "").strip()
-    if not value or len(value) > 500 or any(ch.isspace() for ch in value):
+    if not value or len(value) > 1000 or any(ch.isspace() for ch in value):
         return None
     if "/" not in value:
         name = value.removeprefix("@")
         if value.startswith("@") and _X_NAME.fullmatch(name):
             return _x(name)
-        return _bluesky(name) if _DOMAIN.fullmatch(name.lower()) and name.lower() not in _X_HOSTS | {"bsky.app"} else None
+        if _DOMAIN.fullmatch(name.lower()) and (value.startswith("@") or name.lower().endswith(".bsky.social")):
+            return _bluesky(name)
     if "://" not in value:
         value = "https://" + value
     try:
@@ -44,12 +45,28 @@ def parse(text: object) -> Optional[dict[str, str]]:
     if parts.scheme.lower() not in {"http", "https"}:
         return None
     path = [unquote(part) for part in parts.path.split("/") if part]
-    if host in _X_HOSTS and path:
-        name = path[0].removeprefix("@")
-        return _x(name) if _X_NAME.fullmatch(name) and name.lower() not in _X_PAGES else None
+    name = path[0].removeprefix("@") if path else ""
+    if host in _X_HOSTS and _X_NAME.fullmatch(name) and name.lower() not in _X_PAGES:
+        return _x(name)
     if host in {"bsky.app", "www.bsky.app"} and len(path) >= 2 and path[0] == "profile":
         return _bluesky(path[1].removeprefix("@"))
-    return None
+    return _page(parts, host)
+
+
+def _page(parts: SplitResult, host: str) -> Optional[dict[str, str]]:
+    """普通のリンクです。利用者名の入った URL（https://x.com@別の場所/ など）は、行き先を見誤るので受けません。"""
+    try:
+        host, port = host.encode("idna").decode("ascii"), parts.port
+    except (UnicodeError, ValueError):
+        return None
+    if "@" in parts.netloc or not _DOMAIN.fullmatch(host):
+        return None
+    safe = "/%:@!$&()*+,;=~-._?"
+    path, query = quote(parts.path, safe=safe), quote(parts.query, safe=safe)
+    place = host + (f":{port}" if port else "")
+    url = f"{parts.scheme.lower()}://{place}{path or '/'}{'?' + query if query else ''}{'#' + quote(parts.fragment, safe=safe) if parts.fragment else ''}"
+    shown = place.removeprefix("www.") + (path if path != "/" else "")
+    return {"service": "link", "handle": shown if len(shown) <= 48 else shown[:47] + "…", "url": url}
 
 
 def _x(name: str) -> dict[str, str]:

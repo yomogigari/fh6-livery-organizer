@@ -12305,6 +12305,7 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator
   color:var(--muted);
 }}
 .creator-sns svg {{ width:12px; height:12px; fill:currentColor; }}
+.creator-sns-link svg {{ width:15px; height:15px; }}
 .creator-sns-bluesky {{ color:#1185fe; }}
 .creator-sns:hover {{ background:color-mix(in srgb, CanvasText 10%, transparent); color:CanvasText; }}
 .creator-sns:focus-visible {{ outline:2px solid var(--accent); outline-offset:1px; }}
@@ -19752,10 +19753,11 @@ function openCreatorColorPalette(card, opener) {{
   }});
 }}
 
-// 作成者の SNS（X・Bluesky）：登録があるときだけ、作成者名の横に小さなアイコンを出します。
+// 作成者のリンク（X・Bluesky・そのほか）：登録があるときだけ、作成者名の横に小さなアイコンを出します。
 // creator-sns.js（レポートの隣。登録を変えると書き直される）を優先し、無ければレポートに埋め込んだ物を使います。
-const CREATOR_SNS_ICONS = {{x:"M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z", bluesky:"M12 10.8c-1.087-2.114-4.046-6.053-6.798-7.995C2.566.944 1.561 1.266.902 1.565.139 1.908 0 3.08 0 3.768c0 .69.378 5.65.624 6.479.815 2.736 3.713 3.66 6.383 3.364-3.912.58-7.387 2.005-2.83 7.078 5.013 5.19 6.87-1.113 7.823-4.308.953 3.195 2.05 9.271 7.733 4.308 4.267-4.308 1.172-6.498-2.74-7.078 2.67.297 5.568-.628 6.383-3.364.246-.828.624-5.79.624-6.478 0-.69-.139-1.861-.902-2.206-.659-.298-1.664-.62-4.3 1.24C16.046 4.748 13.087 8.687 12 10.8Z"}};
-const CREATOR_SNS_HOSTS = {{x:"https://x.com/", bluesky:"https://bsky.app/profile/"}};
+const CREATOR_SNS_ICONS = {{x:"M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z", bluesky:"M12 10.8c-1.087-2.114-4.046-6.053-6.798-7.995C2.566.944 1.561 1.266.902 1.565.139 1.908 0 3.08 0 3.768c0 .69.378 5.65.624 6.479.815 2.736 3.713 3.66 6.383 3.364-3.912.58-7.387 2.005-2.83 7.078 5.013 5.19 6.87-1.113 7.823-4.308.953 3.195 2.05 9.271 7.733 4.308 4.267-4.308 1.172-6.498-2.74-7.078 2.67.297 5.568-.628 6.383-3.364.246-.828.624-5.79.624-6.478 0-.69-.139-1.861-.902-2.206-.659-.298-1.664-.62-4.3 1.24C16.046 4.748 13.087 8.687 12 10.8Z",
+  link:"M11 6.5H6.5a5.5 5.5 0 0 0 0 11H11V15H6.5a3 3 0 0 1 0-6H11zM13 6.5h4.5a5.5 5.5 0 0 1 0 11H13V15h4.5a3 3 0 0 0 0-6H13zM7.5 10.8h9v2.4h-9z"}};
+const CREATOR_SNS_URLS = {{x:/^https:\\/\\/x\\.com\\//, bluesky:/^https:\\/\\/bsky\\.app\\/profile\\//, link:/^https?:\\/\\//}};
 const CREATOR_SNS_GROUPS = {creator_sns.script_json(creator_sns_groups)};
 const CREATOR_SNS_LINKS = window.LO4FH6_CREATOR_SNS || {creator_sns.script_json(creator_sns_links)};
 
@@ -19763,8 +19765,7 @@ function creatorSnsFor(name) {{
   const names = [name, ...(CREATOR_SNS_GROUPS.find(group => group.includes(name)) || [])];
   const found = names.find(other => Object.prototype.hasOwnProperty.call(CREATOR_SNS_LINKS, other));
   const link = found === undefined ? null : CREATOR_SNS_LINKS[found];
-  const start = link && CREATOR_SNS_HOSTS[link.service];
-  return start && String(link.url).startsWith(start) ? link : null;
+  return link && CREATOR_SNS_URLS[link.service]?.test(String(link.url)) ? link : null;
 }}
 
 function creatorSnsAnchor(link) {{
@@ -19773,7 +19774,7 @@ function creatorSnsAnchor(link) {{
   anchor.href = link.url;
   anchor.target = "_blank";
   anchor.rel = "noopener noreferrer";
-  anchor.title = `${{link.service === "x" ? "X" : "Bluesky"}}  ${{link.handle}}`;
+  anchor.title = [{{x:"X", bluesky:"Bluesky"}}[link.service], link.handle].filter(Boolean).join("  ");
   anchor.setAttribute("aria-label", anchor.title);
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
@@ -23630,14 +23631,18 @@ class App:
         # 名前が変わった作成者を、同じ人として結び付ける窓
         ttk.Button(language_row, text=tr("button.creator_links"), command=self.show_creator_links_dialog).pack(
             side="right", padx=(0, 8))
+        # 作成者のリンク（X・Bluesky など）を登録する、小さい別アプリ
+        ttk.Button(language_row, text=tr("button.creator_sns"), command=self.open_creator_sns_app).pack(
+            side="right", padx=(0, 8))
         # 保存データ全体を ZIP に控える窓（読むだけ）
         ttk.Button(language_row, text=tr("button.save_backup"), command=self.show_save_backup_dialog).pack(
             side="right", padx=(0, 8))
+        # ボタンが並ぶ行なので、説明の文は折り返して、ウィンドウの幅が広がらないようにする
         ttk.Label(
             language_row,
             text=tr("language.env_override") if self._language_env_override else tr("language.note"),
             style="Muted.TLabel",
-            wraplength=650,
+            wraplength=170,
             justify="left",
         ).pack(side="left", fill="x", expand=True)
 
@@ -24266,6 +24271,13 @@ class App:
         self._creator_links_edited = True
         self._save_settings_now()
         self.log(message)
+
+    def open_creator_sns_app(self) -> None:
+        self._save_settings_now()  # 保存領域・出力先を、開いたアプリにも使わせる
+        try:
+            start_creator_sns_app()
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, str(exc))
 
     def show_creator_links_dialog(self):
         """名前が変わった作成者を、同じ人として結び付ける・外す窓。
@@ -25587,6 +25599,16 @@ def start_bridge_full_check() -> None:
     if not Path(target["path"]).exists():
         raise FileNotFoundError(str(target["path"]))
     subprocess.Popen(list(target["command"]) + ["--check-all"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def start_creator_sns_app() -> None:
+    """作成者のリンクを登録する小さいアプリを、別のプログラムとして開きます（この Organizer の --creator-sns）。"""
+    import subprocess
+    if running_as_packaged_organizer():
+        command = [_ORGANIZER_ARGV0_AT_START or sys.executable]
+    else:
+        command = [sys.executable, str(Path(__file__).resolve())]
+    subprocess.Popen([*command, "--creator-sns"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def registered_integration_command(scheme: str) -> str:

@@ -17,14 +17,21 @@ import creator_sns as sns
     ("https://bsky.app/profile/Some.bsky.social/post/abc", "bluesky", "https://bsky.app/profile/some.bsky.social"),
     ("@some.bsky.social", "bluesky", "https://bsky.app/profile/some.bsky.social"),
     ("https://bsky.app/profile/did:plc:abc123", "bluesky", "https://bsky.app/profile/did:plc:abc123"),
+    ("https://www.pixiv.net/users/123?lang=ja#top", "link", "https://www.pixiv.net/users/123?lang=ja#top"),
+    ("example.com/作者", "link", "https://example.com/%E4%BD%9C%E8%80%85"),
+    ("example.com", "link", "https://example.com/"),
+    ("http://例え.jp:8080/a", "link", "http://xn--r8jz45g.jp:8080/a"),
+    ("https://x.com/home", "link", "https://x.com/home"),
+    ("https://x.com.example.com/a", "link", "https://x.com.example.com/a"),
+    ("https://example.com/a\"><b>'", "link", "https://example.com/a%22%3E%3Cb%3E%27"),
 ])
 def test_service_is_recognised(text, service, url):
     link = sns.parse(text)
     assert (link["service"], link["url"]) == (service, url)
 
 
-@pytest.mark.parametrize("text", ["", None, "someone", "https://example.com/a", "https://x.com/", "https://x.com/home", "https://x.com.example.com/a", "javascript:alert(1)",
-                                  "https://x.com@example.com/a", "https://bsky.app/search", "https://x.com/a\"><script>", "https://bsky.app/profile/a<b", "file:///c:/a", "http://[", "x.com"])
+@pytest.mark.parametrize("text", ["", None, "someone", "javascript:alert(1)", "javascript://x.com/%0aalert(1)", "data:text/html,a", "https://x.com@example.com/a", "a@example.com",
+                                  "https://bsky.app/profile/a<b", "file:///c:/a", "http://[", "https://localhost/a", "https://example.com:99999/", "https://a b.com/"])
 def test_other_text_is_refused(text):
     assert sns.parse(text) is None
 
@@ -39,7 +46,13 @@ def test_one_link_for_one_person(tmp_path):
     assert sns.load(path) == links and json.loads(path.read_text(encoding="utf-8"))["version"] == 1
     assert sns.register("旧名", "", links, groups) == {}
     with pytest.raises(ValueError):
-        sns.register("旧名", "https://example.com/", links, groups)
+        sns.register("旧名", "文字だけ", links, groups)
+
+
+def test_shown_name_tells_the_real_place():
+    assert sns.parse("https://www.example.com/")["handle"] == "example.com"
+    assert sns.parse("https://x.com.example.com/a")["handle"].startswith("x.com.example.com")
+    assert len(sns.parse("https://example.com/" + "a" * 200)["handle"]) == 48
 
 
 def test_newer_or_broken_file_is_kept(tmp_path):
