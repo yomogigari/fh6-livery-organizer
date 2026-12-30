@@ -950,7 +950,7 @@ class GuiLocalizationAuditTests(unittest.TestCase):
         )
         # 類似候補「中身が近い」の一致の割合は、利用者が選んだ値をヘルプに出す
         dynamic_content_threshold = re.compile(
-            r'^ペイントの中身は、図形の種類・位置・大きさ・色を丸めて比べ、一致が \{content_threshold_percent\}% 以上の物を候補にします。'
+            r'^ペイントの中身は、図形の種類・位置・大きさ・色を丸めて比べ、一致が \{content_threshold_percent\}% 以上のものを候補にします。'
         )
         missing_text = sorted({
             value for value in parser.texts
@@ -964,7 +964,7 @@ class GuiLocalizationAuditTests(unittest.TestCase):
         self.assertEqual(missing_attr, [], msg=f"英語化されないヘルプ属性があります: {missing_attr[:5]}")
         self.assertIn('現在仕様 \\/ 操作の流れに沿ったガイド', en_locale.REPORT_DYNAMIC_RULES_JS)
         self.assertIn('仮削除は現在の生成 HTML 専用の localStorage', en_locale.REPORT_DYNAMIC_RULES_JS)
-        self.assertIn(r'一致が (\d+)% 以上の物を候補にします。', en_locale.REPORT_DYNAMIC_RULES_JS)
+        self.assertIn(r'一致が (\d+)% 以上のものを候補にします。', en_locale.REPORT_DYNAMIC_RULES_JS)
 
         self.assertIn('表示と基本移動', source)
         self.assertIn('GameSave と安全性', source)

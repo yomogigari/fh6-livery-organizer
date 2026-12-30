@@ -20,7 +20,7 @@ TEXTS = {
         "loading": "ペイントの作成者を読み取っています…", "loaded": "作成者 {people} 人・登録済み {links} 人", "failed": "作成者を読み取れませんでした：{error}",
         "pick": "一覧から作成者を選んでください。", "input": "URL", "hint": "例：https://x.com/名前　https://bsky.app/profile/名前.bsky.social　（ほかのページの URL も登録できます）",
         "is": "{service} の {handle} として登録します。", "unknown": "URLとして読み取れません。https:// から始まるURLを貼り付けてください。", "now": "登録済み：{service} {handle}",
-        "save": "登録", "remove": "登録を消す", "open": "ブラウザーで開く", "close": "閉じる", "save_failed": "保存できませんでした：{error}",
+        "save": "登録", "remove": "登録を削除", "open": "ブラウザーで開く", "close": "閉じる", "save_failed": "保存できませんでした：{error}",
     },
     "en": {
         "title": "Creator pages", "search": "Search", "only": "Registered only", "creator": "Creator", "count": "Paints", "link": "Link",

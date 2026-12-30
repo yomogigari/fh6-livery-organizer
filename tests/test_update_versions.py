@@ -112,16 +112,16 @@ class UpdateVersionTests(unittest.TestCase):
         self.assertEqual(text.count('<span class="pill update-latest"'), 1)
         for needle in ('id="updateOnly"', 'id="bulkOlderVersions"', "function markVisibleOlderVersionsForDelete()",
                        'if (updateOnly && !card.dataset.updateRole) return false;', "updateOnly: updateOnlyMode,",
-                       'pushUndo({type:"bulk", items, label:`表示中の古い版${older.length}件→削除候補`});'):
+                       'pushUndo({type:"bulk", items, label:`表示中の古いバージョン${older.length}件→削除候補`});'):
             with self.subTest(needle=needle[:40]):
                 self.assertIn(needle, text)
 
     def test_english_texts(self):
         from locales import en
-        for text in ("更新版の組のみ", "更新版あり", "これが最新", "表示中の古い版→削除候補"):
+        for text in ("更新版の組のみ", "更新版あり", "これが最新", "表示中の古いバージョン→削除候補"):
             self.assertIn(text, en.REPORT_TEXT)
-        for text in ("同じ作成者が出し直したペイント（同じ題名か中身が近く、同じ車種）の組だけを表示",
-                     "表示中のカードのうち「更新版あり」（古い版）だけを削除候補にします。元に戻すで戻せます"):
+        for text in ("同じ作成者が再公開したペイント（同じタイトルか中身が近く、同じ車種）の組だけを表示",
+                     "表示中のカードのうち「更新版あり」（古いバージョン）だけを削除候補にします。元に戻すで戻せます"):
             self.assertIn(text, en.REPORT_ATTR)
         self.assertIn("更新版の組のみ \\((\\d+)組", en.REPORT_DYNAMIC_RULES_JS)
 

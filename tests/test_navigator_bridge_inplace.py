@@ -661,7 +661,7 @@ class InplaceFlowTests(unittest.TestCase):
         finished, _statuses = self.gui_worker(game, 21)
         self.assertEqual(game.sent, ["ESC", "RET"] + ["RIGHT"] * 10)
         text = finished[0][0]
-        self.assertIn(BRIDGE._("同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした"), text)
+        self.assertIn(BRIDGE._("同じタイトル・日付のペイントが並んでいて、今の位置を決められませんでした"), text)
         self.assertFalse(finished[0][1])
 
     def test_gui_worker_remembers_arrival_and_uses_known_start(self):
@@ -714,7 +714,7 @@ class InplaceSettingsTests(unittest.TestCase):
         for message in (
             "その場から移動する（マイデザインを開き直さない）",
             "（「移動後に位置を確認して補正する」がオフのときは使えません）",
-            "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確認できないときは止めます）。",
+            "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確認できないときは中止します）。",
             "FH6 の画面で今の位置を読んでいます…",
             "安全のため中止: 移動前にFH6として前面確認できなくなりました。",
             "マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確認がオンのときだけ）",

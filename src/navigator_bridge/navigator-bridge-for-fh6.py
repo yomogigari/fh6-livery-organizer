@@ -254,8 +254,8 @@ BRIDGE_EN = {
     "Organizer連携の解除はWindows専用です。": "Removing the Organizer integration works only on Windows.",
     "Organizer連携を登録しました。\nLivery Organizer for FH6 のHTMLで「FH6で選択デザインへ移動」を実行すると、このBridgeへ位置を渡せます。\n\nBridge本体を別フォルダへ移動・ファイル名変更した場合は、移動後の場所から再度「連携を登録」してください。": "The Organizer integration is registered.\nUse “Move to the selected design in FH6” in the Livery Organizer for FH6 HTML report to send the position to this Bridge.\n\nIf you move or rename Bridge, run “Register integration” again from the new location.",
     "Organizer連携を登録できませんでした。\n{0}": "Could not register the Organizer integration.\n{0}",
-    "登録する Python が GUI 用の pythonw.exe ではないため、連携を登録できません（Organizer から移動するたびにコンソールウィンドウが表示されます）。\nPython: {0}\npythonw.exe のある Python（python.org などから入れた本体）か、EXE から登録してください。": "The Python to register is not a windowed pythonw.exe, so the integration cannot be registered (a black console window would appear on every move from the Organizer).\nPython: {0}\nRegister from a Python that has pythonw.exe (a full installation, such as from python.org), or from the EXE.",
-    "この Bridge は一時の場所の Python で動いているため、連携を登録できません（この Python は Bridge を閉じると消えることがあり、Organizer からの移動が動かなくなります）。\nPython: {0}\n.venv など残る場所の Python か、EXE から登録してください。": "This Bridge is running on a Python in a temporary location, so the integration cannot be registered (this Python may be deleted when Bridge closes, and moves from the Organizer would stop working).\nPython: {0}\nRegister from a Python in a lasting location, such as a .venv, or from the EXE.",
+    "登録する Python が GUI 用の pythonw.exe ではないため、連携を登録できません（Organizer から移動するたびにコンソールウィンドウが表示されます）。\nPython: {0}\npythonw.exe のある Python（python.org などからインストールした本体）か、EXE から登録してください。": "The Python to register is not a windowed pythonw.exe, so the integration cannot be registered (a black console window would appear on every move from the Organizer).\nPython: {0}\nRegister from a Python that has pythonw.exe (a full installation, such as from python.org), or from the EXE.",
+    "この Bridge は一時的な場所の Python で動いているため、連携を登録できません（この Python は Bridge を閉じると消えることがあり、Organizer からの移動が動かなくなります）。\nPython: {0}\n.venv など残る場所の Python か、EXE から登録してください。": "This Bridge is running on a Python in a temporary location, so the integration cannot be registered (this Python may be deleted when Bridge closes, and moves from the Organizer would stop working).\nPython: {0}\nRegister from a Python in a lasting location, such as a .venv, or from the EXE.",
     "Organizer連携を解除できませんでした。\n{0}": "Could not remove the Organizer integration.\n{0}",
     "RET後の待ち時間": "Wait after RET",
     "RET後の待ち時間は 0～5000 ms の範囲で指定してください。": "Enter a wait after RET between 0 and 5000 ms.",
@@ -266,7 +266,7 @@ BRIDGE_EN = {
     "{0} {1}/{2}（全体 {3}/{4}）": "{0} {1}/{2} (total {3}/{4})",
     "{0} が許容範囲外です。": "{0} is out of range.",
     "◀ 1/{0}：最終列への循環後 {1:.0f}ms 追加待機": "◀ 1/{0}: extra {1:.0f} ms wait after wrapping to the last column",
-    "「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットオン時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がオンのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確認できないときは、キーを1つも送らずに止めます。\n画面の確認がオンのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、題名・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}": "“Move in FH6” sends keys to FH6 using the selected method. With “Send without bringing FH6 to the front” (default), FH6 keeps working even behind other windows (keys cannot be sent while FH6 is minimized). With “Bring FH6 to the front and send”, FH6 is brought to the front first. Normal moves use only Left, Right and Down; when reset is on, a fixed ESC → RET is sent once before moving.\nWhen “Move from the current position” is on, Bridge reads the current position on the screen before moving and sends only the difference. It sends Up once only to move from the lower row to the upper row. If Bridge cannot confirm that the FH6 screen is My Designs, it stops without sending any key.\nWhen the screen checks are on, Bridge captures only the leftmost column of the FH6 window (around the selection frame) and reads the title and date (this works even when FH6 is behind other windows; nothing is sent anywhere).\nIf the screen cannot be captured or read, Bridge only sends keys at the set intervals, and the cursor may end up in a different slot.\nShared settings are saved automatically: {0}",
+    "「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットオン時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がオンのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確認できないときは、キーを1つも送らずに中止します。\n画面の確認がオンのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、タイトル・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}": "“Move in FH6” sends keys to FH6 using the selected method. With “Send without bringing FH6 to the front” (default), FH6 keeps working even behind other windows (keys cannot be sent while FH6 is minimized). With “Bring FH6 to the front and send”, FH6 is brought to the front first. Normal moves use only Left, Right and Down; when reset is on, a fixed ESC → RET is sent once before moving.\nWhen “Move from the current position” is on, Bridge reads the current position on the screen before moving and sends only the difference. It sends Up once only to move from the lower row to the upper row. If Bridge cannot confirm that the FH6 screen is My Designs, it stops without sending any key.\nWhen the screen checks are on, Bridge captures only the leftmost column of the FH6 window (around the selection frame) and reads the title and date (this works even when FH6 is behind other windows; nothing is sent anywhere).\nIf the screen cannot be captured or read, Bridge only sends keys at the set intervals, and the cursor may end up in a different slot.\nShared settings are saved automatically: {0}",
     "お知らせ": "Information",
     "このユーティリティはWindows専用です。": "This utility works only on Windows.",
     "なし": "none",
@@ -362,27 +362,27 @@ BRIDGE_EN = {
     "通常移動は左・右・下だけです（「その場から移動する」がオンで、画面で下の段にいると読めたときだけ上キーも送ります）。画面の確認がオフのとき、または画面を読み取れないときは、指定間隔でキー入力を送るだけなので、PC/FH6の負荷で位置がずれる場合があります。": "Normal moves use only Left, Right and Down (Up is also sent only when “Move from the current position” is on and the screen shows the selection on the lower row). When the screen checks are off, or the screen cannot be read, Bridge only sends keys at set intervals, so PC or FH6 load may shift the result.",
     "その場から移動する（マイデザインを開き直さない）": "Move from the current position (do not reopen My Designs)",
     "（「移動後に位置を確認して補正する」がオフのときは使えません）": "(Not available while “confirm and fix the position after moving” is off)",
-    "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確認できないときは止めます）。": "Move from the current position: Bridge reads the current position on the FH6 screen before moving and sends only the difference (the plan above is used only when the position cannot be narrowed down; Bridge stops if it cannot confirm My Designs).",
+    "その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確認できないときは中止します）。": "Move from the current position: Bridge reads the current position on the FH6 screen before moving and sends only the difference (the plan above is used only when the position cannot be narrowed down; Bridge stops if it cannot confirm My Designs).",
     "マイデザインを開き直さず、FH6 の画面で読んだ今の位置から移動する（位置の確認がオンのときだけ）": "Move from the current position read on the FH6 screen without reopening My Designs (only while the position check is on)",
     "いつも #001U から移動する": "Always move from #001U",
     "FH6 の画面で今の位置を読んでいます…": "Reading the current position on the FH6 screen…",
     "安全のため中止: 移動前にFH6として前面確認できなくなりました。": "Stopped for safety: FH6 could no longer be confirmed as the foreground window before moving.",
     "その場からの移動はオフになっています": "Moving from the current position is off",
-    "同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした": "Designs with the same title and date are next to each other, so the current position could not be determined",
-    "選択枠の題名・日付を読み取れませんでした": "the title and date in the selection frame could not be read",
+    "同じタイトル・日付のペイントが並んでいて、今の位置を決められませんでした": "Designs with the same title and date are next to each other, so the current position could not be determined",
+    "選択枠のタイトル・日付を読み取れませんでした": "the title and date in the selection frame could not be read",
     "画面で読み取った内容: {0}": "Text read on the screen: {0}",
     "（なし）": "(none)",
     "FH6 が移動キーに反応しませんでした": "FH6 did not respond to the movement key",
-    "FH6 が移動キーに反応しなかったため、止めました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」をオンにすると、Bridge が自動で開き直します）。": "Stopped because FH6 did not respond to the movement key.\nReopen My Designs in FH6 and try again (turn on “Return to #001U” and Bridge will reopen it for you).",
-    "今の位置から移動先への道を組めませんでした": "No route could be planned from the current position to the target",
+    "FH6 が移動キーに反応しなかったため、中止しました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」をオンにすると、Bridge が自動で開き直します）。": "Stopped because FH6 did not respond to the movement key.\nReopen My Designs in FH6 and try again (turn on “Return to #001U” and Bridge will reopen it for you).",
+    "現在の位置から移動先への経路を作成できませんでした": "No route could be planned from the current position to the target",
     " / その場から移動（#{0} から）": " / Moved from the current position (from #{0})",
     " / その場から移動（#{0} から。前の移動で着いた位置）": " / Moved from the current position (from #{0}, where the previous move arrived)",
     "FH6 の画面でマイデザインの選択枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開き、どれか 1 つを選んだ状態で、もう一度実行してください。": "No key was sent because the My Designs selection frame could not be found on the FH6 screen.\nOpen My Designs in FH6, select any design, and try again.",
     "保存データの場所が分からないか読めないため、FH6 の画面がマイデザインだと確認できず、キーは送信していません（Organizer でレポートを一度作ると設定されます）。": "No key was sent because the save data folder is unknown or unreadable, so Bridge could not confirm that the FH6 screen is My Designs (it is set once you create a report in Organizer).",
-    "選択枠の題名・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確認できなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。": "No key was sent because the title and date in the selection frame did not match any design in the save data (or could not be read), so Bridge could not confirm that the FH6 screen is My Designs.\nOpen My Designs in FH6 and try again.",
+    "選択枠のタイトル・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確認できなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。": "No key was sent because the title and date in the selection frame did not match any design in the save data (or could not be read), so Bridge could not confirm that the FH6 screen is My Designs.\nOpen My Designs in FH6 and try again.",
     " / 開き直して #001U から移動（その場から移動しなかった理由: {0}）": " / Reopened and moved from #001U (not moved from the current position: {0})",
     " / #001U から移動（その場から移動しなかった理由: {0}）": " / Moved from #001U (not moved from the current position: {0})",
-    "移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n送り直しでは直せない位置（{2} 列より遠い、または段を読み取れない）のため、止めました。FH6 の画面で位置を確認してください。": "The position after the move does not match the target design.\nPosition read from the screen: {0}\nTarget: {1}\nIt cannot be fixed by resending keys (more than {2} columns away, or the row could not be read), so Bridge stopped. Check the position on the FH6 screen.",
+    "移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n送り直しでは直せない位置（{2} 列より遠い、または段を読み取れない）のため、中止しました。FH6 の画面で位置を確認してください。": "The position after the move does not match the target design.\nPosition read from the screen: {0}\nTarget: {1}\nIt cannot be fixed by resending keys (more than {2} columns away, or the row could not be read), so Bridge stopped. Check the position on the FH6 screen.",
     "連携を登録": "Register integration",
     "連携登録先: Windows専用": "Registered to: Windows only",
     "連携登録先: {0}": "Registered to: {0}",
@@ -394,11 +394,11 @@ BRIDGE_EN = {
     "言語の設定": "Language",
     "言語の設定を保存しました。移動が終わってから、画面の言語を切り替えます。": "The language setting was saved. The screen will switch languages when the move finishes.",
     "言語の設定を共有設定へ保存できませんでした: {0}": "Could not save the language to the shared settings: {0}",
-    "マイデザインを開き直した後、FH6 の画面を見て、選択枠が出るまで待つ": "After reopening My Designs, watch the FH6 screen and wait until the selection frame appears",
+    "マイデザインを開き直した後、FH6 の画面を見て、選択枠が表示されるまで待つ": "After reopening My Designs, watch the FH6 screen and wait until the selection frame appears",
     "画面を見ずに、RET後の待ち時間だけ待つ": "Do not watch the screen; only wait for the wait after RET",
     "移動の後、FH6 の画面で位置を確認し、違っていたら送り直す": "After moving, check the position on the FH6 screen and resend keys if it is wrong",
     "移動の後の確認をしない": "Do not check the position after moving",
-    "画面の確認: RET後は選択枠が出るまで待つ": "Screen check: after RET, wait for the selection frame",
+    "画面の確認: RET後は選択枠が表示されるまで待つ": "Screen check: after RET, wait for the selection frame",
     "画面の確認: 移動後に位置を確認して補正する（2回まで）": "Screen check: confirm and fix the position after moving (up to 2 times)",
     "Organizer のレポートの件数（{0}件）と、保存データの件数（{1}件）が合っていません。レポートを作り直してください。": "The number of designs in the Organizer report ({0}) does not match the save data ({1}). Create the report again.",
     "位置の確認はオフになっています": "the check is turned off",
@@ -406,8 +406,8 @@ BRIDGE_EN = {
     "保存データの場所が分からないか、読めませんでした（Organizer でレポートを一度作ると設定されます）": "the save data folder is not set or could not be read (it is set once you create a report in the Organizer)",
     "移動先のペイントが保存データの中に見つかりませんでした": "the target design was not found in the save data",
     "選択枠の文字を読み取れませんでした": "the text in the selection frame could not be read",
-    "移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n{2}回送り直しましたが合わないため、止めました。FH6 の画面で位置を確認してください。": "The position after the move does not match the target design.\nPosition read from the screen: {0}\nTarget: {1}\nKeys were resent {2} time(s) but it still does not match, so Bridge stopped. Check the position on the FH6 screen.",
-    "移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n左・右・下の送り直しでは直せない位置（下段から上段、または {2} 列より遠い）のため、止めました。FH6 の画面で位置を確認してください。": "The position after the move does not match the target design.\nPosition read from the screen: {0}\nTarget: {1}\nIt cannot be fixed by resending Left, Right or Down (lower row to upper row, or more than {2} columns away), so Bridge stopped. Check the position on the FH6 screen.",
+    "移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n{2}回送り直しましたが合わないため、中止しました。FH6 の画面で位置を確認してください。": "The position after the move does not match the target design.\nPosition read from the screen: {0}\nTarget: {1}\nKeys were resent {2} time(s) but it still does not match, so Bridge stopped. Check the position on the FH6 screen.",
+    "移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n左・右・下の送り直しでは直せない位置（下段から上段、または {2} 列より遠い）のため、中止しました。FH6 の画面で位置を確認してください。": "The position after the move does not match the target design.\nPosition read from the screen: {0}\nTarget: {1}\nIt cannot be fixed by resending Left, Right or Down (lower row to upper row, or more than {2} columns away), so Bridge stopped. Check the position on the FH6 screen.",
     " / 画面で位置を確認しました": " / position confirmed on screen",
     " / 画面で位置を確認し、{0}回送り直して合わせました": " / position confirmed on screen after resending keys {0} time(s)",
     " / 画面での確認はしていません（{0}）": " / not checked on screen ({0})",
@@ -423,13 +423,13 @@ BRIDGE_EN = {
     "マイバイナルグループの画面（#1 の選択枠）を {0:.0f} 秒待っても確認できなかったため、移動キーは送信していません。\nFH6 の画面を確認してから、もう一度実行してください。": "The My Vinyl Groups screen (the selection frame on #1) did not appear within {0:.0f} seconds, so no movement keys were sent.\nCheck the FH6 screen and try again.",
     "マイデザインの全件確認": "Check all My Designs",
     "閉じる": "Close",
-    "FH6 のマイデザインを #1 から最後まで見て回ります。終わるまで FH6 を操作しないでください。": "Going through My Designs in FH6 from #1 to the end. Do not use FH6 until it finishes.",
+    "FH6 のマイデザインを #1 から最後まで順に確認します。終わるまで FH6 を操作しないでください。": "Going through My Designs in FH6 from #1 to the end. Do not use FH6 until it finishes.",
     "{0} / {1} 件（残り約 {2} 分 {3} 秒）。終わるまで FH6 を操作しないでください。": "{0} / {1} (about {2} min {3} s left). Do not use FH6 until it finishes.",
     "中止しました。もう一度始めると、#1 からやり直します。": "Cancelled. Starting again begins from #1.",
     "全件確認が終わりました。": "The full check is finished.",
     "全件確認が途中で止まりました。": "The full check stopped partway.",
     "FH6 が前面にならないため、キーは送信していません。": "FH6 did not come to the front, so no keys were sent.",
-    "FH6 が前面でなくなったため、止めました。": "Stopped because FH6 is no longer in front.",
+    "FH6 が前面でなくなったため、中止しました。": "Stopped because FH6 is no longer in front.",
     "FH6 の画面でマイデザインの選択枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。": "The selection frame was not found on the My Designs screen, so no keys were sent.\nOpen My Designs in FH6 and try again.",
     "#{0} の辺りで、FH6 の画面のペイントを読み取れませんでした。": "Could not read the paints on the FH6 screen around #{0}.",
     "#{0} の辺りで、右キーを送っても FH6 の画面が進みませんでした。": "The FH6 screen did not move when the right key was sent around #{0}.",
@@ -438,8 +438,8 @@ BRIDGE_EN = {
     "並び：保存データと同じでした。": "Order: same as the save data.",
     "並びがずれた所：{0}": "Order shifts at: {0}",
     "画面で見つからなかったペイント（{0} 件）：{1}": "Paints not found on the screen ({0}): {1}",
-    "題名・日付を読み取れなかったペイント（{0} 件）：{1}": "Paints whose title or date could not be read ({0}): {1}",
-    "名前が変わった作成者（{0} 組）。Organizer の「作成者のまとめ」の候補に出ます：": "Creators whose name changed ({0}). They appear as candidates in Creator Links in Organizer:",
+    "タイトル・日付を読み取れなかったペイント（{0} 件）：{1}": "Paints whose title or date could not be read ({0}): {1}",
+    "名前が変わった作成者（{0} 組）。Organizer の「作成者のまとめ」の候補に表示されます：": "Creators whose name changed ({0}). They appear as candidates in Creator Links in Organizer:",
     "名前が変わった作成者は見つかりませんでした。": "No creators with a changed name were found.",
 }
 # 今の画面の色（apply_gui_theme が設定）。ダイアログのタイトルバーに使います。
@@ -1597,11 +1597,11 @@ def ensure_protocol_handler_is_lasting() -> None:
         raise ConsolePythonError(
             _("登録する Python が GUI 用の pythonw.exe ではないため、連携を登録できません（Organizer から移動するたびにコンソールウィンドウが表示されます）。\n"
               "Python: {0}\n"
-              "pythonw.exe のある Python（python.org などから入れた本体）か、EXE から登録してください。").format(python_exe)
+              "pythonw.exe のある Python（python.org などからインストールした本体）か、EXE から登録してください。").format(python_exe)
         )
     if temporary_python_location(python_exe):
         raise TemporaryPythonError(
-            _("この Bridge は一時の場所の Python で動いているため、連携を登録できません（この Python は Bridge を閉じると消えることがあり、Organizer からの移動が動かなくなります）。\n"
+            _("この Bridge は一時的な場所の Python で動いているため、連携を登録できません（この Python は Bridge を閉じると消えることがあり、Organizer からの移動が動かなくなります）。\n"
               "Python: {0}\n"
               ".venv など残る場所の Python か、EXE から登録してください。").format(python_exe)
         )
@@ -3852,13 +3852,13 @@ class ScreenAssist:
             readable = text is not None and any(normalize_match_text(line) for line in text.lines)
             if expected >= 0 and (not readable or has_date_like_line(text.lines)):
                 return InplaceStart("fallback", expected=expected, unread=True, read=read_note(text),
-                                    reason=_("選択枠の題名・日付を読み取れませんでした"))
+                                    reason=_("選択枠のタイトル・日付を読み取れませんでした"))
             return InplaceStart("stop", expected=expected, reason=inplace_unknown_message(read_note(text)))
         # ここからは、マイデザインの画面だと確かに分かっている
         if expected < 0:
             return InplaceStart("fallback", reason=_("移動先のペイントが保存データの中に見つかりませんでした"))
         if location.status == "ambiguous":
-            return InplaceStart("fallback", expected=expected, reason=_("同じ題名・日付のペイントが並んでいて、今の位置を決められませんでした"))
+            return InplaceStart("fallback", expected=expected, reason=_("同じタイトル・日付のペイントが並んでいて、今の位置を決められませんでした"))
         return InplaceStart("found", current=location.index, expected=expected)
 
     def first_key_watcher(self, press, sleep):
@@ -3976,13 +3976,13 @@ class ScreenAssist:
                 outcome.status = "mismatch"
                 actual = describe_entry(entries, location.index) if location.status == "elsewhere" else "—"
                 if moves:
-                    outcome.message = _("移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n{2}回送り直しましたが合わないため、止めました。FH6 の画面で位置を確認してください。").format(
+                    outcome.message = _("移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n{2}回送り直しましたが合わないため、中止しました。FH6 の画面で位置を確認してください。").format(
                         actual, describe_entry(entries, expected), outcome.corrections)
                 elif self.inplace:
-                    outcome.message = _("移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n送り直しでは直せない位置（{2} 列より遠い、または段を読み取れない）のため、止めました。FH6 の画面で位置を確認してください。").format(
+                    outcome.message = _("移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n送り直しでは直せない位置（{2} 列より遠い、または段を読み取れない）のため、中止しました。FH6 の画面で位置を確認してください。").format(
                         actual, describe_entry(entries, expected), VERIFY_MAX_CORRECTION_COLUMNS)
                 else:
-                    outcome.message = _("移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n左・右・下の送り直しでは直せない位置（下段から上段、または {2} 列より遠い）のため、止めました。FH6 の画面で位置を確認してください。").format(
+                    outcome.message = _("移動した位置が、移動先のペイントと合っていません。\n画面で読み取った位置: {0}\n移動先: {1}\n左・右・下の送り直しでは直せない位置（下段から上段、または {2} 列より遠い）のため、中止しました。FH6 の画面で位置を確認してください。").format(
                         actual, describe_entry(entries, expected), VERIFY_MAX_CORRECTION_COLUMNS)
                 note = self.count_note(entries)
                 if note:
@@ -4268,11 +4268,11 @@ def check_report(result: CheckResult, seconds: float) -> str:
         if missing:
             lines.append(_("画面で見つからなかったペイント（{0} 件）：{1}").format(len(missing), check_number_list(missing)))
     if unread:
-        lines.append(_("題名・日付を読み取れなかったペイント（{0} 件）：{1}").format(len(unread), check_number_list(unread)))
+        lines.append(_("タイトル・日付を読み取れなかったペイント（{0} 件）：{1}").format(len(unread), check_number_list(unread)))
     renamed = result.renamed_creators
     lines.append("")
     if renamed:
-        lines.append(_("名前が変わった作成者（{0} 組）。Organizer の「作成者のまとめ」の候補に出ます：").format(len(renamed)))
+        lines.append(_("名前が変わった作成者（{0} 組）。Organizer の「作成者のまとめ」の候補に表示されます：").format(len(renamed)))
         lines += [f"  {header} → {screen}" for header, screen in renamed]
     else:
         lines.append(_("名前が変わった作成者は見つかりませんでした。"))
@@ -4315,7 +4315,7 @@ def read_note(text: TileText | None) -> str:
 def inplace_unknown_message(read: str = "") -> str:
     """選択枠の文字から、マイデザインの画面だと確認できなかったときの知らせ。"""
     shown = _("画面で読み取った内容: {0}").format(read or _("（なし）"))
-    return shown + "\n\n" + _("選択枠の題名・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確認できなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。")
+    return shown + "\n\n" + _("選択枠のタイトル・日付が、保存データのマイデザインのどれとも合わず（または読み取れず）、FH6 の画面がマイデザインだと確認できなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。")
 
 
 def decide_inplace_route(assist: "ScreenAssist", sleep,
@@ -4333,13 +4333,13 @@ def decide_inplace_route(assist: "ScreenAssist", sleep,
     moves = route_moves(start.current, start.expected, len(assist.entries), allow_up=True)
     if moves is None:
         return InplaceStart("fallback", start.current, start.expected,
-                            _("今の位置から移動先への道を組めませんでした")), None
+                            _("現在の位置から移動先への経路を作成できませんでした")), None
     return start, moves
 
 
 def keys_ignored_message() -> str:
     """FH6 がキーに反応せず、開き直す設定もオフのときの知らせ。"""
-    return _("FH6 が移動キーに反応しなかったため、止めました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」をオンにすると、Bridge が自動で開き直します）。")
+    return _("FH6 が移動キーに反応しなかったため、中止しました。\nFH6 でマイデザインを開き直してから、もう一度実行してください（「#001Uへ戻す」をオンにすると、Bridge が自動で開き直します）。")
 
 
 def route_note(start: "InplaceStart | None", reset_origin: bool) -> str:
@@ -4698,7 +4698,7 @@ class NavigatorApp:
         screen_group.grid(row=7, column=0, columnspan=4, sticky="w", pady=(6, 0))
         ttk.Checkbutton(
             screen_group,
-            text=_("画面の確認: RET後は選択枠が出るまで待つ"),
+            text=_("画面の確認: RET後は選択枠が表示されるまで待つ"),
             variable=self.screen_wait_var,
         ).pack(side="left")
         ttk.Checkbutton(
@@ -4738,7 +4738,7 @@ class NavigatorApp:
         self._follow_width(ttk.Label(
             settings,
             text=(
-                _("「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットオン時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がオンのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確認できないときは、キーを1つも送らずに止めます。\n画面の確認がオンのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、題名・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}").format(shared_move_settings_path())
+                _("「FH6へ移動」は、選んだ送り方でFH6へキーを送ります。「前面に表示せずに送る」（既定）では、FH6がほかのウィンドウの後ろにあっても動作します（FH6を最小化しているときは送れません）。「前面に表示して送る」では、FH6を前面化してから送ります。通常移動は左・右・下のみ、リセットオン時だけ固定の ESC → RET を移動前に1回実行します。\n「その場から移動する」がオンのときは、移動の前に今の位置を画面で読み、差の分だけ送ります。下の段から上の段へ移るときだけ上キーを1回送ります。FH6の画面がマイデザインだと確認できないときは、キーを1つも送らずに中止します。\n画面の確認がオンのときは、FH6のウィンドウの左端の列（選択枠の付近）だけをキャプチャし、タイトル・日付を読み取ります（FH6がほかのウィンドウの後ろにあってもキャプチャできます。外部へは送りません）。\n画面をキャプチャできない・読み取れないときは、設定された間隔でキー入力を送るだけになり、位置がずれることがあります。\n共通設定は自動保存されます: {0}").format(shared_move_settings_path())
             ),
             style="Muted.TLabel",
             wraplength=650,
@@ -5128,7 +5128,7 @@ class NavigatorApp:
             _("移動先: #{0} / #{1:03d}{2}\n最終位置: #{3} / {4}\n送信キー数: {5}回 / 推定入力時間: 約 {6:.2f} 秒{7}{8}").format(plan.target.slot, plan.target.column, plan.target.row, plan.last_slot, format_last_position(plan.last_slot), plan.total_presses + reset_keys, estimated_ms / 1000, wrap_note, reset_note)
         )
         if bool(self.inplace_move_var.get()) and bool(self.verify_position_var.get()):
-            self.plan_var.set(self.plan_var.get() + "\n" + _("その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確認できないときは止めます）。"))
+            self.plan_var.set(self.plan_var.get() + "\n" + _("その場から移動: 移動の前に FH6 の画面で今の位置を読み、差の分だけ送ります（位置だけ決めきれないときは上の計画。マイデザインだと確認できないときは中止します）。"))
         prefix = "ESC → RET　" if reset_origin else ""
         self.operation_var.set(_("操作: {0}{1}{2}").format(prefix, direction, vertical))
 
@@ -5504,7 +5504,7 @@ class NavigatorApp:
         set_app_icon(win)
         frame = ttk.Frame(win, padding=14)
         frame.pack(fill="both", expand=True)
-        self._check_status = tk.StringVar(value=_("FH6 のマイデザインを #1 から最後まで見て回ります。終わるまで FH6 を操作しないでください。"))
+        self._check_status = tk.StringVar(value=_("FH6 のマイデザインを #1 から最後まで順に確認します。終わるまで FH6 を操作しないでください。"))
         ttk.Label(frame, textvariable=self._check_status, wraplength=560, justify="left").pack(anchor="w")
         self._check_bar = ttk.Progressbar(frame, length=560, maximum=100)
         self._check_bar.pack(fill="x", pady=10)
@@ -5632,7 +5632,7 @@ class NavigatorApp:
             return stopped() if self._should_abort() else stopped(
                 _("FH6 の画面でマイデザインの選択枠を見つけられなかったため、キーは送信していません。\nFH6 でマイデザインの画面を開いてから、もう一度実行してください。"))
         for key, wait in (("ESC", settings["reset_esc_delay_ms"] / 1000.0), ("RET", 0.0)):
-            problem = fh6_send_problem(hwnd, send_mode, _("FH6 が前面でなくなったため、止めました。"))
+            problem = fh6_send_problem(hwnd, send_mode, _("FH6 が前面でなくなったため、中止しました。"))
             if problem:
                 return stopped(problem)
             send_origin_reset_step(key, hwnd, send_mode)
@@ -6011,7 +6011,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--reset-esc-delay-ms", type=float, default=shared["reset_esc_delay_ms"], help=_("初期位置リセットのESC後待ち時間ms（default: {0:g}）").format(shared['reset_esc_delay_ms']))
     p.add_argument("--reset-ret-delay-ms", type=float, default=shared["reset_ret_delay_ms"], help=_("初期位置リセットのRET後待ち時間ms（default: {0:g}）").format(shared['reset_ret_delay_ms']))
     screen_group = p.add_mutually_exclusive_group()
-    screen_group.add_argument("--screen-wait", dest="screen_wait", action="store_true", help=_("マイデザインを開き直した後、FH6 の画面を見て、選択枠が出るまで待つ"))
+    screen_group.add_argument("--screen-wait", dest="screen_wait", action="store_true", help=_("マイデザインを開き直した後、FH6 の画面を見て、選択枠が表示されるまで待つ"))
     screen_group.add_argument("--no-screen-wait", dest="screen_wait", action="store_false", help=_("画面を見ずに、RET後の待ち時間だけ待つ"))
     verify_group = p.add_mutually_exclusive_group()
     verify_group.add_argument("--verify-position", dest="verify_position", action="store_true", help=_("移動の後、FH6 の画面で位置を確認し、違っていたら送り直す"))

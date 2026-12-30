@@ -6280,19 +6280,19 @@ def write_report(
             update_info = update_by_key.get(record_key) or {}
             update_role = str(update_info.get("role") or "")
             if update_role == "older":
-                update_title = "同じ作成者の新しい版があります（" + str(update_info.get("latest_acquired") or "—") + "に取得）"
+                update_title = "同じ作成者の新しいバージョンがあります（" + str(update_info.get("latest_acquired") or "—") + "に取得）"
                 update_badge_html = (
                     f'<span class="pill update-older" title="{html.escape(update_title)}">更新版あり</span>'
                 )
             elif update_role == "latest":
-                update_title = "同じ作成者の古い版が " + str(update_info.get("older_count", 0)) + " 件あります"
+                update_title = "同じ作成者の古いバージョンが " + str(update_info.get("older_count", 0)) + " 件あります"
                 update_badge_html = (
                     f'<span class="pill update-latest" title="{html.escape(update_title)}">これが最新</span>'
                 )
             else:
                 update_badge_html = ""
             applied_badge_html = (
-                '<span class="pill applied-badge" title="このペイントは、今の車に貼ってあります（レポートを作った時点）">車に使用中</span>'
+                '<span class="pill applied-badge" title="このペイントは、現在、車に貼っています（レポートを作成した時点）">車に使用中</span>'
                 if r.applied_state == "applied" else ""
             )
             preview_uri = preview_launch_uris.get(record_key, "")
@@ -13683,20 +13683,20 @@ body.compact .card .topline .icon-trash {{
           <button id="similarOnly" type="button" title="類似候補を理由に関係なく表示">類似候補のみ</button>
           <button id="similarImageOnly" type="button" title="サムネイル完全一致の類似候補だけを表示">画像一致のみ</button>
           <button id="similarContentOnly" type="button" title="ペイントの中身が近い類似候補だけを表示">中身が近いのみ</button>
-          <button id="similarPhashOnly" type="button" title="縮小画像が近い類似候補だけを表示">画像が近いのみ</button>
+          <button id="similarPhashOnly" type="button" title="サムネイルが近い類似候補だけを表示">画像が近いのみ</button>
           <button id="exactDuplicateOnly" type="button" title="現在のFH6に同一内容で複数スロット存在する再ダウンロード重複だけを表示">再DL重複のみ</button>
-          <button id="updateOnly" type="button" title="同じ作成者が出し直したペイント（同じ題名か中身が近く、同じ車種）の組だけを表示">更新版の組のみ</button>
-          <button id="appliedOnly" type="button" title="今の車に貼ってあるペイントだけを表示">車に使用中のみ</button>
-          <button id="unappliedOnly" type="button" title="今の車に貼っていないペイントだけを表示">車に未使用のみ</button>
+          <button id="updateOnly" type="button" title="同じ作成者が再公開したペイント（同じタイトルか中身が近く、同じ車種）の組だけを表示">更新版の組のみ</button>
+          <button id="appliedOnly" type="button" title="現在、車に貼っているペイントだけを表示">車に使用中のみ</button>
+          <button id="unappliedOnly" type="button" title="現在、車に貼っていないペイントだけを表示">車に未使用のみ</button>
           <button id="auctionOnly" type="button" title="購入したペイントだけを表示">購入のみ</button>
-          <button id="ownOnly" type="button" title="マイデザインのペイント（購入した物を除く）だけを表示">マイデザインのみ</button>
+          <button id="ownOnly" type="button" title="マイデザインのペイント（購入したものを除く）だけを表示">マイデザインのみ</button>
           <button id="favoriteOnly" type="button">お気に入りのみ</button>
           <button id="reviewOnly" type="button">後で確認のみ</button>
         </div>
 
         <div class="image-near-card">
           <label for="imageNearLevel">画像が近い候補</label>
-          <select id="imageNearLevel" title="縮小画像の知覚ハッシュで、同じ車種の近いペイントを類似候補に足します（既定は使わない）">
+          <select id="imageNearLevel" title="サムネイルの知覚ハッシュで、同じ車種の近いペイントを類似候補に追加します（既定は使わない）">
             <option value="off">使わない</option>
             <option value="strict">とても近い</option>
             <option value="normal">近い</option>
@@ -13732,8 +13732,8 @@ body.compact .card .topline .icon-trash {{
             <button id="bulkKeep" type="button">選択→残す</button>
             <button id="bulkDelete" type="button">選択→削除候補</button>
             <button id="bulkUndecided" type="button">選択→未決定</button>
-            <button id="bulkOlderVersions" type="button" title="表示中のカードのうち「更新版あり」（古い版）だけを削除候補にします。元に戻すで戻せます">表示中の古い版→削除候補</button>
-            <button id="bulkKeepCopies" type="button" title="選択中のペイントを保存データの外へコピーします。FH6 で消した後も、Livery Viewer for FH6 で見られます">選択→控えを残す</button>
+            <button id="bulkOlderVersions" type="button" title="表示中のカードのうち「更新版あり」（古いバージョン）だけを削除候補にします。元に戻すで戻せます">表示中の古いバージョン→削除候補</button>
+            <button id="bulkKeepCopies" type="button" title="選択中のペイントを保存データの外へコピーします。FH6 で削除した後も、Livery Viewer for FH6 で表示できます">選択→コピーを保存</button>
           </div>
         </section>
 
@@ -14093,7 +14093,7 @@ body.compact .card .topline .icon-trash {{
       <p><b class="fh6-foot-label">FH6で選択デザインへ移動</b>カードの実スロット番号 <b>#603</b> または FH6 位置 <b>#302U</b> をクリックすると、そのデザインを Organizer 全体の FH6 移動対象に設定します。メーカー順・車名順・作成者順などの他の並び順や、類似ペイント比較・再 DL 重複整理画面からも同じ対象を選択できます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定を行いません。目的の位置へ移動した後、利用者が FH6 で「デザインを読み込み」を実行すると、現在運転しているマシンへそのペイントを適用できます。FH6 で不要なペイントを削除した場合は「FH6で削除済み（仮）」へ反映すると、残りの実スロット番号と FH6 位置を再計算して次の整理へ進めます。</p>
       <p><b class="fh6-foot-label">#001Uへ戻す</b>このオプションをオンにした場合だけ、移動前に <b>ESC → RET</b> を各 1 回、固定順序で送って「マイデザイン」を開き直します。標準待ち時間は <b>ESC 後 500 ms / RET 後 1000 ms</b> です。任意のキーコード・キー名・キー順序は指定できず、文字キー、ファンクションキーなどは送信しません。上キーは、Bridge の「その場から移動する」が入で、FH6 の画面の選択枠が下段にあると読めたときだけ、上段へ移るために送ります。</p>
       <p><b class="fh6-foot-label">プレビュー</b>FH6本体パスを確認できたレポートでは、各カードからLivery Viewer for FH6でペイントを3D表示できます。表示はゲーム内の見た目と完全には一致しません。初回だけ、Livery Viewer for FH6の設定画面で「Organizer連携を登録」を実行してください。GameSaveやFH6本体へ書き込みません。</p>
-      <p><b class="fh6-foot-label">Bridge連携</b>Navigator Bridge はシングルインスタンスで動作し、Organizer から Bridge モードで起動した場合は GUI を表示しません。初回だけ Navigator Bridge 側で「連携を登録」を実行し、ブラウザが外部アプリを開く確認を表示した場合は許可してください。Bridge 本体を別フォルダへ移動した場合やファイル名を変更した場合は、移動後の場所から再登録します。Bridge はゲーム内部のペイント位置・カーソル位置を読み取りません。Bridge の画面で「画面の確認」をオンにしている間は、FH6 のウィンドウの左端の列（選択枠の付近）だけをキャプチャして題名・日付を読み、移動した位置を確認して、違っていれば左・右・下を送り直します。Bridge の画面で「その場から移動する」（初期値はオフ）をオンにすると、マイデザインを開き直さず、画面で読んだ今の位置から差の分だけ送ります（下段から上段へ移るときだけ上キーを 1 回。マイデザインの画面だと確認できないときは、キーを送らずに止めます）。画面をキャプチャできない・読めないときは、設定した間隔で固定キー入力を送信するだけになり、PC や FH6 の処理負荷で入力が取りこぼされると指定位置からずれる場合があります。その場合はキー間隔や各待ち時間を長くしてください。</p>
+      <p><b class="fh6-foot-label">Bridge連携</b>Navigator Bridge はシングルインスタンスで動作し、Organizer から Bridge モードで起動した場合は GUI を表示しません。初回だけ Navigator Bridge 側で「連携を登録」を実行し、ブラウザが外部アプリを開く確認を表示した場合は許可してください。Bridge 本体を別フォルダへ移動した場合やファイル名を変更した場合は、移動後の場所から再登録します。Bridge はゲーム内部のペイント位置・カーソル位置を読み取りません。Bridge の画面で「画面の確認」をオンにしている間は、FH6 のウィンドウの左端の列（選択枠の付近）だけをキャプチャしてタイトル・日付を読み、移動した位置を確認して、違っていれば左・右・下を送り直します。Bridge の画面で「その場から移動する」（初期値はオフ）をオンにすると、マイデザインを開き直さず、画面で読んだ今の位置から差の分だけ送ります（下段から上段へ移るときだけ上キーを 1 回。マイデザインの画面だと確認できないときは、キーを送らずに止めます）。画面をキャプチャできない・読めないときは、設定した間隔で固定キー入力を送信するだけになり、PC や FH6 の処理負荷で入力が取りこぼされると指定位置からずれる場合があります。その場合はキー間隔や各待ち時間を長くしてください。</p>
     </div>
   </section>
 
@@ -14140,7 +14140,7 @@ body.compact .card .topline .icon-trash {{
       <ol>
         <li>車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探します。カードまたは比較画面の <b>#603 / #302U</b> などをクリックすると、FH6 移動対象として設定できます。<br><span>番号の左の「FH6で移動」を押すと、設定と移動を1回で行います。</span></li>
         <li><b>F</b> キー、または <b>FH6で選択デザインへ移動</b> を実行します。</li>
-        <li>Navigator Bridge は FH6 のウィンドウへ（既定では FH6 を前面に表示せずに）設定した間隔でキー入力を送り、選択した位置までカーソルを移動します。Bridge の「画面の確認」がオンのときは、マイデザインを開き直した後に選択枠が出るまで待ち、着いた後に題名と日付を読んで位置を確認し、ずれていれば直します（2 回まで）。到着後の読み込み・確認・削除・確定は、利用者が FH6 で行います。</li>
+        <li>Navigator Bridge は FH6 のウィンドウへ（既定では FH6 を前面に表示せずに）設定した間隔でキー入力を送り、選択した位置までカーソルを移動します。Bridge の「画面の確認」がオンのときは、マイデザインを開き直した後に選択枠が表示されるまで待ち、移動後にタイトルと日付を読み取って位置を確認し、ずれていれば補正します（2 回まで）。到着後の読み込み・確認・削除・確定は、利用者が FH6 で行います。</li>
       </ol>
     </section>
 
@@ -14232,7 +14232,7 @@ body.compact .card .topline .icon-trash {{
                 <p><b>表示</b><br>FH6 に近い <b>2 段の横スクロール</b>で表示します。1 列目は <b>#001U / #001D</b>、2 列目は <b>#002U / #002D</b> のように位置を示します。カード内は <b>タイトル → 作成者 → 日付</b> の順です。完全一致の再ダウンロードも別ペイントとして扱い、FH6 本体と同じ実スロット位置を保ちます。</p>
                 <p><b>横移動</b><br>横スクロール、通常のマウスホイール（縦回転）、← / → キー、「前へ / 次へ」のいずれでも 1 列ずつ移動できます。先頭から左へ移動すると最後へ、最後から右へ移動すると先頭へ循環します。</p>
                 <p><b>位置・車種ジャンプ</b><br><b>537 / #537</b> の実スロット番号、<b>#269U / #269D</b> の列＋U/D 位置、または車種名の一部を指定できます。車種候補は年式・メーカー・車名を対象に部分一致し、↑ / ↓ で選択できます。候補を選ばずに Enter または「移動」を押すと、一致した各車種を1車種1位置ずつ巡回します。候補を選んで Enter すると、その1車種に属する実スロットを巡回します。検索を確定した後は <b>Shift+← / Shift+→</b> で前後の一致へ移動し、末尾では先頭へ循環します。<b>J</b> で入力欄へ戻り、Esc で候補を閉じます。</p>
-                <p><b>FH6で選択デザインへ移動</b><br>Organizer で車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探し、カードの <b>#603</b> や <b>#302U</b> をクリックして FH6 移動対象に設定します。他の並び順、類似ペイント比較、再 DL 重複整理画面でも同じ操作ができます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定は行いません。Bridge の「画面の確認」がオンなら、選択枠が出るまで待ち、着いた後に位置を確認して直します。オフにしているときや、FH6 の画面を読めないときに位置がずれる場合は、FH6 移動設定の待ち時間を長くしてください。</p>
+                <p><b>FH6で選択デザインへ移動</b><br>Organizer で車種・メーカー・年式・作成者・タイトルなどから目的のペイントを探し、カードの <b>#603</b> や <b>#302U</b> をクリックして FH6 移動対象に設定します。他の並び順、類似ペイント比較、再 DL 重複整理画面でも同じ操作ができます。選択後は「FH6で選択デザインへ移動」または <b>F</b> キーを実行します。Bridge は対象位置までのカーソル移動だけを補助し、読み込み・選択・削除・確定は行いません。Bridge の「画面の確認」がオンなら、選択枠が表示されるまで待ち、移動後に位置を確認して補正します。オフにしているときや、FH6 の画面を読めないときに位置がずれる場合は、FH6 移動設定の待ち時間を長くしてください。</p>
                 <p><b>FH6で削除済み（仮）</b><br>FH6 で利用者が不要なデザインを削除した後、同じデザインを Organizer で一時的に非表示にすると、残りの実スロット番号と列＋U/D 位置を詰め直します。再計算した位置は次の Bridge 移動にも使います。上部の <b>FH6削除済み（仮）</b> から個別復元または全件復元ができます。復元画面では、車種・タイトル・作成者・元の実スロット番号 / FH6 位置で検索でき、FH6 表示日付と取得日時も確認できます。仮削除は現在の生成 HTML 専用で、新しい HTML には引き継ぎません。</p>
                 <p><b>絞り込み中</b><br>仮削除を反映した現在位置を維持し、表示対象がない列だけを省略します。ジャンプ先が絞り込みで非表示の場合は、条件を変更せずに案内を表示します。移動先は一時的に強調します。</p>
               </div>
@@ -14286,8 +14286,8 @@ body.compact .card .topline .icon-trash {{
           <li><b>タグ・メモ</b>：任意の分類と自由記述です。どちらも検索対象になります。</li>
           <li><b>作成方法監査</b>：保存済みの C_livery から 5 項目の統計的特徴を確認し、条件に一致した項目数を <b>0/5～5/5</b> で表示します。監査スコアは作成方法の判定結果ではありません。次回以降は解析結果をキャッシュから読み込み、監査ロジックのバージョンが変わった場合は再計算します。</li>
           <li><b>作成者カラー</b>：作成者名の横にある色ボタンから設定します。同じ作成者名の全カードへ反映し、現在のペイントが 0 件になっても設定を保持します。</li>
-          <li><b>作成者のまとめ</b>：名前を変えた作成者は、Organizer の「作成者のまとめ」で名前を結び付けると、作成者の一覧・絞り込み・検索で 1 人として数えます。カードには代表名（Navigator Bridge が FH6 の画面で読んだ今の名前、無ければ取得日時が一番新しいペイントの作成者名）と旧名を出し、作成者カラーは代表名の色になります。CSV・Excel の最後の列に代表名を出します。</li>
-          <li><b>作成者のリンク</b>：Organizer の「作成者のリンク」で、作成者ごとに X・Bluesky などの URL を 1 つ登録すると、作成者名の横にアイコンが出ます。クリックすると、ブラウザーで開きます。X と Bluesky 以外の URL は、鎖のアイコンになります。登録を変えたら、このページを読み直すと反映されます。</li>
+          <li><b>作成者のまとめ</b>：名前を変えた作成者は、Organizer の「作成者のまとめ」で名前を結び付けると、作成者の一覧・絞り込み・検索で 1 人として数えます。カードには代表名（Navigator Bridge が FH6 の画面で読み取った現在の名前、無ければ取得日時が一番新しいペイントの作成者名）と旧名を表示し、作成者カラーは代表名の色になります。CSV・Excel の最後の列に代表名を出力します。</li>
+          <li><b>作成者のリンク</b>：Organizer の「作成者のリンク」で、作成者ごとに X・Bluesky などの URL を 1 つ登録すると、作成者名の横にアイコンが表示されます。クリックすると、ブラウザーで開きます。X と Bluesky 以外の URL は、鎖のアイコンになります。登録を変更したら、このページを再読み込みすると反映されます。</li>
         </ul>
         <div class="help-tip">
           <b>作成者カラー管理</b>：
@@ -14341,26 +14341,26 @@ body.compact .card .topline .icon-trash {{
           <span class="help-path">その他の操作 → メンテナンス → 操作履歴</span> で履歴を確認できます。
         </p>
         <p>
-          <b>更新版あり / これが最新</b>：同じ作成者が出し直したペイントの印です。同じ車種・同じ作成者（作成者のまとめを含む）で、同じ題名か中身が近い物を組にし、取得日時の一番新しい物を「これが最新」、ほかを「更新版あり」（古い版）とします。中身がまったく同じ物（再ダウンロード）や、どちらが新しいか決められない組は印を付けません。
+          <b>更新版あり / これが最新</b>：同じ作成者が再公開したペイントに付く表示です。同じ車種・同じ作成者（作成者のまとめを含む）で、同じタイトルか中身が近いペイントを組にし、取得日時が最も新しいものを「これが最新」、ほかを「更新版あり」（古いバージョン）とします。中身がまったく同じもの（再ダウンロード）や、どちらが新しいか判定できない組には表示しません。
           <span class="help-path">条件 → 更新版の組のみ</span>
           で組だけを表示し、
-          <span class="help-path">選択・一括 → 表示中の古い版→削除候補</span>
-          で古い版をまとめて削除候補にできます（元に戻すで戻せます）。
+          <span class="help-path">選択・一括 → 表示中の古いバージョン→削除候補</span>
+          で古いバージョンをまとめて削除候補にできます（元に戻すで戻せます）。
         </p>
         <p>
-          <b>3Dで並べて比べる</b>：カードを2件選んで、画面の下に出る「選んだ2件を3Dで並べる」か C キーを押す（比較の画面の「2件を3Dで並べる」でも）と、Livery Viewer for FH6 で左右に並べて表示します。片方を動かすと、もう片方も同じ向きになります。3件以上を比べているときは、2件を選択してから押してください。
+          <b>3Dで並べて比べる</b>：カードを2件選んで、画面の下に表示される「選んだ2件を3Dで並べる」か C キーを押す（比較の画面の「2件を3Dで並べる」でも）と、Livery Viewer for FH6 で左右に並べて表示します。片方を動かすと、もう片方も同じ向きになります。3件以上を比べているときは、2件を選択してから押してください。
         </p>
         <p>
-          <b>選択を外す</b>：カードを選んでいる間は、画面の下に「選択解除」が出ます。押すか、何も開いていないときに Esc キーを押すと、選択をすべて外します。
+          <b>選択を外す</b>：カードを選んでいる間は、画面の下に「選択解除」が表示されます。押すか、何も開いていないときに Esc キーを押すと、選択をすべて外します。
         </p>
         <p>
-          <b>控えを残す</b>：選択中のペイントを、保存データの外へコピーします（保存データは読むだけです）。FH6 で消した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。ゲームへは戻せません。結果のメッセージを確認してから、FH6 で消してください。
+          <b>コピーを保存</b>：選択中のペイントを、保存データの外へコピーします（保存データは読み取るだけです）。FH6 で削除した後も、Livery Viewer for FH6 の設定画面の「ペイントを選ぶ」で「保存したコピー」を選ぶと表示できます。ゲームへは復元できません。結果のメッセージを確認してから、FH6 で削除してください。
         </p>
         <p>
-          <b>車に使用中</b>：今の車に貼ってあるペイントの印です。FH6 がこのパソコンに作る、車の縮小画像の一覧から調べます（読むだけです）。レポートを作った時点の状態なので、貼り替えた後はレポートを作り直してください。一覧が無いときは印を付けず、絞り込みも使えません。
+          <b>車に使用中</b>：現在、車に貼っているペイントに付く表示です。FH6 がこのパソコンに作成する、車のサムネイルの一覧から調べます（読み取るだけです）。レポートを作成した時点の状態のため、貼り替えた後はレポートを作り直してください。一覧が無いときは表示されず、絞り込みも使えません。
         </p>
         <p>
-          <b>購入</b>：購入したペイント（オークション・アフターマーケットで買った物。保存データの SoulBoundLivery_*）の印です。カードの左上に、FH6移動の番号の代わりに出します。マイデザインには並ばないため、FH6での位置は無く、Navigator Bridge で移動できません。作成者・題名は保存データに無いため「—」と「Forza SoulBoundLivery」になります。縮小画像は、FH6 がこのパソコンに作る縮小画像の一覧から引きます（一覧に無いときは画像なし）。類似候補・車に使用中・3D表示の対象になりますが、「選択→控えを残す」には入りません。
+          <b>購入</b>：購入したペイント（オークションやアフターマーケットで購入したもの。保存データの SoulBoundLivery_*）に付くラベルです。カードの左上に、FH6移動の番号の代わりに表示します。マイデザインには並ばないため、FH6での位置は無く、Navigator Bridge で移動できません。作成者・タイトルは保存データに無いため「—」と「Forza SoulBoundLivery」になります。サムネイルは、FH6 がこのパソコンに作成するサムネイルの一覧から取得します（一覧に無いときは画像なし）。類似候補・車に使用中・3D表示の対象になりますが、「選択→コピーを保存」の対象にはなりません。
         </p>
       </section>
 
@@ -14399,11 +14399,11 @@ body.compact .card .topline .icon-trash {{
           色の付いた項目は、ペイントによって違う項目です。画像をクリックすると拡大し、← → キーで同じ位置のまま見比べられます。
         </p>
         <p>
-          ペイントの中身は、図形の種類・位置・大きさ・色を丸めて比べ、一致が {content_threshold_percent}% 以上の物を候補にします。題名や作成者名が違っても、中身が同じなら候補になります。
+          ペイントの中身は、図形の種類・位置・大きさ・色を丸めて比べ、一致が {content_threshold_percent}% 以上のものを候補にします。タイトルや作成者名が違っても、中身が同じなら候補になります。
           近い組でつながったペイントを 1 つのグループにし、比較画面では各ペイントの、グループ内で一番近い相手との一致を表示します。
         </p>
         <p>
-          <span class="help-path">絞り込み → 条件 → 画像が近い候補</span> で「とても近い / 近い / やや近い」を選ぶと、縮小画像を色ごとの知覚ハッシュと小さく縮めた色で比べ、同じ車種で縮小画像が近いペイントを <b>「画像が近い ○件」</b> の類似候補に足します。画像一致・中身が近いの候補が無いカードだけを組にします。既定は「使わない」です。計算はブラウザーの中だけで行い、サムネイルをHTMLに埋め込んだレポートで使えます。
+          <span class="help-path">絞り込み → 条件 → 画像が近い候補</span> で「とても近い / 近い / やや近い」を選ぶと、サムネイルを色ごとの知覚ハッシュと小さく縮めた色で比べ、同じ車種でサムネイルが近いペイントを <b>「画像が近い ○件」</b> の類似候補に追加します。画像一致・中身が近いの候補が無いカードだけを組にします。既定は「使わない」です。計算はブラウザーの中だけで行い、サムネイルをHTMLに埋め込んだレポートで使えます。
         </p>
         <p>
           <span class="help-path">絞り込み → 条件</span> では、<b>類似候補のみ</b>、<b>画像一致のみ</b>、<b>中身が近いのみ</b> を使って判定理由ごとに絞り込めます。
@@ -14651,7 +14651,7 @@ body.compact .card .topline .icon-trash {{
           FH6 側のペイントや GameSave を削除する操作ではありません。
         </p>
         <p>
-          Navigator Bridge の「画面の確認」は、FH6 のウィンドウのうち選択枠の付近だけをキャプチャし、Windows の文字の読み取りで題名と日付を読みます。キャプチャした画像は保存も送信もしません。
+          Navigator Bridge の「画面の確認」は、FH6 のウィンドウのうち選択枠の付近だけをキャプチャし、Windows の文字の読み取りでタイトルと日付を読みます。キャプチャした画像は保存も送信もしません。
         </p>
       </section>
     </div>
@@ -18214,13 +18214,13 @@ function selectedCardsForBulk(actionLabel) {{
 const KEEP_COPIES_URI = {json.dumps(keep_copies_uri)};
 function keepSelectedCopies() {{
   if (!KEEP_COPIES_URI) {{
-    alert("このレポートでは控えを残せません（FH6本体のインストール先を確認できたレポートで使えます）。");
+    alert("このレポートではコピーを保存できません（FH6本体のインストール先を確認できたレポートで使えます）。");
     return;
   }}
-  const chosenCards = selectedCardsForBulk("控えを残す");
+  const chosenCards = selectedCardsForBulk("コピーを保存");
   const auctionCount = chosenCards.filter(card => card.dataset.source === "auction").length;
   if (auctionCount) {{
-    alert(`購入したペイント ${{auctionCount}}件は、控えに入れません。保存データ全体のZIPの控えには入ります。`);
+    alert(`購入したペイント ${{auctionCount}}件は、コピーの対象外です。「保存データのZIPバックアップ」には含まれます。`);
   }}
   const indexes = chosenCards.filter(card => card.dataset.source !== "auction")
     .map(card => card.dataset.previewIndex).filter(value => value !== "").map(Number);
@@ -18686,7 +18686,7 @@ function updateDynamicFilterCounts() {{
   const olderButton = document.getElementById("bulkOlderVersions");
   if (olderButton) {{
     const olderVisible = cards.filter(c => !c.classList.contains("hidden") && c.dataset.updateRole === "older").length;
-    olderButton.textContent = `表示中の古い版${{olderVisible}}件→削除候補`;
+    olderButton.textContent = `表示中の古いバージョン${{olderVisible}}件→削除候補`;
     olderButton.disabled = olderVisible === 0;
   }}
   const exactStatValue = document.getElementById("statExactDuplicate");
@@ -19455,7 +19455,7 @@ async function applyImageNearLevel(level, {{persist = true}} = {{}}) {{
     }}
   }}
   if (blocked) {{
-    setImageNearStatus("縮小画像を読めないため、画像が近い候補を作れません（サムネイルをHTMLに埋め込んだレポートで使えます）。");
+    setImageNearStatus("サムネイルを読めないため、画像が近い候補を作れません（サムネイルをHTMLに埋め込んだレポートで使えます）。");
   }} else {{
     setImageNearStatus(unreadable ? `画像が近い候補: ${{groups}}組（読めない画像 ${{unreadable}}件）` : `画像が近い候補: ${{groups}}組`);
   }}
@@ -19489,10 +19489,10 @@ function toggleUpdateOnlyFilter() {{
 function markVisibleOlderVersionsForDelete() {{
   const older = cards.filter(card => !card.classList.contains("hidden") && card.dataset.updateRole === "older");
   if (!older.length) {{
-    alert("表示中のカードに「更新版あり」（古い版）がありません。");
+    alert("表示中のカードに「更新版あり」（古いバージョン）がありません。");
     return;
   }}
-  if (!confirm(`表示中の古い版 ${{older.length}}件を削除候補にしますか？\n（Organizer の判定だけです。FH6 のペイントは消えません）`)) return;
+  if (!confirm(`表示中の古いバージョン ${{older.length}}件を削除候補にしますか？\n（Organizer の判定だけです。FH6 のペイントは消えません）`)) return;
   if (!confirmAppliedDelete(older)) return;
   const items = [];
   older.forEach(card => {{
@@ -19501,7 +19501,7 @@ function markVisibleOlderVersionsForDelete() {{
     storageSet(stateKey(card), "delete");
     paintState(card);
   }});
-  if (items.length) pushUndo({{type:"bulk", items, label:`表示中の古い版${{older.length}}件→削除候補`}});
+  if (items.length) pushUndo({{type:"bulk", items, label:`表示中の古いバージョン${{older.length}}件→削除候補`}});
   applyFilters();
   saveUiState();
 }}
@@ -23643,7 +23643,7 @@ class App:
             language_row,
             text=tr("language.env_override") if self._language_env_override else tr("language.note"),
             style="Muted.TLabel",
-            wraplength=170,
+            wraplength=130,
             justify="left",
         ).pack(side="left", fill="x", expand=True)
 
