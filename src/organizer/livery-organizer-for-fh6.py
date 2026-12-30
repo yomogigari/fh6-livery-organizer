@@ -123,6 +123,8 @@ def _import_sibling_module(filename_stem: str):
     return importlib.import_module(filename_stem)
 
 
+creator_sns = _import_sibling_module("creator_sns")
+
 _livery_authorship_audit = _import_sibling_module("livery-authorship-audit")
 assess_decompressed_c_livery = _livery_authorship_audit.assess_decompressed_c_livery
 empty_assessment = _livery_authorship_audit.empty_assessment
@@ -5967,6 +5969,7 @@ def write_report(
         return record.creator_representative or record.creator or ""
 
     unique_creators = sorted({creator_of(r) for r in records if creator_of(r)})
+    creator_sns_links, creator_sns_groups = creator_sns.load(), creator_sns.load_groups()
 
     creator_counts: dict[str, int] = {}
     for r in records:
@@ -12291,6 +12294,20 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator
   text-overflow:ellipsis;
   white-space:nowrap;
 }}
+.creator-sns {{
+  flex:0 0 auto;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:18px;
+  height:18px;
+  border-radius:5px;
+  color:var(--muted);
+}}
+.creator-sns svg {{ width:12px; height:12px; fill:currentColor; }}
+.creator-sns-bluesky {{ color:#1185fe; }}
+.creator-sns:hover {{ background:color-mix(in srgb, CanvasText 10%, transparent); color:CanvasText; }}
+.creator-sns:focus-visible {{ outline:2px solid var(--accent); outline-offset:1px; }}
 .creator-color-button {{
   flex:0 0 auto;
   display:inline-flex;
@@ -14870,6 +14887,7 @@ body.compact .card .topline .icon-trash {{
     </div>
   </div>
 </div>
+<script src="{creator_sns.REPORT_FILE_NAME}"></script>
 <script>
 const FH6_BUILD = "v{VERSION}";
 const REPORT_LOCALE = {json.dumps(report_locale, ensure_ascii=False)};
@@ -19734,6 +19752,45 @@ function openCreatorColorPalette(card, opener) {{
   }});
 }}
 
+// 作成者の SNS（X・Bluesky）：登録があるときだけ、作成者名の横に小さなアイコンを出します。
+// creator-sns.js（レポートの隣。登録を変えると書き直される）を優先し、無ければレポートに埋め込んだ物を使います。
+const CREATOR_SNS_ICONS = {{x:"M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z", bluesky:"M12 10.8c-1.087-2.114-4.046-6.053-6.798-7.995C2.566.944 1.561 1.266.902 1.565.139 1.908 0 3.08 0 3.768c0 .69.378 5.65.624 6.479.815 2.736 3.713 3.66 6.383 3.364-3.912.58-7.387 2.005-2.83 7.078 5.013 5.19 6.87-1.113 7.823-4.308.953 3.195 2.05 9.271 7.733 4.308 4.267-4.308 1.172-6.498-2.74-7.078 2.67.297 5.568-.628 6.383-3.364.246-.828.624-5.79.624-6.478 0-.69-.139-1.861-.902-2.206-.659-.298-1.664-.62-4.3 1.24C16.046 4.748 13.087 8.687 12 10.8Z"}};
+const CREATOR_SNS_HOSTS = {{x:"https://x.com/", bluesky:"https://bsky.app/profile/"}};
+const CREATOR_SNS_GROUPS = {creator_sns.script_json(creator_sns_groups)};
+const CREATOR_SNS_LINKS = window.LO4FH6_CREATOR_SNS || {creator_sns.script_json(creator_sns_links)};
+
+function creatorSnsFor(name) {{
+  const names = [name, ...(CREATOR_SNS_GROUPS.find(group => group.includes(name)) || [])];
+  const found = names.find(other => Object.prototype.hasOwnProperty.call(CREATOR_SNS_LINKS, other));
+  const link = found === undefined ? null : CREATOR_SNS_LINKS[found];
+  const start = link && CREATOR_SNS_HOSTS[link.service];
+  return start && String(link.url).startsWith(start) ? link : null;
+}}
+
+function creatorSnsAnchor(link) {{
+  const anchor = document.createElement("a");
+  anchor.className = `creator-sns creator-sns-${{link.service}}`;
+  anchor.href = link.url;
+  anchor.target = "_blank";
+  anchor.rel = "noopener noreferrer";
+  anchor.title = `${{link.service === "x" ? "X" : "Bluesky"}}  ${{link.handle}}`;
+  anchor.setAttribute("aria-label", anchor.title);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", CREATOR_SNS_ICONS[link.service]);
+  svg.append(path);
+  anchor.append(svg);
+  anchor.addEventListener("click", event => event.stopPropagation());
+  return anchor;
+}}
+
+document.querySelectorAll(".creator-color-badge").forEach(badge => {{
+  const link = creatorSnsFor(badge.dataset.creatorColorName || "");
+  if (link) badge.querySelector(".creator-name-button")?.after(creatorSnsAnchor(link));
+}});
+
 document.querySelectorAll(".creator-color-button").forEach(button => {{
   button.addEventListener("click", event => {{
     event.preventDefault();
@@ -23303,6 +23360,7 @@ updateStartupReadiness();
         if report_i18n_script:
             _replace_first_in_parts(doc_parts, "</body>", report_i18n_script + "\n</body>")
     _write_text_parts(html_path, doc_parts)
+    creator_sns.write_report_file(outdir, creator_sns_links)
     del doc_parts, groups_html
 
     # HTMLを先に利用可能にしてからExcelを生成します（「Excel（.xlsx）も作る」がオンのときだけ）。
@@ -25348,6 +25406,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=tr("cli.root_help"),
     )
     p.add_argument("--out", type=Path, help=tr("cli.out_help"))
+    p.add_argument("--creator-sns", action="store_true", help=argparse.SUPPRESS)
     p.add_argument(
         "--game-root",
         type=Path,
@@ -25617,9 +25676,36 @@ def schedule_viewer_standby(root) -> None:
         pass
 
 
+def run_creator_sns_app(root_folder: Optional[Path]) -> int:
+    """作成者の SNS のリンクを登録する、小さい別アプリです（creator_sns_app.py）。Organizer を開いたままでも使えます。"""
+    creator_sns_app = _import_sibling_module("creator_sns_app")
+    saved = load_settings()
+    saved_root = str(saved.get("save_root") or "").strip()
+    folder = root_folder or (Path(native_path_text(saved_root)) if saved_root else next(iter(default_roots()), None))
+    output = normalize_legacy_output_root(saved.get("output_root"))
+
+    def creators() -> dict[str, int]:
+        records, _fh6_records, _stats = scan_liveries(folder) if folder else ([], [], {})
+        counts: dict[str, int] = {}
+        for record in records:
+            if record.creator:
+                counts[record.creator] = counts.get(record.creator, 0) + 1
+        return counts
+
+    def theme(window) -> None:
+        chosen = ((load_suite_preferences() or {}).get("ui") or {}).get("theme")
+        apply_gui_theme(window, chosen if chosen in THEME_CODES else "system")
+        apply_child_window_theme(window)
+
+    return creator_sns_app.run(creators, [Path(output) if output else default_app_folder()], language=get_language(), theme=theme)
+
+
 def main() -> int:
     initialize_ui_language()
     args = build_parser().parse_args()
+
+    if args.creator_sns:
+        return run_creator_sns_app(args.root)
 
     if args.check_vehicle_metadata_update:
         manifest_url = str(args.vehicle_metadata_manifest_url or "").strip()
