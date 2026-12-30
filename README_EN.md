@@ -68,6 +68,7 @@ See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the 
 - Favorites, Review later, tags, and notes
 - Persistent creator colors with a dedicated creator-color manager
 - **Creator links**, which counts a creator who changed their name as one person (current names that Navigator Bridge read on the FH6 screen are also offered as candidates)
+- **Creator pages…** in the main window: register one URL per creator, such as X or Bluesky, to show an icon next to the creator in the report and in the Viewer lists; click it to open the page in your browser (other URLs use a chain icon)
 - “Newer version exists” / “Latest version” marks for paints that the same creator published again, and a bulk action that marks the older versions as delete candidates
 - “In use on a car” marks for paints applied to your current cars, with in-use / not-in-use filters (and a confirmation before marking them as delete candidates)
 - **"Back up save data (ZIP)…"** in the main window copies every file in the GameSave save data folder into one ZIP (`Documents\Livery-Organizer-for-FH6\save-backups\FH6-save-date-time.zip`; the destination can be changed to another drive or folder). It shows the size, progress, and elapsed time, and can be stopped. The save data is only read; there is no function to put the ZIP back into the game

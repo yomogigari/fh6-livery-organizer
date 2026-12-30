@@ -349,6 +349,7 @@ def build_organizer(ctx: dict) -> Path:
         f"--tcl-library-dir={tk['tcl_dir']}", f"--tk-library-dir={tk['tk_dir']}",
         "--include-module=i18n", "--include-module=vehicle_metadata_update",
         "--include-module=livery_authorship_audit", "--include-package=locales",
+        "--include-module=creator_sns", "--include-module=creator_sns_app",  # 名前で読み込むので、自動では入らない
         "--include-package=lo4fh6_desktop_suite",
         f"--include-data-files={work / 'fh6-vehicle-metadata.json'}=fh6-vehicle-metadata.json",
         f"--include-data-files={work / 'fh6-vehicle-metadata-manifest.json'}=fh6-vehicle-metadata-manifest.json",

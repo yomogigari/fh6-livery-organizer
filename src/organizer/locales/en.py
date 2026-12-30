@@ -1070,6 +1070,8 @@ REPORT_TEXT = {
     "絞り込みプリセット": "Filter presets",
     "作成者ボタン": "Creator buttons",
     "作成者のまとめ": "Creator links",
+    "作成者のリンク": "Creator pages",
+    "：Organizer の「作成者のリンク」で、作成者ごとに X・Bluesky などの URL を 1 つ登録すると、作成者名の横にアイコンが出ます。クリックすると、ブラウザーで開きます。X と Bluesky 以外の URL は、鎖のアイコンになります。登録を変えたら、このページを読み直すと反映されます。": ": In Organizer, open Creator pages… and register one URL per creator, such as X or Bluesky. An icon appears next to the creator name; click it to open the page in your browser. Other URLs use a chain icon. After changing a URL, reload this page to see the change.",
     "カード識別子": "Card identifiers",
     "判定ボタン": "Decision buttons",
     "各カード3個": "3 per card",
