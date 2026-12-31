@@ -6581,9 +6581,13 @@ def write_report(
 <meta http-equiv="Expires" content="0">
 <title>Livery Organizer for FH6 v{VERSION}</title>
 <style>
+/* 色は画面で選んだテーマだけで決めます（OSの明暗の設定に従うと、ライトテーマでも暗い背景になります）。 */
 :root {{
-  color-scheme: light dark;
+  color-scheme: light;
   --gap: 14px;
+}}
+:root:has(body.dark-theme) {{
+  color-scheme: dark;
 }}
 * {{ box-sizing:border-box; }}
 body {{
@@ -21218,7 +21222,8 @@ function openStats() {{
 }}
 document.getElementById("statsAction").addEventListener("click", openStats);
 
-document.getElementById("themeToggle").addEventListener("click",()=>{{document.body.classList.toggle("dark-theme");document.getElementById("themeToggle").textContent=document.body.classList.contains("dark-theme")?"ライトテーマ":"ダークテーマ";saveUiState();}});
+function applyTheme(dark){{document.body.classList.toggle("dark-theme",dark);document.getElementById("themeToggle").textContent=dark?"ライトテーマ":"ダークテーマ";}}
+document.getElementById("themeToggle").addEventListener("click",()=>{{applyTheme(!document.body.classList.contains("dark-theme"));saveUiState();}});
 
 let activeCompareMembers = [];
 let activeCompareMode = "similar";
@@ -23018,14 +23023,17 @@ function saveUiState() {{
 function restoreUiState() {{
   try {{
     const raw = storageGetMigrated(UI_STATE_KEY, LEGACY_UI_STATE_KEYS);
-    if (!raw) return;
+    if (!raw) {{
+      // 初めて開いたときだけ、OSの明暗の設定に合わせます。
+      applyTheme(window.matchMedia("(prefers-color-scheme: dark)").matches);
+      return;
+    }}
     const state = JSON.parse(raw);
     applyFilterState(state);
     // 画像が近い候補は、画像を読み終えてから組を作る（読み終えたら絞り込みを掛け直す）
     if (IMAGE_NEAR_LEVELS[state.imageNear]) setTimeout(() => applyImageNearLevel(state.imageNear, {{persist:false}}), 0);
 
-    document.body.classList.toggle("dark-theme", Boolean(state.darkTheme));
-    document.getElementById("themeToggle").textContent = document.body.classList.contains("dark-theme") ? "ライトテーマ" : "ダークテーマ";
+    applyTheme(Boolean(state.darkTheme));
     const creatorMoreList = document.getElementById("creatorMoreList");
     const creatorMoreToggle = document.getElementById("creatorMoreToggle");
     if (creatorMoreList && creatorMoreToggle) {{
