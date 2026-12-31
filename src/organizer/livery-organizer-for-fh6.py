@@ -6779,14 +6779,14 @@ header {{ background:transparent; border:0; }}
 }}
 .card[data-decision="keep"] {{
   border-color:color-mix(in srgb, var(--good) 65%, var(--line));
-  box-shadow:inset 4px 0 0 var(--good);
+  --card-bar:var(--good);
 }}
 .card[data-decision="delete"] {{
   border-color:color-mix(in srgb, var(--bad) 65%, var(--line));
-  box-shadow:inset 4px 0 0 var(--bad);
+  --card-bar:var(--bad);
 }}
 .card[data-decision="undecided"] {{
-  box-shadow:inset 4px 0 0 color-mix(in srgb, var(--muted) 55%, transparent);
+  --card-bar:color-mix(in srgb, var(--muted) 55%, transparent);
 }}
 .card img.livery-image {{
   cursor:zoom-in;
@@ -7905,10 +7905,19 @@ summary:focus-visible {{
   transition:transform .18s ease, box-shadow .18s ease, border-color .18s ease;
 }}
 
+/* 左端の帯（整理状態の色）も影で描いているので、カーソルを載せたときの影にも帯を含めます。 */
+.card[data-decision] {{
+  box-shadow:inset 4px 0 0 var(--card-bar, transparent), var(--shadow-xs);
+}}
+.card[data-decision]:hover {{
+  box-shadow:inset 4px 0 0 var(--card-bar, transparent), var(--shadow-md);
+}}
 .card:hover {{
   transform:translateY(-3px);
-  border-color:color-mix(in srgb, var(--accent) 20%, var(--line));
   box-shadow:var(--shadow-md);
+}}
+.card[data-decision="undecided"]:hover {{
+  border-color:color-mix(in srgb, var(--accent) 20%, var(--line));
 }}
 
 .card img,
@@ -11527,7 +11536,7 @@ body.fh6-my-design-view-mode .fh6-global-move-bar {{ display:none !important; }}
 /* Organizer全体で選択したFH6移動対象をNavigator Bridgeへ渡します。
    仮削除後の現在実スロット番号と最終実スロット数を使うため、どの並び順・比較画面でもFH6側の現在位置と揃います。 */
 #fh6MyDesignTrack .card.fh6-navigator-selected {{
-  box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent), var(--shadow-xs);
+  box-shadow:inset 4px 0 0 var(--card-bar, transparent), 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent), var(--shadow-xs);
 }}
 
 /* =======================================================================
