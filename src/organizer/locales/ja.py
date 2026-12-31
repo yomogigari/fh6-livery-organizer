@@ -162,7 +162,7 @@ STRINGS.update({
     "theme.light": "ライト",
     "theme.dark": "ダーク",
     "language.label": "言語",
-    "language.note": "選ぶと、すぐに画面の言語が変わります。",
+    "language.note": "選ぶと、すぐに変わります。",
     "language.saved_title": "言語設定",
     "language.saved": "言語設定を保存しました。",
     "language.applied": "画面の言語を{language}に切り替えました。",

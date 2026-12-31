@@ -145,7 +145,7 @@ STRINGS.update({
     "theme.light": "Light",
     "theme.dark": "Dark",
     "language.label": "Language",
-    "language.note": "The screen switches to the chosen language right away.",
+    "language.note": "Applies right away.",
     "language.saved_title": "Language Setting",
     "language.saved": "The language setting was saved.",
     "language.applied": "Switched the screen language to {language}.",
