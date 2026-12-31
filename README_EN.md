@@ -14,38 +14,43 @@ This repository and the release package contain three tools:
 | **Livery Viewer for FH6** (optional) | Shows a report's livery in 3D on the FH6 car body. Bundled starting with v0.5.0. |
 | **Navigator Bridge for FH6** (optional) | Moves the FH6 My Designs cursor to a livery position selected in Organizer. It also moves in My Vinyl Groups to a vinyl group selected in the Viewer. |
 
-**v1.0.0** (release date 2026-12-25) is the first official release. It brings many fixes that make **Livery Viewer for FH6** look closer to the game, and adds the "Studio (game)" lighting with the reflections and backdrop of the game's studio. **Navigator Bridge for FH6** can now move the cursor without bringing FH6 to the front. The kit for building the Windows EXEs yourself is now also published in this repository.
+**v1.1.0** (release date 2026-12-31) brings a major redesign of the HTML report. More liveries fit on the screen, you can keep sorting them while a thumbnail is enlarged, and you can filter by clicking tags and charts. **Livery Viewer for FH6** adds a slideshow that switches through the liveries in the list while the car turns, plus Previous and Next buttons.
 
 > [!TIP]
 > ### ✨ [How do I use the latest features?](docs/LATEST-FEATURES_EN.md)
-> One page with the settings for the newer features: the game's studio backdrop, reflections on the floor and the car, garage walls, two cars side by side, moving without bringing FH6 to the front, and moving without reopening My Designs.
+> One page with the settings for the newer features: the game's studio backdrop, reflections on the floor and the car, garage walls, two cars side by side, the slideshow, moving without bringing FH6 to the front, and moving without reopening My Designs.
 
 > [!IMPORTANT]
 > FH6's internal save-data and asset formats are not public specifications, and some parsing behavior is based on observations from real data. The 3D rendering of Livery Viewer for FH6 does not exactly match the in-game appearance.
 
-## What's new in v1.0.0
+## What's new in v1.1.0
 
 > [!IMPORTANT]
-> **Replace the three tools with v1.0.0 together.** After replacing them, run "Register Both" in Organizer's "Integration…" window.
+> **Replace the three tools with v1.1.0 together.** After replacing them, run "Register Both" in Organizer's "Integration…" window and create the report again.
 
-### Livery Viewer for FH6: studio lighting and visual fixes
+### HTML report: easier to read, faster to sort
 
-- **"Studio (game)" lighting**: shows the car with the lights, reflections and backdrop of the game's Autoshow studio. Deep paint colors, mirror-like metal wheels and dark windows look closer to the game than with the other lighting choices. **Reflect the car on the floor** mirrors the car on the floor (Off, When still or Always).
-- **"Reflections on the car" can be turned off**: the body, glass and wheels then no longer reflect the surroundings or lights, so that you see only the colors and shapes of the livery.
-- **Reflections and gloss**: fixed an issue where the surface direction was off on some parts, so that reflections on doors and other parts looked different from the rest of the body (674 vehicles). Lamp lenses now reflect the surroundings, and the strength of the window reflections now matches the game.
-- **Factory colors and factory liveries**: fixed valve covers and other parts shown in the wrong color, and factory patterns shown as black blocks or hiding their text. Single-color stripes and number circles are now shown.
+- **More liveries at a glance**: vehicles with only a few liveries are placed side by side, and only one row (search, sort order and filters) stays at the top while you scroll. The card layout was redesigned too.
+- **Sort while enlarged**: with a thumbnail enlarged, move to the previous or next livery with the ← → keys and choose Keep, Delete candidate, Favorite and so on.
+- **Tags**: add or remove the tags you use often from the "+" on a card. Click a tag to show only the liveries with that tag.
+- **Statistics**: see the number of liveries by month, manufacturer, creator and more as charts. Click a bar to show only those liveries.
+- **Creator URLs**: save one link (X, Bluesky or any other URL) per creator. An icon appears next to the creator name in the report and in Livery Viewer.
+- The number of liveries shown now appears next to the search box, and pressing "Move in FH6" on a card is all it takes to move to that position in FH6.
 
-### Navigator Bridge for FH6: moving without bringing FH6 to the front
+### Livery Viewer for FH6: keep looking without stopping
 
-- Bridge can now move the cursor even when FH6 is behind other windows (default). No key is sent while FH6 is minimized. You can still choose to bring FH6 to the front under "How to send keys" in the Bridge window.
+- **Slideshow**: switches to the next livery every 5, 10, 20 or 30 seconds while the car turns (S key).
+- **Previous and Next**: switch liveries in the order and with the filter of the report or list, also with the ← → keys. The next livery is prepared while you look at the current one, so the wait is shorter.
+- **Visual fixes**: fixed wheel center marks and white areas shown too dark, factory parts missing on some cars (148 vehicles), and more.
+- Fixed an issue where the view stopped when switching between certain combinations of cars.
 
-### Build kit
+### Where files are saved
 
-- The kit for building the Windows EXEs and the release ZIP yourself is now available in [build-kit/](build-kit/README_EN.md).
+- If your Documents folder has been moved to another drive or OneDrive, the tools now use the moved folder. You can also change where livery copies and ZIP backups of the save data are stored.
 
 ### Version number
 
-v1.0.0 is the first official release. Starting with this version, "Preview" is no longer part of the version name. Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v1.0.0**. The bundled vehicle metadata is the **2026-11 update / 681 vehicles / package revision 5** (same as v0.9.5).
+Organizer, Livery Viewer for FH6, and Navigator Bridge for FH6 are all **v1.1.0**. The bundled vehicle metadata is the **2026-11 update / 681 vehicles / package revision 5** (same as v1.0.0).
 
 See [docs/releases/CHANGELOG.md](docs/releases/CHANGELOG.md) (Japanese) for the detailed change history.
 
@@ -244,10 +249,10 @@ It also does not inspect the FH6 screen with image recognition, read the game's 
 
 ## Release package
 
-GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v1.0.0.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
+GitHub Releases provides a ZIP (`Livery-Organizer-for-FH6-v1.1.0.zip`) containing the EXEs, the files they need to run, and the Japanese / English documentation. Extracting it creates a folder named after the version with the following files:
 
 ```text
-Livery-Organizer-for-FH6-v1.0.0\
+Livery-Organizer-for-FH6-v1.1.0\
   Livery-Organizer-for-FH6.exe
   Navigator-Bridge-for-FH6.exe
   Livery-Viewer-for-FH6\

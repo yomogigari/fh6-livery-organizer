@@ -2,7 +2,7 @@
 
 **日本語:** [LATEST-FEATURES.md](LATEST-FEATURES.md)
 
-Some recent features stay hidden until you choose a setting, or do nothing until you turn them on. This page covers only the settings and steps you need, based on the v1.0.0 screens.
+Some recent features stay hidden until you choose a setting, or do nothing until you turn them on. This page covers only the settings and steps you need, based on the v1.1.0 screens.
 
 ## At a glance
 
@@ -13,6 +13,9 @@ Some recent features stay hidden until you choose a setting, or do nothing until
 | [Turn reflections on the car on or off](#reflection) | Lighting → **Reflections on the car** | On |
 | [Show the garage walls](#garage) | Lighting → **Xbox style**, then Show garage walls | Off |
 | [Compare two cars side by side](#compare) | Select two paints in the report, then press **C** | — |
+| [Switch liveries automatically](#slideshow) | 3D view: **Slideshow** (**S** key) | Stopped |
+| [Open a creator's X, Bluesky or other page](#creator-urls) | Organizer: **Creator URLs** | None saved |
+| [See the numbers as charts](#statistics) | Report: **Statistics** | — |
 | [Move in FH6 without bringing it to the front](#background) | Navigator Bridge: How to send keys | On (ready to use) |
 | [Move without reopening My Designs](#inplace) | Navigator Bridge: **Move from the current position** | **Off** |
 | [Open doors, sit in the driver's seat, and more](#more) | 3D view: Body & parts, Driver | — |
@@ -90,6 +93,20 @@ This shows two paints next to each other in one window. Moving one view moves th
 
 The side-by-side window has no Lighting menu. To compare in the studio, for example, choose the lighting in the normal 3D view first. The side-by-side window uses that choice.
 
+<a id="slideshow"></a>
+
+### Switch liveries automatically (slideshow)
+
+Goes through the liveries in the list one after another while the car turns. It is handy for looking at only the liveries you filtered.
+
+1. In the report, filter the liveries you want to see (optional).
+2. Press **Preview** on a card to open the 3D view.
+3. Press **Slideshow** at the upper left (or the **S** key). Press it again to pause.
+
+Choose 5, 10, 20 or 30 seconds next to the button. It does not switch while you drag or use the controls, or while the window is minimized. To go one at a time, use Previous and Next (**← →** keys).
+
+These buttons appear when you open a livery from the report, or from the list or search in the Viewer settings window. They do not appear for liveries opened by dragging.
+
 <a id="more"></a>
 
 ### More things to try
@@ -103,6 +120,29 @@ The side-by-side window has no Lighting menu. To compare in the studio, for exam
 | View a car without a livery or in factory colors | No livery. You can also search for a car by name with "View a car without a livery" in the Viewer settings window |
 
 Some cars do not support opening parts or the driver's view. Press **?** at the upper right of the view for a list of controls.
+
+---
+
+## Livery Organizer for FH6: sort in the report
+
+<a id="creator-urls"></a>
+
+### Open a creator's X, Bluesky or other page
+
+You can save one link per creator. An icon then appears next to the creator name, and clicking it opens the page in your browser.
+
+1. Open **Creator URLs** in the Organizer window, choose a creator, and save the URL.
+2. Create the report again.
+
+<a id="statistics"></a>
+
+### See the numbers as charts
+
+Press **Statistics** at the top of the report to see the number of liveries by month, manufacturer, creator, vehicle and more. Click a bar to list only those liveries.
+
+### Sort with the picture enlarged
+
+Click the picture on a card to enlarge it. You can then move with the **← →** keys and choose Keep, Delete candidate, Favorite and so on.
 
 ---
 

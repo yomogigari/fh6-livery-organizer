@@ -1,8 +1,8 @@
-Navigator Bridge for FH6 v1.0.0
+Navigator Bridge for FH6 v1.1.0
 
-公開日: 2026-12-25
+公開日: 2026-12-31
 
-Navigator Bridge for FH6 v1.0.0 は、Livery Organizer for FH6・Livery Viewer for FH6 と
+Navigator Bridge for FH6 v1.1.0 は、Livery Organizer for FH6・Livery Viewer for FH6 と
 同じバージョン番号です（3つのツールは、v0.5.0から同じバージョン番号で公開しています。v0.5.0の前の公開は v0.0.28）。
 Livery Viewer for FH6 と同じバージョンで使ってください。
 
@@ -390,8 +390,8 @@ navigatorbridgeforfh6:// のWindows登録にはBridge本体の絶対パスが保
 通常は再登録不要:
 - 同じフォルダー・同じファイル名のEXEを新しいバージョンで上書きした
 
-例: v1.0.0の配布ZIP（Livery-Organizer-for-FH6-v1.0.0.zip）は、展開すると
-バージョン名の付いたフォルダー（Livery-Organizer-for-FH6-v1.0.0\）ができ、その中にBridgeが入ります。
+例: v1.1.0の配布ZIP（Livery-Organizer-for-FH6-v1.1.0.zip）は、展開すると
+バージョン名の付いたフォルダー（Livery-Organizer-for-FH6-v1.1.0\）ができ、その中にBridgeが入ります。
 フォルダーの名前はバージョンごとに変わります（v0.4.62までの配布ZIPには、このフォルダーはありませんでした）。
 そのため、前のバージョンと同じ場所に展開しても、Bridgeの場所が変わります。新しいフォルダーのNavigator-Bridge-for-FH6.exeを単独起動し、
 「連携を登録」をやり直してください。

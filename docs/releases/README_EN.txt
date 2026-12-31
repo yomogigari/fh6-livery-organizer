@@ -1,7 +1,7 @@
-Livery Organizer for FH6 v1.0.0
+Livery Organizer for FH6 v1.1.0
 ===============================
 
-Release date: 2026-12-25
+Release date: 2026-12-31
 
 Livery Organizer for FH6 is a Windows tool for listing, searching, and organizing
 paint designs (liveries) downloaded in the PC version of Forza Horizon 6.
@@ -16,26 +16,23 @@ This distribution contains three tools:
   Moves the FH6 My Designs cursor to a livery position selected in Organizer.
   It also moves in My Vinyl Groups to a vinyl group selected in the Viewer.
 
-v1.0.0 is the first official release. Starting with this version, "Preview" is no
-longer part of the version name.
+v1.1.0 brings a major redesign of the HTML report. More liveries fit on the
+screen, and you can keep sorting them while a thumbnail is enlarged. It also adds
+filtering by clicking a tag, Statistics (charts of the number of liveries), and
+Creator URLs, which open a creator's X, Bluesky or other page.
 
-v1.0.0 brings many fixes that make Livery Viewer for FH6 look closer to the game,
-and adds the "Studio (game)" lighting with the lights, reflections and backdrop
-of the game's studio. The rendering of Livery Viewer for FH6 does not exactly
-match the in-game appearance.
+Livery Viewer for FH6 adds a slideshow that switches through the liveries in the
+list (S key), and Previous and Next buttons (<- -> keys). The rendering of Livery
+Viewer for FH6 does not exactly match the in-game appearance.
 
-Navigator Bridge for FH6 can now move the cursor without bringing FH6 to the
-front (no key is sent while FH6 is minimized; bringing FH6 to the front can still
-be chosen).
-
-All three tools are v1.0.0. They share settings such as the language, theme
+All three tools are v1.1.0. They share settings such as the language, theme
 (Follow system / Light / Dark), and the FH6 installation and GameSave folders.
-Replace the three tools together.
+Replace the three tools together, and create the report again.
 
 * How do I use the latest features?
   The settings for floor and body reflections, garage walls, two cars side by
-  side, moving without bringing FH6 to the front, and moving without reopening
-  My Designs are explained on this page:
+  side, the slideshow, moving without bringing FH6 to the front, and moving
+  without reopening My Designs are explained on this page:
   https://github.com/yomogigari/fh6-livery-organizer/blob/main/docs/LATEST-FEATURES_EN.md
 
 The release ZIP contains only the EXEs and the files they need to run. The Python
@@ -43,14 +40,14 @@ version (python folder) is not included. The source code is published in the
 GitHub repository.
 
 The bundled vehicle metadata is the 2026-11 update with 681 vehicles and metadata
-package revision 5 (same as v0.9.5). See the bundled CHANGELOG.md (Japanese) for
+package revision 5 (same as v1.0.0). See the bundled CHANGELOG.md (Japanese) for
 the detailed change history.
 
 
 ■ Release files
 
-Extracting the release ZIP (Livery-Organizer-for-FH6-v1.0.0.zip) creates
-a folder named after the version (Livery-Organizer-for-FH6-v1.0.0) that
+Extracting the release ZIP (Livery-Organizer-for-FH6-v1.1.0.zip) creates
+a folder named after the version (Livery-Organizer-for-FH6-v1.1.0) that
 contains the following files:
 
 Livery-Organizer-for-FH6.exe
