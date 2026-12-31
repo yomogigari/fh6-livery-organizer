@@ -12489,7 +12489,13 @@ header > :not(.stat-quick-filter-panel) {{
   display:none;
   gap:6px;
 }}
-@media (min-width:1200px) {{
+/* 1 行に収まる幅のときだけ出します（4 桁の件数でも収まる幅。英語は文字が長いので広め）。 */
+@media (min-width:1500px) {{
+  html:not([lang="en"]) body.header-scrolled:not(.fh6-my-design-view-mode) .toolbar-vehicle-nav {{
+    display:flex;
+  }}
+}}
+@media (min-width:1760px) {{
   body.header-scrolled:not(.fh6-my-design-view-mode) .toolbar-vehicle-nav {{
     display:flex;
   }}
@@ -12517,7 +12523,7 @@ header > :not(.stat-quick-filter-panel) {{
 }}
 
 /* 幅が足りないときは、画面の外へ出さずに折り返します。 */
-@media (min-width:901px) and (max-width:1240px) {{
+@media (min-width:901px) {{
   .card-first-toolbar {{
     flex-wrap:wrap;
   }}
@@ -14929,7 +14935,7 @@ body.compact .card .topline .icon-trash {{
     <div class="modal-head">
       <div>
         <h3 id="statsTitle">集計</h3>
-        <div class="small">グラフの棒をクリックすると、今の絞り込みを解除して、そのペイントだけを一覧に表示します。</div>
+        <div class="small">グラフ内のバーをクリックすると、今の絞り込みを解除して、そのペイントだけを一覧に表示します。</div>
       </div>
       <button data-close-modal="statsModal">閉じる</button>
     </div>

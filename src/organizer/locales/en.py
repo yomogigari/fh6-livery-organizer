@@ -551,7 +551,7 @@ REPORT_TEXT = {
     "タグを付ける": "Add tags",
     "集計": "Statistics",
     "ペイントの件数を月・メーカー・作成者などのグラフで表示します": "Show charts of paint counts by month, manufacturer, creator, and more",
-    "グラフの棒をクリックすると、今の絞り込みを解除して、そのペイントだけを一覧に表示します。": "Click a bar to clear the current filters and show only those paints in the list.",
+    "グラフ内のバーをクリックすると、今の絞り込みを解除して、そのペイントだけを一覧に表示します。": "Click a bar to clear the current filters and show only those paints in the list.",
     "ダウンロードした月": "Month downloaded",
     "取得日時の月ごとの件数": "Paints per month by acquired time",
     "アップロードされた月": "Month uploaded",
