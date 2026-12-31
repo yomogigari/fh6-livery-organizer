@@ -439,7 +439,7 @@ BRIDGE_EN = {
     "並びがずれた所：{0}": "Order shifts at: {0}",
     "画面で見つからなかったペイント（{0} 件）：{1}": "Paints not found on the screen ({0}): {1}",
     "タイトル・日付を読み取れなかったペイント（{0} 件）：{1}": "Paints whose title or date could not be read ({0}): {1}",
-    "名前が変わった作成者（{0} 組）。Organizer の「作成者のまとめ」の候補に表示されます：": "Creators whose name changed ({0}). They appear as candidates in Creator Links in Organizer:",
+    "名前が変わった作成者（{0} 組）。Organizer の「作成者のまとめ」の候補に表示されます：": "Creators whose name changed ({0}). They appear as candidates in Organizer's Link Creator Names:",
     "名前が変わった作成者は見つかりませんでした。": "No creators with a changed name were found.",
 }
 # 今の画面の色（apply_gui_theme が設定）。ダイアログのタイトルバーに使います。

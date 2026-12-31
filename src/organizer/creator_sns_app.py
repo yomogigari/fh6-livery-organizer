@@ -23,7 +23,7 @@ TEXTS = {
         "save": "登録", "remove": "登録を削除", "open": "ブラウザーで開く", "close": "閉じる", "save_failed": "保存できませんでした：{error}",
     },
     "en": {
-        "title": "Creator pages", "search": "Search", "only": "Registered only", "creator": "Creator", "count": "Paints", "link": "Link",
+        "title": "Creator URLs", "search": "Search", "only": "Registered only", "creator": "Creator", "count": "Paints", "link": "Link",
         "loading": "Reading creators from your paints…", "loaded": "{people} creators, {links} registered", "failed": "Could not read creators: {error}",
         "pick": "Select a creator from the list.", "input": "URL", "hint": "e.g. https://x.com/name   https://bsky.app/profile/name.bsky.social   (any other page also works)",
         "is": "Will be registered as {service} {handle}.", "unknown": "This is not a URL. Paste one that starts with https://.", "now": "Registered: {service} {handle}",

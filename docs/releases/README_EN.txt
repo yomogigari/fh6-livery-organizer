@@ -252,7 +252,7 @@ responsibility and check the game's terms of use.
 - Keep / Delete candidate / Undecided organization states
 - Favorites, Review later, tags, and notes
 - Persistent creator colors and a dedicated creator-color manager
-- Creator links, which counts a creator who changed their name as one person
+- Link creator names, which counts a creator who changed their name as one person
   (current names that Navigator Bridge read on the FH6 screen are also offered
   as candidates)
 - "Newer version exists" / "Latest version" marks for paints that the same
@@ -704,7 +704,7 @@ numbers, and the "Purchased only" / "My Designs only" filters separate them.
   Bridge cannot move to them. They do not appear in the "FH6 My Designs order"
   view or in "Deleted in FH6 (temporary)".
 - The save data has no creator or title for them, so the creator is "—" and the
-  title is "Forza SoulBoundLivery". They are not used in Creator links or the
+  title is "Forza SoulBoundLivery". They are not used in Link creator names or the
   updated-version marks.
 - Their thumbnails come from the image table of the car thumbnail list above
   (read only). Without an entry there, no image is shown.

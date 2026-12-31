@@ -210,7 +210,7 @@ is part of the key interval. To avoid dropped keys, each key stays released for 
 least 30 ms, so the default 50 ms sends a key about every 60 ms.
 
 
-■ Recording creator names seen on the screen (Creator Links candidates)
+■ Recording creator names seen on the screen (Link Creator Names candidates)
 
 The creator on an FH6 tile is the current online gamertag. The save data keeps
 the name from the time of download. When "confirm and fix the position after
@@ -225,19 +225,19 @@ To keep misread text out of the candidates, Bridge does not count:
   - text that is not shaped like a gamertag (letters, digits and spaces)
   - names that equal or closely match the save-data name after folding easily
     confused characters (I and 1, O and 0, rn and m, and so on)
-Creator Links in the Organizer offers only pairs read at least twice as
+Link Creator Names in the Organizer offers only pairs read at least twice as
 candidates. It never links them automatically.
 
 
 ■ Check all My Designs
 
-"Check all My Designs" in the Bridge window (or from "Creator Links" in
+"Check all My Designs" in the Bridge window (or from "Link Creator Names" in
 Organizer) goes through My Designs in FH6 from #1 to the end and reads the
 title, creator, and date of eight liveries per screen (about 2-3 minutes for
 1,000 liveries). Open the My Designs screen in FH6 first.
   - It reports whether the order matches the save data (shifts or gaps) and
     which creators changed their name.
-  - The name pairs appear as candidates in Organizer's "Creator Links" (they
+  - The name pairs appear as candidates in Organizer's "Link Creator Names" (they
     are never linked automatically).
   - It only sends Left and Right, plus the fixed ESC and RET that return to #1
     at the start.
