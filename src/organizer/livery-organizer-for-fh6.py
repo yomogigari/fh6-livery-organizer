@@ -8089,6 +8089,7 @@ body.dark-theme textarea:hover {{
 
 .help-panel {{
   max-width:1040px;
+  font-size:14px;
 }}
 
 .help-intro {{
@@ -8130,14 +8131,14 @@ body.dark-theme textarea:hover {{
 }}
 
 .help-step b {{
-  font-size:12px;
+  font-size:13.5px;
 }}
 
 .help-step p {{
   margin:6px 0 0;
   color:var(--muted);
-  font-size:11px;
-  line-height:1.55;
+  font-size:13px;
+  line-height:1.6;
 }}
 
 .help-grid {{
@@ -8186,7 +8187,7 @@ body.dark-theme textarea:hover {{
   border:1px solid var(--line);
   border-radius:8px;
   background:var(--control-bg);
-  font-size:11px;
+  font-size:12.5px;
   font-weight:750;
   overflow-wrap:anywhere;
 }}
@@ -8197,7 +8198,7 @@ body.dark-theme textarea:hover {{
   border-left:3px solid var(--accent);
   border-radius:8px;
   background:color-mix(in srgb, var(--accent-soft) 50%, transparent);
-  font-size:11px;
+  font-size:13px;
   line-height:1.65;
 }}
 
@@ -8210,7 +8211,7 @@ body.dark-theme textarea:hover {{
   width:100%;
   margin-top:8px;
   border-collapse:collapse;
-  font-size:11px;
+  font-size:13px;
 }}
 
 .help-mini-table th,
@@ -11399,7 +11400,7 @@ body.compact #fh6NavigatorSettings {{
   border:1px solid var(--line);
   border-radius:10px;
   background:color-mix(in srgb, var(--surface-elevated) 92%, transparent);
-  font-size:11px;
+  font-size:13px;
   line-height:1.5;
   counter-increment:fh6-move-step;
 }}
@@ -13612,7 +13613,7 @@ body.compact .card .topline .icon-trash {{
   <div id="statQuickFilterPanel" class="stat-quick-filter-panel hidden" aria-hidden="true">
     <div class="stat-quick-filter-head">
       <b id="statQuickFilterTitle">クイック絞り込み</b>
-      <span class="small">同じ項目内はOR。候補をクリックして追加 / 解除できます</span>
+      <span class="small">同じ項目の中は、どれかに一致するペイントを表示します。候補をクリックして追加 / 解除できます</span>
     </div>
     <input id="statQuickFilterSearch" class="stat-quick-filter-search" type="search" placeholder="候補を検索…" aria-label="クイック絞り込み候補を検索">
     <div class="stat-quick-filter-actions">
@@ -13709,7 +13710,7 @@ body.compact .card .topline .icon-trash {{
       </div>
 
       <div id="filterPanelConditions" class="filter-panel-pane filter-condition-pane" role="tabpanel" aria-labelledby="filterConditionsTab">
-        <div class="filter-multi-note">候補はクリックで追加 / 解除できます。同じ項目内はOR、異なる項目間はANDです。タグだけはOR / ANDを切り替えられます。</div>
+        <div class="filter-multi-note">候補はクリックで追加 / 解除できます。同じ項目の中はどれかに一致、違う項目どうしはすべてに一致するペイントを表示します。タグは「いずれか（OR）」「すべて（AND）」を切り替えられます。</div>
 
         <section class="creator-summary creator-filter-summary" aria-labelledby="creatorFilterSummaryTitle">
           <div class="creator-summary-content">
@@ -13902,8 +13903,8 @@ body.compact .card .topline .icon-trash {{
               <dt>最終スキャン</dt><dd>{html.escape(format_display_date_text(payload["generated_at"], report_language))}</dd>
               <dt>解析データ</dt><dd>{"data フォルダへ出力" if export_analysis_data else "未出力（通常モード）"}</dd>
               <dt>サムネイル</dt><dd>{"HTML内に埋め込み" if embed_images else "thumbnails フォルダ参照"}</dd>
-              <dt>ビルド</dt><dd>v{VERSION}</dd>
-              <dt>UI状態</dt><dd><span id="uiStatus">初期化中</span></dd>
+              <dt>バージョン</dt><dd>v{VERSION}</dd>
+              <dt>画面の状態</dt><dd><span id="uiStatus">初期化中</span></dd>
               <dt>保存方式</dt><dd><span id="storageStatus">確認中</span></dd>
             </dl>
             <div id="runtimeErrorBanner" class="runtime-error hidden" role="alert">
@@ -13911,7 +13912,7 @@ body.compact .card .topline .icon-trash {{
               <button id="runtimeDiagnosticsAction" type="button">動作診断</button>
             </div>
             <div class="small report-info-safety">
-              「残す / 削除候補 / 未決定」はこのブラウザのlocalStorageだけに保存されます。FH6のGameSaveには一切書き込みません。
+              「残す / 削除候補 / 未決定」はこのブラウザの中だけに保存されます。FH6のGameSaveには一切書き込みません。
             </div>
           </section>
 
@@ -14027,7 +14028,7 @@ body.compact .card .topline .icon-trash {{
           <button id="firstUnfinishedVehicle" type="button" data-first-unfinished-vehicle title="現在の表示条件で最初の未完了車種へ移動します">最初の未完了車種へ</button>
           <button id="previousUnfinishedVehicle" type="button" data-previous-unfinished-vehicle title="現在の表示条件で前の未完了車種へ移動します">前の未完了車種へ</button>
           <button id="nextUnfinishedVehicle" type="button" data-next-unfinished-vehicle title="現在の表示条件で次の未完了車種へ移動します">次の未完了車種へ</button>
-          <button id="sequentialModeToggle" type="button" title="オンにするとK/Dで判定したあと次の未決定へ自動移動します">連続整理: OFF</button>
+          <button id="sequentialModeToggle" type="button" title="オンにするとK/Dで判定したあと次の未決定へ自動移動します">連続整理: オフ</button>
         </div>
         <span class="small">Nキーでも次の未決定へ移動できます。未完了車種は現在の表示順を基準に先頭 / 前 / 次へ移動でき、Vキーで次、Shift+Vで前へ移動します。連続整理オン時はK/Dのあと自動で次へ進みます。</span>
       </section>
@@ -14250,7 +14251,7 @@ body.compact .card .topline .icon-trash {{
     <div class="help-intro">
       <b>FH6 で取得したペイントを、検索・比較・整理・バックアップするためのレポートです。</b>
       判定、タグ、メモ、お気に入り、後で確認、作成者カラーなどはブラウザ側に保存します。
-      HTML 上の操作は、FH6 の GameSave を削除・移動・リネーム・上書きしません。
+      HTML 上の操作は、FH6 の GameSave を削除・移動・名前の変更・上書きしません。
     </div>
 
     <section class="help-fh6-move-workflow" aria-labelledby="helpFh6MoveWorkflowTitle">
@@ -14309,7 +14310,7 @@ body.compact .card .topline .icon-trash {{
           <b>未決定 / お気に入り / 後で確認 / 新規 / 類似候補</b> をクリックすると、対応する絞り込み条件を直接オン・オフできます。
         </p>
         <div class="help-tip">
-          同じ項目で複数候補を選ぶと <b>OR</b>、異なる項目を組み合わせると <b>AND</b> で絞り込みます。
+          同じ項目で複数の候補を選ぶと、どれかに一致するペイントを表示します。違う項目を組み合わせると、すべてに一致するペイントだけになります。
         </div>
       </section>
 
@@ -14334,7 +14335,7 @@ body.compact .card .topline .icon-trash {{
         <p>
           例: <code>v:0363</code>、<code>v:Porsche</code>、
           <code>c:DemoWorks n:&quot;デモペイント 001&quot;</code>、<code>t:デモ c:DemoWorks</code>。
-          空白を含む値はダブルクォートで囲みます。複数の条件を指定した場合は AND 検索です。
+          空白を含む値はダブルクォートで囲みます。複数の条件を書くと、すべてに一致するペイントを表示します。
         </p>
       </section>
 
@@ -14546,7 +14547,7 @@ body.compact .card .topline .icon-trash {{
         <p><span class="help-path">その他の操作 → 連続整理</span></p>
         <p>
           「次の未決定へ」と、未完了車種の「最初 / 前 / 次」を利用できます。
-          <b>連続整理: ON</b> では、<kbd>K</kbd> / <kbd>D</kbd> で判定した直後に、現在の表示順で次の未決定カードへ自動移動します。
+          <b>連続整理: オン</b> では、<kbd>K</kbd> / <kbd>D</kbd> で判定した直後に、現在の表示順で次の未決定カードへ自動移動します。
           <kbd>U</kbd> では自動移動しません。
         </p>
       </section>
@@ -14557,7 +14558,7 @@ body.compact .card .topline .icon-trash {{
         <h4>レポート情報</h4>
         <p><span class="help-path">上部ツールバー → レポート情報</span></p>
         <p>
-          <b>「概要・進捗」</b>では、保存領域、件数、重複、車両 DB、最終スキャン、サムネイル方式、ビルド、UI 状態、保存方式、整理件数・整理進捗・選択数・新規判定基準を確認できます。
+          <b>「概要・進捗」</b>では、保存領域、件数、重複、車両 DB、最終スキャン、サムネイル方式、バージョン、画面の状態、保存方式、整理件数・整理進捗・選択数・新規判定基準を確認できます。
           下部の <b>「利用準備」</b>では、ブラウザ保存、レポートデータ整合性、サムネイル方式を確認し、そのまま動作診断へ進めます。
           「表示 / 残す / 削除候補 / 未決定」の件数ボタンは絞り込みにも使えます。
         </p>
@@ -14575,11 +14576,11 @@ body.compact .card .topline .icon-trash {{
       <section class="help-section">
         <h4>ユーザーデータ保存・復元</h4>
         <p>
-          判定、タグ、メモ、お気に入り、後で確認、作成者カラー、UI 状態、絞り込みプリセットなどは、通常ブラウザの <code>localStorage</code> に保存します。
-          <code>localStorage</code> を利用できない環境では、一時メモリへ切り替わります。
+          判定、タグ、メモ、お気に入り、後で確認、作成者カラー、画面の状態、絞り込みプリセットなどは、通常ブラウザの <b>データ保存領域</b> に保存します。
+          <b>データ保存領域</b> を利用できない環境では、一時メモリへ切り替わります。
         </p>
         <p>
-          <b>ユーザーデータ保存</b>は、判定・メタデータ・作成者カラーに加え、UI 状態とスキャン状態を JSON へ保存します。
+          <b>ユーザーデータ保存</b>は、判定・メタデータ・作成者カラーに加え、画面の状態とスキャン状態を JSON へ保存します。
           <b>ユーザーデータ復元</b>では、プレビュー後に「現在データと統合」または「完全に置換」を選べます。
           <b>判定バックアップ</b>は、主に残す / 削除候補の判定だけを保存する軽量版です。
         </p>
@@ -14614,14 +14615,14 @@ body.compact .card .topline .icon-trash {{
             <tr><td>全件 CSV</td><td>全ペイントを出力します。現在の判定・タグ・メモ・お気に入り・後で確認を反映します。</td></tr>
             <tr><td>表示中 CSV</td><td>現在表示しているカードだけを、画面上の並び順と同じ行順で出力します。</td></tr>
             {'<tr><td>Excel</td><td>レポート生成時の <code>livery-organizer-for-fh6.xlsx</code> です。サムネイルを含みますが、HTML を開いた後の判定変更はリアルタイムには反映しません。</td></tr>' if export_excel else ""}
-            <tr><td>ユーザーデータ JSON</td><td>判定、タグ、メモ、お気に入り、後で確認、作成者カラー、UI 状態、スキャン状態をブラウザから保存します。別 PC への整理内容の移行にも使えます。</td></tr>
+            <tr><td>ユーザーデータ JSON</td><td>判定、タグ、メモ、お気に入り、後で確認、作成者カラー、画面の状態、スキャン状態をブラウザから保存します。別 PC への整理内容の移行にも使えます。</td></tr>
             <tr><td>判定バックアップ JSON</td><td>残す / 削除候補を中心に保存する軽量バックアップです。</td></tr>
           </tbody>
         </table>
         <p>
           サムネイルを HTML に埋め込む設定なら、HTML 単体で移動できます。
           <code>thumbnails</code> 参照方式では、HTML とフォルダを一緒にコピーしてください。
-          HTML だけを別 PC へ移しても元ブラウザの <code>localStorage</code> は移らないため、整理内容はユーザーデータ保存 / 復元で移行します。
+          HTML だけを別 PC へ移しても元ブラウザの <b>データ保存領域</b> は移らないため、整理内容はユーザーデータ保存 / 復元で移行します。
         </p>
         <p>
           通常出力は HTML です。「Excel（.xlsx）も作る」をオンにした場合は Excel も作ります。
@@ -14761,7 +14762,7 @@ body.compact .card .topline .icon-trash {{
         <h4>GameSave と安全性</h4>
         <p>
           Livery Organizer for FH6 は、GameSave と FH6 本体アセットを <b>読み取り対象</b>として扱います。
-          レポート生成や HTML 上の整理操作は、GameSave 内のファイルを削除・移動・リネーム・上書きしません。
+          レポート生成や HTML 上の整理操作は、GameSave 内のファイルを削除・移動・名前の変更・上書きしません。
           出力先に GameSave 配下を指定した場合は、レポート生成前に拒否します。
         </p>
         <p>
@@ -15112,10 +15113,10 @@ function updateStorageStatus() {{
   if (!el) return;
   if (persistentStorage) {{
     el.textContent = "ブラウザ保存";
-    el.title = "localStorageを使用しています";
+    el.title = "ブラウザに保存しています";
   }} else {{
     el.textContent = "一時メモリ";
-    el.title = "localStorageが利用できないため、このタブを閉じると未バックアップの変更は失われます";
+    el.title = "ブラウザに保存できないため、このタブを閉じると未バックアップの変更は失われます";
   }}
 }}
 
@@ -17354,7 +17355,7 @@ function updateFh6NavigatorPlan(instance, total) {{
   const wrap = plan.usesLeftWrap && plan.horizontal > 1 ? ` / 左循環後 +${{settings.wrapDelayMs}}ms` : "";
   const reset = settings.resetOrigin
     ? ` / 初期位置: <b>ESC → RET</b>（${{settings.resetEscDelayMs}}ms / ${{settings.resetRetDelayMs}}ms）`
-    : " / 初期位置リセット: OFF";
+    : " / 初期位置リセット: オフ";
   const operation = settings.resetOrigin ? `ESC → RET　${{plan.operation}}` : plan.operation;
   el.innerHTML = `<b>#${{String(slotNumber).padStart(Math.max(3,String(total).length),"0")}} / #${{String(plan.column).padStart(3,"0")}}${{plan.row}}</b>　操作: <b>${{operation}}</b>　最終実スロット #${{total}}${{wrap}}${{reset}}`;
 }}
@@ -20998,7 +20999,7 @@ async function runSelfDiagnostics() {{
       "fh6MyDesignSection","fh6MyDesignViewport","fh6MyDesignTrack","fh6MyDesignPrev","fh6MyDesignNext","fh6MyDesignPosition"
     ];
     const checks = [
-      ["ビルド", FH6_BUILD === "v{VERSION}", FH6_BUILD],
+      ["バージョン", FH6_BUILD === "v{VERSION}", FH6_BUILD],
       ["UI初期化", document.getElementById("uiStatus")?.textContent === "正常", document.getElementById("uiStatus")?.textContent || "不明"],
       ["ペイントカード", cards.length > 0, `${{cards.length}}件`],
       ["カードキー一意", integrity.missingCardKeys.length === 0 && integrity.duplicateCardKeys.length === 0,
@@ -21978,7 +21979,7 @@ function goToNextUnfinishedVehicle(fromCard = null) {{
 function updateSequentialReviewUi() {{
   const button = document.getElementById("sequentialModeToggle");
   if (!button) return;
-  button.textContent = sequentialReviewMode ? "連続整理: ON" : "連続整理: OFF";
+  button.textContent = sequentialReviewMode ? "連続整理: オン" : "連続整理: オフ";
   button.classList.toggle("active", sequentialReviewMode);
   button.setAttribute("aria-pressed", sequentialReviewMode ? "true" : "false");
 }}
