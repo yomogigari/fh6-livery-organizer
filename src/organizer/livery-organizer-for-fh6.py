@@ -12846,6 +12846,35 @@ body.fh6-my-design-view-mode .fh6-my-design-column {{
   margin-top:7px;
 }}
 
+/* 通常表示のFH6マイデザイン順は列の幅が240px前後まで狭くなるので、余白を詰めて、番号・プレビュー・削除済みを1行に収めます。 */
+.card .topline > .pill {{
+  white-space:nowrap;
+}}
+body.fh6-my-design-view-mode:not(.compact) .fh6-my-design-column .card .topline {{
+  gap:3px;
+}}
+body.fh6-my-design-view-mode:not(.compact) .fh6-my-design-column .card .topline > * {{
+  flex:none;
+}}
+body.fh6-my-design-view-mode:not(.compact) .fh6-my-design-column .card .topline .fh6-move-target-caption {{
+  padding:3px 4px;
+}}
+body.fh6-my-design-view-mode:not(.compact) .fh6-my-design-column .card .topline > .pill,
+body.fh6-my-design-view-mode:not(.compact) .fh6-my-design-column .card .topline .pill.fh6-move-target-trigger {{
+  padding:3px;
+  font-size:10px;
+}}
+body.fh6-my-design-view-mode:not(.compact) .fh6-my-design-column .card .topline .pill.fh6-move-target-trigger {{
+  min-width:0;
+  padding:3px 5px;
+}}
+body.fh6-my-design-view-mode:not(.compact) .fh6-my-design-column .card .topline .pill.fh6-my-design-position::after {{
+  content:none !important;
+}}
+body.fh6-my-design-view-mode:not(.compact) .fh6-my-design-column .card .topline .icon-trash {{
+  width:24px;
+}}
+
 /* 幅の狭いコンパクトのFH6マイデザイン順でも、番号・プレビュー・削除済みを1行に収めます。 */
 body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline {{
   gap:2px;
