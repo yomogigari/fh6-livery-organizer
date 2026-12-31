@@ -6461,7 +6461,7 @@ def write_report(
       <dt class="compact-optional-vinyl compact-detail-label">バイナル数</dt><dd class="compact-optional-vinyl compact-detail-value">{f"{r.vinyl_count:,}" if r.vinyl_count is not None else "—"}</dd>
     </dl>
 
-    <p class="desc compact-optional-description">{html.escape(r.description or "—")}</p>
+    <p class="desc compact-optional-description{"" if r.description else " is-empty"}">{html.escape(r.description or "—")}</p>
     <div class="card-sub">
       <div class="vehicle-meta compact-optional-make-year">{
         (f'<button class="link-filter" type="button" data-filter-type="make" data-filter-value="{html.escape((r.vehicle_make or "").lower())}">{html.escape(r.vehicle_make)}</button>' if r.vehicle_make else html.escape(report_fallback_manufacturer))
@@ -8734,9 +8734,8 @@ header {{
   padding:10px;
   border:1px solid var(--line);
   border-radius:16px;
-  background:color-mix(in srgb, Canvas 94%, transparent);
+  background:var(--surface-elevated);
   box-shadow:var(--shadow-lg);
-  backdrop-filter:blur(18px);
 }}
 
 .filter-panel {{
@@ -9100,8 +9099,7 @@ main {{
   margin:-12px -14px 10px;
   padding:10px 12px;
   border-bottom:1px solid var(--line);
-  background:color-mix(in srgb, Canvas 95%, transparent);
-  backdrop-filter:blur(16px);
+  background:var(--surface-elevated);
 }}
 
 .report-info-head > div {{
@@ -9139,7 +9137,7 @@ body.dark-theme .filter-panel,
 body.dark-theme .secondary-actions,
 body.dark-theme .report-info-panel,
 body.dark-theme .report-info-head {{
-  background:color-mix(in srgb, #171b22 94%, transparent);
+  background:#171b22;
   border-color:var(--line);
 }}
 
@@ -9447,9 +9445,8 @@ body.dark-theme .report-info-head {{
   padding:9px;
   border:1px solid var(--line);
   border-radius:15px;
-  background:color-mix(in srgb, Canvas 95%, transparent);
+  background:var(--surface-elevated);
   box-shadow:var(--shadow-lg);
-  backdrop-filter:blur(18px);
 }}
 
 .stat-quick-filter-head {{
@@ -9527,7 +9524,7 @@ body.dark-theme .report-info-head {{
 }}
 
 body.dark-theme .stat-quick-filter-panel {{
-  background:color-mix(in srgb, #171b22 95%, transparent);
+  background:#171b22;
   border-color:var(--line);
 }}
 
@@ -12366,10 +12363,10 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator
   min-width:7px;
   padding-left:3px;
   border-left:1px solid color-mix(in srgb, CanvasText 18%, transparent);
-  font-size:8px;
+  font-size:11px;
   font-weight:800;
   line-height:12px;
-  opacity:.56;
+  opacity:.8;
 }}
 .creator-color-button:hover:not(:disabled) .creator-color-chevron,
 .creator-color-button[aria-expanded="true"] .creator-color-chevron {{
@@ -12391,9 +12388,8 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator
   padding:10px;
   border:1px solid var(--line);
   border-radius:14px;
-  background:color-mix(in srgb, Canvas 96%, transparent);
+  background:var(--surface-elevated);
   box-shadow:var(--shadow-lg);
-  backdrop-filter:blur(18px);
 }}
 .creator-color-palette-head {{
   display:flex;
@@ -12547,6 +12543,28 @@ header > :not(.stat-quick-filter-panel) {{
   margin-top:14px;
   padding:9px 18px;
 }}
+.card .desc.is-empty {{
+  display:none !important;
+}}
+/* 小さいボタンは、見た目より広い範囲で押せるようにします。 */
+.tag-add::after,
+.creator-color-button::after {{
+  content:"";
+  position:absolute;
+  inset:-5px -4px;
+}}
+.creator-color-button {{
+  position:relative;
+}}
+/* 選んだ整理状態のボタンは、カードの枠と同じ色にします。 */
+.decision button.active:is([data-state="keep"], [data-compare-state="keep"]) {{
+  border-color:var(--good);
+  background:color-mix(in srgb, var(--good) 20%, var(--surface));
+}}
+.decision button.active:is([data-state="delete"], [data-compare-state="delete"]) {{
+  border-color:var(--bad);
+  background:color-mix(in srgb, var(--bad) 20%, var(--surface));
+}}
 
 /* 枚数の少ない車種を横に並べます。幅（列の数）は layoutCarGroups が決めます。 */
 #groupedSections {{
@@ -12566,8 +12584,11 @@ body.compact #groupedSections {{
 #groupedSections > :not(.car-group) {{
   grid-column:1 / -1;
 }}
+/* まとまりの外は描画されないので、カードの枠（残す・削除候補・キー操作の位置）の分だけ内側に余白を取ります。 */
 #groupedSections .car-group {{
   min-width:0;
+  margin-inline:-5px;
+  padding:0 5px 5px;
   contain-intrinsic-size:auto 280px auto 540px;
 }}
 .car-group[data-packed="1"] > .group-heading {{
@@ -12780,6 +12801,12 @@ body:not(.header-scrolled) .scroll-top-float {{
 body.fh6-my-design-view-mode .fh6-my-design-column {{
   content-visibility:auto;
   contain-intrinsic-size:auto 300px auto 400px;
+  overflow-clip-margin:4px;
+}}
+/* カードの枠（残す・削除候補の色）の上端が、列の並びの外で切れないようにします。 */
+body.fh6-my-design-view-mode #fh6MyDesignTrack {{
+  margin-top:-4px;
+  padding-top:4px;
 }}
 
 /* カードの配置：画像の下に題名・作成者を置き、選択・お気に入り・後で確認は画像の角、
@@ -13284,16 +13311,17 @@ body.compact .card .topline .icon-trash {{
 
 /* タグを付ける「+」と、よく使うタグの小さな画面 */
 .tag-add {{
+  position:relative;
   flex:0 0 auto;
-  width:20px;
-  height:18px;
+  width:26px;
+  height:20px;
   min-height:0;
   padding:0;
   border:1px dashed color-mix(in srgb, var(--accent) 55%, var(--line));
   border-radius:9px;
   color:var(--muted);
-  font-size:12px;
-  line-height:14px;
+  font-size:14px;
+  line-height:16px;
 }}
 .tag-add:hover:not(:disabled) {{
   transform:none;
