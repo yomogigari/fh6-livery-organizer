@@ -12240,6 +12240,11 @@ body:not(.compact):not(.fh6-my-design-view-mode) .card dl dd.fh6-normal-creator-
 body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator-color-badge {{
   margin-left:-7px;
 }}
+/* 色を付けたときは枠が見えるので、カードの縁に接しないように、枠の左端を他のカード情報と揃えます。 */
+body:not(.compact):not(.fh6-my-design-view-mode) .card dl dd.fh6-normal-creator-row .creator-color-badge.creator-colored,
+body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator-color-badge.creator-colored {{
+  margin-left:0;
+}}
 
 /* =======================================================================
    v0.4.60-r07 — CSSテーマ参照の整理
@@ -12274,7 +12279,7 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator
   max-width:100%;
   padding:1px 2px 1px 6px;
   border:1px solid transparent;
-  border-radius:999px;
+  border-radius:6px;
   vertical-align:middle;
 }}
 /* 作成者のまとめ：代表名の下の行に、FH6の作成者名（旧名）を小さく出します（欄が狭くても途中で折り返さないように）。 */
@@ -12884,10 +12889,10 @@ body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline {{
   gap:2px;
 }}
 body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .fh6-move-target-caption {{
-  padding:2px 4px;
+  padding:2px;
 }}
 body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .pill.fh6-move-target-trigger {{
-  padding:2px 3px;
+  padding:2px;
 }}
 body.compact.fh6-my-design-view-mode .fh6-my-design-column .card .topline .pill.fh6-my-design-position::after {{
   content:none !important;
