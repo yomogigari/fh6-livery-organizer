@@ -6663,8 +6663,8 @@ main {{ padding:20px; width:100%; max-width:none; margin:0; }}
 .applied-unknown {{ opacity:.65; }}
 h3.vehicle {{ margin:10px 0 2px; font-size:19px; }}
 h4 {{ margin:10px 0 4px; font-size:16px; }}
-.vehicle-meta {{ font-size:12px; opacity:.78; margin-top:2px; }}
-.asset {{ font-size:11px; opacity:.58; overflow-wrap:anywhere; }}
+.vehicle-meta {{ font-size:12px; margin-top:2px; }}
+.asset {{ font-size:11px; overflow-wrap:anywhere; }}
 .counterbar {{
   display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; font-size:12px;
 }}
@@ -6677,7 +6677,7 @@ body.compact .card img, body.compact .noimg {{ aspect-ratio:2/1; }}
 body.compact .body {{ padding:9px; }}
 body.compact .desc {{ display:none; }}
 body.compact details {{ display:none; }}
-.desc {{ margin:0 0 10px; min-height:1.4em; opacity:.8; }}
+.desc {{ margin:0 0 10px; min-height:1.4em; }}
 dl {{
   display:grid; grid-template-columns:80px 1fr; gap:4px 8px;
   font-size:13px; margin:10px 0;
@@ -6695,7 +6695,7 @@ details {{ font-size:12px; margin-top:8px; }}
 }}
 .authorship-audit summary {{ cursor:pointer; font-weight:700; line-height:1.35; }}
 .authorship-audit-status {{ font-weight:800; }}
-.authorship-audit-score {{ opacity:.72; font-weight:600; }}
+.authorship-audit-score {{ font-weight:600; }}
 .authorship-audit-body {{ margin-top:7px; line-height:1.45; }}
 .authorship-audit-body p {{ margin:0 0 6px; }}
 .authorship-audit-columns {{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }}
@@ -6707,6 +6707,7 @@ details {{ font-size:12px; margin-top:8px; }}
 .authorship-audit-not-assessable .authorship-audit-status {{ color:var(--muted); }}
 .hidden {{ display:none !important; }}
 .small {{ font-size:12px; opacity:.72; }}
+.card .small {{ opacity:1; }}
 @media (max-width:600px) {{
   main {{ padding:12px; }}
   header {{ padding:10px 12px; }}
@@ -6718,7 +6719,7 @@ details {{ font-size:12px; margin-top:8px; }}
   --accent2:#8b5cf6;
   --good:#1f9d61;
   --bad:#d84a4a;
-  --muted:#7b8497;
+  --muted:#565f70;
   --panel:color-mix(in srgb, Canvas 94%, CanvasText 6%);
   --line:color-mix(in srgb, CanvasText 16%, transparent);
 }}
@@ -7446,7 +7447,7 @@ body.my-design-sort-mode .pill.my-design-index {{
 .compare-badge.reason {{ border-color:color-mix(in srgb, var(--accent) 55%, var(--line)); }}
 .compare-badge.newest {{ font-weight:850; }}
 .compare-meta {{ display:grid; grid-template-columns:max-content 1fr; gap:3px 8px; margin:0; font-size:11px; }}
-.compare-meta dt {{ font-weight:700; opacity:.78; }}
+.compare-meta dt {{ font-weight:700; }}
 .compare-meta dd {{ margin:0; min-width:0; overflow-wrap:anywhere; }}
 .compare-description {{ margin:0; font-size:11px; line-height:1.45; }}
 .compare-item-actions {{ display:flex; flex-wrap:wrap; gap:6px; margin-top:auto; }}
@@ -7986,6 +7987,7 @@ summary:focus-visible {{
 .mobile-bottom-nav button {{ border-radius:12px; }}
 
 body.dark-theme {{
+  --muted:#a9b1c1;
   --surface:#171b22;
   --surface-elevated:#1b2028;
   --control-bg:#1d222b;
@@ -11731,19 +11733,15 @@ body.compact:not(.fh6-my-design-view-mode) .card dl dd {{
 }}
 body.compact:not(.fh6-my-design-view-mode) .card dl dd.fh6-normal-creator-row::before {{
   content:"@ ";
-  opacity:.6;
 }}
 body.compact:not(.fh6-my-design-view-mode) .card dl dd.fh6-normal-upload-date-row::before {{
   content:"UP ";
-  opacity:.6;
 }}
 body.compact:not(.fh6-my-design-view-mode) .compact-detail-value.compact-optional-acquired::before {{
   content:"取得 ";
-  opacity:.6;
 }}
 body.compact:not(.fh6-my-design-view-mode) .compact-detail-value.compact-optional-vinyl::before {{
   content:"バイナル ";
-  opacity:.6;
 }}
 body.compact:not(.fh6-my-design-view-mode) .card .decision {{
   gap:3px;
@@ -12288,7 +12286,6 @@ body.fh6-my-design-view-mode .fh6-my-design-column .fh6-creator-display .creator
   margin-top:1px;
   font-size:.86em;
   line-height:1.3;
-  color:var(--muted);
   overflow-wrap:anywhere;
 }}
 .creator-color-badge.creator-colored {{
@@ -13038,7 +13035,6 @@ body:not(.compact):not(.fh6-my-design-view-mode) .card dl {{
   align-items:center;
   gap:3px 6px;
   margin:3px 0 0;
-  color:var(--muted);
   font-size:11px;
 }}
 body:not(.compact):not(.fh6-my-design-view-mode) .card dl > * {{
@@ -13185,7 +13181,6 @@ body.compact .card .topline .icon-trash {{
   overflow-wrap:anywhere;
 }}
 .compare-vehicle-user-data {{
-  color:var(--muted);
   font-size:12px;
 }}
 .compare-meta dd.differs,
@@ -13199,7 +13194,6 @@ body.compact .card .topline .icon-trash {{
   font-weight:800;
 }}
 .compare-meta small {{
-  opacity:.8;
 }}
 .compare-diff-note {{
   margin:-4px 0 10px;
