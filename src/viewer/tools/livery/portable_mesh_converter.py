@@ -65,7 +65,9 @@ MAX_CONVERTER_RESIDENT_BYTES = 2 * 1024 * 1024 * 1024
 # 34（2026-12-22）：頂点の法線を PositionScale で割らないようにした（source_skeleton_pose.transform_source_geometry・
 # Rust の mesh.rs）。割ると軸ごとの大きさが違う部品ほど法線が傾いていた（2992 のドアは中央 20 度）。古い GLB は法線が
 # 違うので上げた（並行の担当とぶつかったら、まとめで番号を上げ直す）。
-LOCAL_CHASSIS_FORMAT_REVISION = 34
+# 35（2026-12-31）：ホイールの BC7 の陰の画像を、B でなく A で読む記録にした（source_stock_glb の PART_AO_WHEEL_BC7_CHANNEL）。
+# 古い GLB は陰のチャンネルと倍率が違うので上げた（並行の担当とぶつかったら、まとめで番号を上げ直す）。
+LOCAL_CHASSIS_FORMAT_REVISION = 35
 # ボディーキットの重ね合わせの GLB（…-bodykit-<番号>.overlay-firstparty-v<版>.glb）の版。同じ変換で作るので、
 # 車体の変換（許可面など）を変えて LOCAL_CHASSIS_FORMAT_REVISION を上げたら、これも上げる（名前の鍵はゲームの
 # ファイルの SHA だけで、上げないと古い変換の結果を使い続ける）。2026-11-20 にトランクの許可面の直しで 2 → 3。

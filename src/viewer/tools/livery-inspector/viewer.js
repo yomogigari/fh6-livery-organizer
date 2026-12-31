@@ -13,7 +13,7 @@ import {wheelTireInspectionRequest, wheelTireInspectionKeep, isolateFinalWheelTi
   from './wheel-tire-final-scene-isolation.mjs';
 import {sourceBoundWheelPaintRoute} from './wheel-material-source-router.mjs';
 import {sourceWheelFinishEvidence, wheelFinishDecision} from './wheel-finish-source-gate.mjs';
-import {sourceWheelPrimaryPaintStandard, sourceWheelStandardAutoEligible, sourceWheelFinishHasExactMeshRoute} from './wheel-paint-source-color.mjs';
+import {applyCandyWheelLayer, sourceWheelPrimaryPaintStandard, sourceWheelStandardAutoEligible, sourceWheelFinishHasExactMeshRoute} from './wheel-paint-source-color.mjs';
 import {validateSourceMeshFinishEvidence, sourceMeshFinishForPaintMesh, sourceFinishTrialColor}
   from './source-mesh-finish.mjs';
 import {researchSourceFinishCandidate, researchSourceFinishFlakeInput} from './source-finish-pbr.mjs';
@@ -50,6 +50,8 @@ import {measureSyntheticOpfsIo} from './gpu-atlas-synthetic-opfs-probe.js';
 import {measureSparseAtlasTiles} from './gpu-atlas-sparse-tile-probe.js';
 import {createDemoVehicleMosaic, normalizedDemoStrength, maskedDemoText} from './demo-privacy.js';
 import {installPlainPaintMenu} from './plain-paint.mjs';
+import {installOpenOrder} from './open-order.mjs';
+import {installSlideshow} from './slideshow.mjs';
 import {createFpsMonitor, lowerImageQualityTier, softwareRendererMatch} from './render-health.mjs';
 
 // ---- 「HDR の見え方に寄せる」の表示の色域（2026-11-29）----
@@ -1462,6 +1464,30 @@ const plainPaintMenu = installPlainPaintMenu({
   stockField: {field: document.querySelector('#plain-paint-stock-field'),
     checkbox: document.querySelector('#plain-paint-stock')},
 });
+// 前後のペイントへの切り替え（2026-12-26。目録の open_order があるときだけ出す。open-order.mjs）
+const openOrderControls = installOpenOrder({
+  group: document.querySelector('#open-order'),
+  previousButton: document.querySelector('#open-order-previous'),
+  nextButton: document.querySelector('#open-order-next'),
+  position: document.querySelector('#open-order-position'),
+  t, onStatus: setStatus,
+  onMove: () => slideshowControls.moved(),
+  // 並べる窓では出さない（左右のページは Organizer の 2 つのペイントを比べるため）
+  hidden: sideBySide,
+});
+// 並びのペイントの自動の切り替え（2026-12-31。slideshow.mjs）
+const slideshowControls = installSlideshow({
+  group: document.querySelector('#slideshow'),
+  button: document.querySelector('#slideshow-toggle'),
+  select: document.querySelector('#slideshow-seconds'),
+  t, onStatus: setStatus, hidden: sideBySide,
+  hasOrder: () => openOrderControls.available(),
+  onOpened: result => openOrderControls.opened(result),
+  rotation: {get: () => controls.autoRotate, set: setSlideshowRotation},
+  busy: () => rmCaptureBusy || Boolean(rmCaptureFormat) || partOptionSwitching
+    || Boolean(document.querySelector('.lo4-help-backdrop:not([hidden])')),
+  onSeconds: value => saveViewerDisplaySetting('slideshow_seconds', value),
+});
 function updateQuitViewerButton() {
   let available = false;
   try {
@@ -1551,6 +1577,7 @@ function failViewer(message) {
   const delivered = reportViewerStage('error', reason);
   try { viewerEvent('error', reason); } catch (_ignored) {}
   try { installRecoveryControls(); } catch (_ignored) {}
+  try { slideshowControls.failed(); } catch (_ignored) { /* 用意の前 */ }
   let finalized = false;
   const finish = () => {
     if (finalized) return;
@@ -2280,7 +2307,7 @@ function applyGroundShadowCasterFlags(root) {
     if (!child.isMesh) return;
     const category = meshCategory(child);
     child.castShadow = category !== 'glass' && category !== 'hidden'
-      && !child.userData?.lo4fh6_factory_livery_sticker_shown;
+      && (!child.userData?.lo4fh6_factory_livery_sticker_shown || child.userData?.lo4PlateSolid === true);
   });
 }
 
@@ -6377,7 +6404,9 @@ function stockLiveryTextureForMesh(mesh) {
   return {texture: stockLiveryRepeat(texture), rmao: stockLiveryRepeat(rmao),
     roughnessShift: Number.isFinite(shift) ? Math.max(-1, Math.min(1, shift)) : 0,
     // 透明度で部品を切り抜く層（2026-12-22。材質の AlphaTransparencyBool が真。stock_livery.alpha_cutout_reference）
-    cutout: layer.alpha_cutout === true};
+    cutout: layer.alpha_cutout === true,
+    // カーボンの地に重ねる層（2026-12-26。4313）：模様を重ねない所に見せるカーボンの色。無ければ部品の地の色のまま
+    ground: /^#[0-9a-f]{6}$/i.test(String(layer.ground_hex || '')) ? new THREE.Color(layer.ground_hex) : null};
 }
 // 純正の模様を貼った部品の数（機械の確かめ。2026-12-15）：結び付きごとに、塗装の部品の数と模様を貼った数。
 // 画像があるのに 1 つも貼られない車（結び付きの違い・部品の扱いの違い）を撮影の道具で見つける。
@@ -6433,6 +6462,8 @@ function addStockLiveryToMaterial(material, stock) {
     shader.uniforms.lo4StockRmaoEnabled = {value: rmao ? 1.0 : 0.0};
     shader.uniforms.lo4StockRoughnessShift = {value: stock.roughnessShift || 0};
     shader.uniforms.lo4StockCutout = {value: stock.cutout ? 1.0 : 0.0};
+    shader.uniforms.lo4StockGround = {value: stock.ground || new THREE.Color(0, 0, 0)};
+    shader.uniforms.lo4StockGroundEnabled = {value: stock.ground ? 1.0 : 0.0};
     if (shader.uniforms.lo4FactoryEnabled) shader.uniforms.lo4FactoryEnabled.value = 0.0;
     const vertexAnchor = '#include <worldpos_vertex>';
     const fragmentAnchor = 'lo4HasSelectedSlot = lo4SelectedSlot >= 0.0 ? 1.0 : 0.0;';
@@ -6450,12 +6481,14 @@ function addStockLiveryToMaterial(material, stock) {
       uniform float lo4StockRmaoEnabled;
       uniform float lo4StockRoughnessShift;
       uniform float lo4StockCutout;
+      uniform vec3 lo4StockGround;
+      uniform float lo4StockGroundEnabled;
       varying vec2 lo4StockLiveryUv;`).replace(fragmentAnchor, `${fragmentAnchor}
       vec4 lo4StockLivery = texture2D(lo4StockLiveryMap, lo4StockLiveryUv);
       // 切り抜く層：模様の透明度（A × 別の透明度の画像の R）が 0.5 を下回る画素は描かない（car_automotive_paint の
       // AlphaTransparencyBool。2026-12-22）。描く画素は模様の色そのもの
       if (lo4StockCutout > 0.5 && lo4StockLivery.a < 0.5) discard;
-      diffuseColor.rgb = mix(diffuseColor.rgb, lo4StockLivery.rgb, lo4StockCutout > 0.5 ? 1.0 : lo4StockLivery.a);`);
+      diffuseColor.rgb = mix(mix(diffuseColor.rgb, lo4StockGround, lo4StockGroundEnabled), lo4StockLivery.rgb, lo4StockCutout > 0.5 ? 1.0 : lo4StockLivery.a);`);
     // 粗さ・金属度は three.js の材質の値を決める段（lights_physical_fragment）の直前で寄せる
     const lightsAnchor = '#include <lights_physical_fragment>';
     material.userData.lo4StockLiveryRmaoApplied = Boolean(rmao) && shader.fragmentShader.includes(lightsAnchor);
@@ -6658,13 +6691,29 @@ function isGlassSheetSourceMesh(mesh) {
   return /(^|\/)glass[^/]*livery[^/]*\.modelbin$/.test(source);
 }
 
+// どの塗る場所にも結び付かない（Carbin の結び付けの値が 0 の）純正の模様の板か（2026-12-26）。車体のペイントと別の部品で、
+// 後ろのウイングの板（4313 917 LH の wing_a）、車名・グレードのバッジ（1294 Syclone の扉の文字・3750 Pajero の
+// フェンダーの文字）、注意書きのラベル等。ゲームのサムネイルでは、層のある別々のペイントでも同じ物が見える。
+function isUnboundLiveryPlate(mesh) {
+  return /^0{16}$/.test(String(mesh?.userData?.lo4fh6_material_binding_hash
+    || mesh?.userData?.lo4_material_binding_hash || mesh?.geometry?.userData?.lo4fh6_material_binding_hash || ''));
+}
+
+// 塗る場所に結び付かない板のうち、画像が全面で不透明の物（模様でなく、部品の表面そのもの）。深さを書き、影を落とす。
+// 窓の板のファイルの物は、窓のガラスの後に重ねる今までの描き方のまま。
+function isSolidLiveryPlate(mesh, record) {
+  return record?.texture?.opaque === true && isUnboundLiveryPlate(mesh) && !isGlassSheetSourceMesh(mesh);
+}
+
 // 純正の模様を見せるか：デザインに層が無く、板に結び付く記録がメーカー指定のとき（描画の契約 factory_livery_stickers）。
 // ゲームでは、層のあるデザインでは板の模様は見えない（Car 1477・4212 のサムネイル）。
 function factoryLiveryStickerShown(mesh) {
-  const proof = renderContract?.factory_livery_stickers;
-  if (proof?.schema !== 'lo4fh6.factory-livery-sticker.v1' || proof.visible !== true) return false;
   const record = factoryLiveryStickerRecord(mesh);
   if (!record?.texture?.file && !factoryLiveryStickerColorHex(record)) return false;
+  // 塗る場所に結び付かない板は、ペイントに置き換わる相手が無いので、いつも原本の材質で描く（2026-12-26）
+  if (isUnboundLiveryPlate(mesh)) return true;
+  const proof = renderContract?.factory_livery_stickers;
+  if (proof?.schema !== 'lo4fh6.factory-livery-sticker.v1' || proof.visible !== true) return false;
   const binding = String(mesh?.userData?.lo4fh6_material_binding_hash || mesh?.userData?.lo4_material_binding_hash || '')
     .toUpperCase();
   // 選んだ工場出荷色の項目の材質が NoDraw（シェーダー car_nodraw）の塗る場所の板は描かない（2026-12-22。4147 の
@@ -7714,6 +7763,7 @@ function applyViewerDisplayPreferences(preferences) {
     garageWallsOn = prefs.garage_walls;
     applyGarageWalls();
   }
+  slideshowControls.setSeconds(prefs.slideshow_seconds);
   if (prefs.auto_rotate === true && !controls.autoRotate && !sideBySide) {
     controls.autoRotate = true;
     rotateButton.setAttribute('aria-pressed', 'true');
@@ -8850,11 +8900,11 @@ async function buildPartAoAtlas(record, key) {
     uniforms: {sourceMap: {value: null}, signedSource: {value: false}, sourceChannel: {value: 0},
       sourceScale: {value: 1}},
     vertexShader: 'varying vec2 vUv;\nvoid main() {\n  vUv = position.xy * 0.5 + 0.5;\n  gl_Position = vec4(position.xy, 0.0, 1.0);\n}',
-    // 陰の値（記録の channel。BC4・R8 は R、BC7 は B。符号つきの BC4 は 0〜1 へ）
+    // 陰の値（記録の channel。BC4・R8 は R、BC7 は B、ホイールの BC7 は A。符号つきの BC4 は 0〜1 へ）
     fragmentShader: 'uniform sampler2D sourceMap;\nuniform bool signedSource;\nuniform int sourceChannel;\n'
       + 'uniform float sourceScale;\nvarying vec2 vUv;\nvoid main() {\n'
       + '  vec4 texel = texture2D(sourceMap, vUv);\n'
-      + '  float value = sourceChannel == 2 ? texel.b : texel.r;\n  if (signedSource) value = value * 0.5 + 0.5;\n'
+      + '  float value = sourceChannel == 3 ? texel.a : (sourceChannel == 2 ? texel.b : texel.r);\n  if (signedSource) value = value * 0.5 + 0.5;\n'
       // 開けた面を白にそろえる倍率（準備の _part_ao_scale）
       + '  value = min(1.0, value * sourceScale);\n'
       + '  gl_FragColor = vec4(value, value, value, 1.0);\n}',
@@ -8879,7 +8929,7 @@ async function buildPartAoAtlas(record, key) {
       if (result.status !== 'fulfilled' || !rect) { failed += 1; return; }
       material.uniforms.sourceMap.value = result.value;
       material.uniforms.signedSource.value = result.value.userData?.lo4PartFormat === 'bc4s';
-      material.uniforms.sourceChannel.value = record.maps[index]?.channel === 'b' ? 2 : 0;
+      material.uniforms.sourceChannel.value = ({b: 2, a: 3})[record.maps[index]?.channel] ?? 0;
       const scale = Number(record.maps[index]?.scale);
       // 上限は準備の PART_AO_SCALE_WIDE_LIMIT（値の幅が狭い陰の画像だけ 3 より大きい。2026-12-07）
       material.uniforms.sourceScale.value = Number.isFinite(scale) && scale >= 1 && scale <= 8 ? scale : 1;
@@ -9283,6 +9333,7 @@ function standardWheelPaintMaterial(mesh) {
     painted.roughness = finish.roughness;
     painted.metalness = finish.metalness;
     painted.envMapIntensity = finish.envMapIntensity;
+    if (record.primary_color_enabled === true) applyCandyWheelLayer(painted, finish.candyLayer);
   }
   painted.userData = {...material.userData, lo4fh6_wheel_standard_material_paint: group};
   painted.needsUpdate = true;
@@ -13499,16 +13550,17 @@ ${shader.fragmentShader.replace(chunk,
       }
       const channel = layerPlate ? 0 : (Number(record.texture.uv_channel) === 1 ? 1 : 0);
       const file = layerPlate ? layerPlate.file : record.texture.file;
-      const key = `factory-livery:${file}:${channel}:${layerPlate ? layerPlate.key : plateSurface.key}`;
+      const solid = !layerPlate && isSolidLiveryPlate(child, record);
+      const key = `factory-livery:${file}:${channel}:${layerPlate ? layerPlate.key : plateSurface.key}${solid ? ':solid' : ''}`;
       if (!neutralMaterials.has(key)) {
         neutralMaterials.set(key, trackMaterial(new THREE.MeshPhysicalMaterial({
           color: 0xffffff,
           map: sourceBodyTrimTextureView({hex: key, texture, channel, repeat: layerPlate ? [1, 1] : record.texture.repeat}),
-          transparent: true,
+          transparent: !solid,
           // 板どうしは深さを比べず、描く順で重ねる（stockPlateDrawOrder）。深さを書くと、同じ面の三角形どうしが
           // 角度によって入れ替わり、ちらつく（4145 の「12」と帯。2026-12-15）。
-          depthWrite: false,
-          alphaTest: layerPlate?.cutout ? 0.5 : 0.02,
+          depthWrite: solid,
+          alphaTest: layerPlate?.cutout ? 0.5 : solid ? 0 : 0.02,
           ...(layerPlate ? layerPlate.options : plateSurface.options),
           polygonOffset: true,
           polygonOffsetFactor: -2,
@@ -13517,6 +13569,11 @@ ${shader.fragmentShader.replace(chunk,
       }
       child.material = neutralMaterials.get(key);
       if (layerPlate) child.userData.lo4PlateLayerFile = layerPlate.file;
+      if (solid) {
+        child.userData.lo4PlateSolid = true;
+        child.castShadow = true;
+        return;
+      }
       stockPlateDrawOrder(child);
       child.castShadow = false;
     } else {
@@ -15111,12 +15168,31 @@ function retirePaintResources() {
   return retired;
 }
 
+// 影の段の材質が持ち続ける画像を外す（2026-12-26）。Three.js の影の段は、部品の材質の画像を共用の材質の uniform に
+// 入れて描き、次の部品に画像が無くても前の値を残す。車を替えて捨てた画像がここに残ると、次の影の段で閉じた画像
+// （大きさ 0）を GPU へ送り直して GL のエラーになり、その次のペイントのエラーの確かめで Viewer が止まっていた。
+const shadowStageMaterials = new Set();
+THREE.Object3D.prototype.onBeforeShadow = function (_renderer, _object, _camera, _shadowCamera, _geometry, material) {
+  if (!material?.isMaterial || shadowStageMaterials.has(material)) return;
+  shadowStageMaterials.add(material);
+  // 部品ごとに作られた影の段の材質は、その部品の材質と一緒に捨てられる
+  material.addEventListener('dispose', () => shadowStageMaterials.delete(material));
+};
+function forgetShadowStageTextures(released) {
+  for (const material of shadowStageMaterials) {
+    for (const uniform of Object.values(renderer.properties.get(material)?.uniforms || {})) {
+      if (released.has(uniform?.value)) uniform.value = null;
+    }
+  }
+}
+
 // 画像を捨て、画像の元（ImageBitmap）を、残す画像と共有していなければ閉じる。GPU で作ったペイントの画像の WebGL は
 // 手放す（読み込みごとに新しく作るので、溜まると Chromium が古い文脈から落とす。一番古いのは Viewer 本体の文脈）。
 function releaseTextures(textures, keepTextures) {
   const keptImages = new Set();
   for (const texture of keepTextures) if (texture.image) keptImages.add(texture.image);
   const released = new Set();
+  forgetShadowStageTextures(new Set([...textures].filter(texture => !keepTextures.has(texture))));
   for (const texture of textures) {
     if (keepTextures.has(texture)) continue;
     texture.dispose();
@@ -15309,6 +15385,7 @@ async function swapPaint(nextUrl) {
     // sessionStorage が使えなくても差し替えは続ける
   }
   paintSwapInProgress = true;
+  slideshowControls.moved();
   carSwapInProgress = !sameMesh;
   reportPaintSwap({accepted: true, same_mesh: sameMesh});
   if (!sameMesh) {
@@ -15577,6 +15654,8 @@ async function loadPackage() {
     updateDemoTitle();
     updateVehicleInfo();
     plainPaintMenu.update(manifest);
+    openOrderControls.update(manifest);
+    slideshowControls.update();
     const runtime = manifest.inspection_runtime || {};
     renderContract = runtime.render_contract || {};
     // 段階に分けた表示（2026-11-22）：first なら、ホイール・タイヤ・ブレーキと部品の色は後から足す
@@ -16251,6 +16330,16 @@ function toggleAutoRotate() {
   rotateButton.setAttribute('aria-pressed', String(controls.autoRotate));
   // 次に開いたときも同じ入・切にするよう、Viewer の設定に保存する（2026-11-28）
   saveViewerDisplaySetting('auto_rotate', controls.autoRotate);
+  slideshowControls.rotationChosen(controls.autoRotate);
+  if (controls.autoRotate) clearCameraViewSelection();
+  requestRender();
+}
+
+// スライドショーの間だけ自動回転にし、止めたら元に戻す（2026-12-31。Viewer の設定には保存しない）。starting は再生を始めたとき
+function setSlideshowRotation(on, starting) {
+  if (starting && driverViewState) frameCameraView('home');
+  controls.autoRotate = on === true && !driverViewState;
+  rotateButton.setAttribute('aria-pressed', String(controls.autoRotate));
   if (controls.autoRotate) clearCameraViewSelection();
   requestRender();
 }
@@ -16625,6 +16714,8 @@ function applyLanguage() {
   refreshGpuPaintStatus();
   updateDriverViewButtons();
   plainPaintMenu.apply();
+  openOrderControls.apply();
+  slideshowControls.apply();
   requestRender();
 }
 
@@ -17374,6 +17465,7 @@ function renderFrame(timestamp) {
     } else {
       setStatus('');
       reportViewerStage('complete');
+      slideshowControls.shown();
       // 全部そろった（撮影の道具はこの合図を待つ）
       viewerEvent('ready', '', {progressive: progressiveState});
       settleCompleteStageWaiters(true);

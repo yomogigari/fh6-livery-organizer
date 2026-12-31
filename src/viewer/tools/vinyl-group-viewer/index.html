@@ -13,8 +13,8 @@
   <h1 data-i18n="app.heading">バイナルグループ</h1>
   <span class="vg-top-count" id="vg-list-count"></span>
   <span class="vg-spacer"></span>
-  <button class="lo4-button" id="vg-choose-folder" data-i18n="top.choose_folder" hidden>保存のデータのフォルダーを選ぶ</button>
-  <button class="lo4-button" id="vg-reload" data-i18n="top.reload">一覧を読み直す</button>
+  <button class="lo4-button" id="vg-choose-folder" data-i18n="top.choose_folder" hidden>保存データのフォルダーを選ぶ</button>
+  <button class="lo4-button" id="vg-reload" data-i18n="top.reload">一覧を再読み込み</button>
   <label class="vg-inline"><span data-i18n="top.layout">一覧の配置</span>
     <select class="lo4-select" id="vg-layout">
       <option value="side" data-i18n="top.layout.side">左に縦の一覧</option>
@@ -33,22 +33,22 @@
       <p class="vg-strip-title" aria-hidden="true" data-i18n="list.strip_heading">マイバイナルグループ</p>
       <div class="vg-list-tools">
         <input class="lo4-input" id="vg-search" type="search" autocomplete="off" spellcheck="false"
-               data-i18n-placeholder="list.search_placeholder" placeholder="題名・作成者・説明で探す">
+               data-i18n-placeholder="list.search_placeholder" placeholder="タイトル・作成者・説明で探す">
         <select class="lo4-select" id="vg-sort" data-i18n-aria-label="list.sort_label" aria-label="並べ替え">
           <option value="date-desc" data-i18n="list.sort.date_desc">日付の新しい順</option>
           <option value="date-asc" data-i18n="list.sort.date_asc">日付の古い順</option>
           <option value="saved-desc" data-i18n="list.sort.saved_desc">取得の新しい順</option>
           <option value="saved-asc" data-i18n="list.sort.saved_asc">取得の古い順</option>
           <option value="fh6" data-i18n="list.sort.fh6" selected>FH6 の順</option>
-          <option value="title" data-i18n="list.sort.title">題名の順</option>
+          <option value="title" data-i18n="list.sort.title">タイトルの順</option>
           <option value="creator" data-i18n="list.sort.creator">作成者の順</option>
           <option value="shapes-desc" data-i18n="list.sort.shapes_desc">図形の多い順</option>
           <option value="shapes-asc" data-i18n="list.sort.shapes_asc">図形の少ない順</option>
         </select>
         <select class="lo4-select" id="vg-filter" data-i18n-aria-label="list.filter_label" aria-label="絞り込み">
           <option value="all" data-i18n="list.filter.all">すべて</option>
-          <option value="similar" data-i18n="list.filter.similar">似ている候補がある物</option>
-          <option value="used" data-i18n="list.filter.used">使っていそうなペイントがある物</option>
+          <option value="similar" data-i18n="list.filter.similar">似ている候補があるもの</option>
+          <option value="used" data-i18n="list.filter.used">使っていそうなペイントがあるもの</option>
         </select>
       </div>
     </div>
@@ -76,11 +76,11 @@
       <label class="vg-inline"><span data-i18n="view.mask">切り抜き</span>
         <select class="lo4-select" id="vg-mask-mode">
           <option value="cut" data-i18n="view.mask.cut">切り抜く（ペイントと同じ）</option>
-          <option value="black" data-i18n="view.mask.black">黒で描く（ゲームの縮小画像と同じ）</option>
+          <option value="black" data-i18n="view.mask.black">黒で描く（ゲームのサムネイルと同じ）</option>
         </select>
       </label>
-      <label class="vg-inline vg-check"><input type="checkbox" id="vg-compare"><span data-i18n="view.compare">ゲームの縮小画像と並べる</span></label>
-      <button class="lo4-button" id="vg-move-fh6" type="button" data-i18n="move.button" data-i18n-title="move.title" title="FH6 の「マイバイナルグループ」で、選んだ物の位置へ移動します（F キー）">FH6 で移動</button>
+      <label class="vg-inline vg-check"><input type="checkbox" id="vg-compare"><span data-i18n="view.compare">ゲームのサムネイルと並べる</span></label>
+      <button class="lo4-button" id="vg-move-fh6" type="button" data-i18n="move.button" data-i18n-title="move.title" title="FH6 の「マイバイナルグループ」で、選んだバイナルグループの位置へ移動します（F キー）">FH6 で移動</button>
       <span class="vg-spacer"></span>
       <label class="vg-inline"><span data-i18n="save.size">大きさ</span>
         <select class="lo4-select" id="vg-save-size">
@@ -99,7 +99,7 @@
       </div>
       <figure class="vg-thumb-pane" id="vg-thumb-pane" data-background="checker" hidden>
         <img id="vg-thumb" alt="">
-        <figcaption data-i18n="view.thumb_caption">ゲームの縮小画像（thumb.webp）</figcaption>
+        <figcaption data-i18n="view.thumb_caption">ゲームのサムネイル（thumb.webp）</figcaption>
       </figure>
     </div>
     <p class="vg-status" id="vg-status" role="status"></p>
@@ -112,7 +112,7 @@
     <div class="vg-extra" id="vg-extra"></div>
     <div class="vg-splitter" role="separator" aria-orientation="horizontal" tabindex="0" data-resize="vg-extra" data-i18n-title="side.splitter" data-i18n-aria-label="side.splitter"></div>
     <div class="vg-layer-head">
-      <h2 data-i18n="layers.heading">層</h2>
+      <h2 data-i18n="layers.heading">レイヤー</h2>
       <span class="vg-spacer"></span>
       <button class="lo4-button" id="vg-layers-show" data-i18n="layers.show_all">全部表示</button>
       <button class="lo4-button" id="vg-layers-hide" data-i18n="layers.hide_all">全部隠す</button>

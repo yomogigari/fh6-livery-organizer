@@ -70,11 +70,11 @@ def git_checkout_identity(static_root: Path) -> dict | None:
     if revision["source_type"] == "git-archive":
         branch = ""
         date = revision["committed"][:10]
-        label = f"版: ソース {commit[:12]}" + (f"（{date}）" if date else "")
+        label = f"バージョン: ソース {commit[:12]}" + (f"（{date}）" if date else "")
     else:
         # branch 名は利用者が付けられるので、画面には安全な限られた文字だけを出す。
         branch = safe_branch(revision["branch"])
-        label = f"版: Git開発ソース {commit[:12]}｜branch {branch}｜PRIVATE配布版ではありません（製品承認は別）"
+        label = f"バージョン: Git開発ソース {commit[:12]}｜branch {branch}｜PRIVATE配布版ではありません（製品承認は別）"
     return {
         "schema": "lo4fh6.viewer.runtime-source-identity.v1",
         "display_label": label,
@@ -224,6 +224,8 @@ class LiveryInspectorServer:
         self._capture_caption: dict = {}
         # ペイント無しで開いた車の今の色・仕上げと選べる物（2026-12-08。ページは /api/manifest の plain_paint で受け取る）
         self._plain_paint: dict = {}
+        # 設定画面の一覧・検索から開いた件の、並びの何番目か（2026-12-26。ページは /api/manifest の open_order で受け取る）
+        self._open_order: dict = {}
         self._viewer_preferences: dict = {}
         self._gpu_livery_runtime: dict = {}
         self._stock_body_only: dict = {}
@@ -317,6 +319,10 @@ class LiveryInspectorServer:
             for key in ("title", "creator_name", "upload_date", "vehicle_name")
         }
         self._plain_paint = _plain_paint_for_page(source.get("plain_paint"))
+        order = source.get("open_order") if isinstance(source.get("open_order"), dict) else {}
+        position, total = order.get("position"), order.get("total")
+        self._open_order = ({"position": position, "total": total}
+                            if type(position) is int and type(total) is int and 1 <= position <= total else {})
 
     def set_viewer_preferences(self, preferences: dict | None) -> None:
         """Viewer の画面の好み（自動回転の速さの倍率、ライトの入・切）を受け取る（2026-11-22・23）。
@@ -351,6 +357,9 @@ class LiveryInspectorServer:
         # 照明の欄の「床に車を映す」（2026-12-24 に 3 つから選ぶ形にした）は決まった名前だけを渡す
         if source.get("studio_floor_mirror") in ("off", "still", "always"):
             self._viewer_preferences["studio_floor_mirror"] = source["studio_floor_mirror"]
+        # スライドショーの間隔（秒。2026-12-31）は決まった数だけを渡す
+        if type(source.get("slideshow_seconds")) is int and source["slideshow_seconds"] in (5, 10, 20, 30):
+            self._viewer_preferences["slideshow_seconds"] = source["slideshow_seconds"]
         strength = source.get("demo_mosaic_strength")
         if type(strength) is int and strength in (12, 24, 40):
             self._viewer_preferences["demo_mosaic_strength"] = strength
@@ -359,7 +368,8 @@ class LiveryInspectorServer:
     PROGRESSIVE_STATE_FIELDS = (
         "_package", "_manifest", "_local_mesh", "_local_mesh_bytes", "_local_body_kit_mesh", "_local_body_kit",
         "_local_body_kit_variants", "_local_body_kit_variant_meshes", "_local_body_kit_deferred",
-        "_local_body_kit_convert", "_local_render", "_capture_caption", "_plain_paint", "_viewer_preferences",
+        "_local_body_kit_convert", "_local_render", "_capture_caption", "_plain_paint", "_open_order",
+        "_viewer_preferences",
         "_gpu_livery_runtime", "_stock_body_only", "_private_wheel_research", "_private_wheel_png",
         "_part_options", "_body_trim_source", "_body_trim_bc7_refs", "_body_trim_bc7_locations",
         "_body_trim_bc7_cache", "_body_trim_labels", "_body_trim_swatches", "_swatch_registry",
@@ -1494,6 +1504,8 @@ class LiveryInspectorServer:
             runtime_manifest["capture_caption"] = dict(self._capture_caption)
             if self._plain_paint:
                 runtime_manifest["plain_paint"] = json.loads(json.dumps(self._plain_paint))
+            if self._open_order:
+                runtime_manifest["open_order"] = dict(self._open_order)
             runtime_manifest["viewer_preferences"] = dict(self._viewer_preferences)
             runtime_manifest["inspection_runtime"] = {
                 "local_mesh": self._local_mesh is not None,

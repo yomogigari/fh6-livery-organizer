@@ -474,6 +474,17 @@ button[aria-pressed="true"], button.active {
 /* 2 つのペイントを並べて比べる窓の片側（題名・視点のボタン・「車体・部品」だけを出す） */
 .side-by-side .hud-right, .side-by-side .viewer-menus > :not(#viewer-body-parts), .side-by-side .hint, .side-by-side .lo4fh6-status-panel, .side-by-side .lo4fh6-build-label { display:none; }
 
+/* 前後のペイント（2026-12-26。open-order.mjs）：題名の下に、前へ・何件目か・次へを並べる */
+/* 重ねた文の欄（.hud）はマウスを 3D の画面へ通すので、ここだけ受ける */
+.open-order { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0; justify-self: start; pointer-events: auto; }
+.open-order.hidden, .side-by-side .open-order { display: none; }
+.hud-left .open-order-position { min-width: 72px; padding: 6px 8px; border-radius: 4px; background: var(--lo4-panel, rgba(8, 12, 16, .82)); text-align: center; color: var(--lo4-text-control); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.open-order button:disabled { opacity: .45; cursor: default; }
+/* スライドショー（2026-12-31。slideshow.mjs）：前後のボタンの隣。再生中は「自動回転」と同じ見た目で分かるようにする */
+.slideshow { display: inline-flex; align-items: center; gap: 6px; }
+.slideshow.hidden { display: none; }
+.slideshow select { min-height: 30px; padding: 2px 6px; border: 1px solid var(--lo4-line-control); border-radius: var(--lo4-radius-control); color: var(--lo4-text); background: var(--lo4-control-solid); font: 600 var(--lo4-font-control)/1 "Segoe UI", Arial, sans-serif; }
+
 /* ペイント無しの欄の色の見本（2026-12-08。plain-paint.mjs） */
 .plain-paint-color-pick { display: inline-flex; gap: 6px; align-items: center; }
 .plain-paint-swatch { display: inline-block; width: 18px; height: 18px; border-radius: 3px; border: 1px solid var(--lo4-line); }

@@ -37,7 +37,7 @@ from vinyl_groups.usage import default_cache_path as default_usage_cache_path
 
 WINDOW_TITLES = {"ja": "バイナルグループ - Livery Viewer for FH6", "en": "Vinyl Groups - Livery Viewer for FH6"}
 DEFAULT_WINDOW_SIZE = (1500, 940)
-FOLDER_DIALOG_TITLES = {"ja": "保存のデータのフォルダー（ContainersRoot）", "en": "Save data folder (ContainersRoot)"}
+FOLDER_DIALOG_TITLES = {"ja": "保存データのフォルダー（ContainersRoot）", "en": "Save data folder (ContainersRoot)"}
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -238,6 +238,14 @@ class VinylGroupJsApi:
             return request_move(self._server.save_root, str(group_id or ""))
         except Exception as exc:  # noqa: BLE001 - 失敗はページに返す
             return {"ok": False, "target": 0, "position": "", "reason": "launch-failed", "detail": type(exc).__name__}
+
+    def open_creator_sns(self, name: Any) -> bool:
+        """登録済みの作成者のリンクをブラウザーで開く。ページからは作成者名だけを受け取り、URL は受けない。"""
+        import webbrowser
+
+        import creator_sns
+        link = creator_sns.find(str(name or ""), creator_sns.load(), creator_sns.load_groups())
+        return bool(link) and webbrowser.open_new_tab(link["url"])
 
     def choose_save_root(self, language: str = "ja") -> dict[str, Any]:
         """保存のデータのフォルダーを選び直す。選んだ場所はこの起動の間だけ使う（設定には書かない）。"""

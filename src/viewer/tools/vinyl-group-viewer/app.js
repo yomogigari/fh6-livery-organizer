@@ -6,6 +6,7 @@ import {GroupExtras} from './group-extras.js';
 import {saveCaptureImage} from './shared/native-image-save.mjs';
 import {formatDisplayDateText, formatDisplayDateTime} from './shared/date-format.mjs';
 import {installViewerHelp} from './shared/viewer-help.js';
+import {creatorSnsNode} from './shared/creator-sns.mjs';
 import helpJa from './shared/locales/ja.js';
 import helpEn from './shared/locales/en.js';
 
@@ -41,6 +42,7 @@ const state = {
   selectedId: '',
   manifest: null,        // 開いているバイナルグループの目録
   scene: null,
+  creatorSns: null,      // 作成者のリンク（creator-sns.mjs）
   hidden: new Set(),     // 隠している図形の番号
   tree: null,
   view: null,            // {centerX, centerY, zoom}。zoom は図形の単位 1 つあたりの CSS の画素
@@ -165,6 +167,19 @@ function sortedFilteredGroups() {
   return groups.sort(order);
 }
 
+// 作成者のリンク（X・Bluesky など）。登録があるときだけ、名前の横にアイコンを出す
+function creatorLine(line, name, tag) {
+  const text = document.createElement('span');
+  text.className = 'vg-creator-name';
+  text.textContent = name || t('info.none');
+  const node = creatorSnsNode(state.creatorSns, name, (creator, link) => {
+    if (window.pywebview?.api?.open_creator_sns) void window.pywebview.api.open_creator_sns(creator);
+    else window.open(link.url, '_blank', 'noopener');
+  }, tag);
+  line.classList.add('vg-creator');
+  line.append(text, ...(node ? [node] : []));
+}
+
 function renderList() {
   const groups = sortedFilteredGroups();
   const fragment = document.createDocumentFragment();
@@ -187,7 +202,7 @@ function renderList() {
     title.title = title.textContent;
     const creator = document.createElement('span');
     creator.className = 'vg-card-meta';
-    creator.textContent = group.creator || t('info.none');
+    creatorLine(creator, group.creator, 'span');
     // 日付と図形の数は、幅が足りないときは切らずに次の行へ送る（4 桁の図形の数も全部出す）
     const meta = document.createElement('span');
     meta.className = 'vg-card-row';
@@ -266,7 +281,7 @@ function renderStripInfo() {
   }
   const creator = document.createElement('p');
   creator.className = 'vg-strip-creator';
-  creator.textContent = group.creator || t('info.none');
+  creatorLine(creator, group.creator, 'button');
   const title = document.createElement('p');
   title.className = 'vg-strip-group';
   title.textContent = group.title || t('list.untitled');
@@ -439,7 +454,9 @@ async function loadList() {
   try {
     state.server = await fetchJson('state');
     if (!state.viewSettingsApplied) applyViewSettings();
-    state.groups = (await fetchJson('groups')).groups;
+    const listed = await fetchJson('groups');
+    state.creatorSns = listed.creator_sns || null;
+    state.groups = listed.groups;
   } catch (error) {
     state.groups = [];
     state.listError = error.detail || String(error);

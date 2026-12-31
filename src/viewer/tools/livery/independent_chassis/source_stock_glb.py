@@ -97,7 +97,7 @@ MAX_RESEARCH_GLB_BYTES=256*1024*1024
 # - 材質（ShaderBin）には部品の陰の画像の枠が無い（ゲームの側が置き場所ごとに渡す）。
 # 記録の形（場面の extras の lo4fh6_part_ao）：
 #   {'version': 1, 'uv_channel': 2, 'maps': [BC のまま渡す画像の記録（swatch_passthrough.descriptor、作り方 mask-r）
-#    ＋陰のチャンネル channel（'r' か 'b'）],
+#    ＋陰のチャンネル channel（'r'・'b'・'a'）],
 #    'models': {ModelBin のファイル名（小文字、拡張子なし）: maps の番号}, 'skipped': {理由: 数}}
 # 同じ ModelBin のファイル名で陰の画像が違う置き場所（全車で 7 件）は、取り違えないよう陰を付けない。
 # 車の ZIP に無い画像のうち、車用の共有の画像の ZIP（cars/_library/Textures.zip。車の材質と同じ階層。media/_library の
@@ -116,6 +116,11 @@ PART_AO_KEY='lo4fh6_part_ao'
 # なだらかな別の遮り。R を陰に使うと外板が一様に半分の暗さになる（HYU_VelosterN_19 のドア・JAG_XJSFE_90 の側面で
 # R の中央値 127、B の中央値 213〜234）。
 PART_AO_BC7_CHANNEL='b'
+# ホイールの BC7 の陰は A を使う（2026-12-31）。原本のシェーダー（car_standard の CarLightScenario の DXIL）は、4 チャンネルの
+# 陰の画像の A をいつも全体の陰として使い、B は別の設定が有効な枝だけで使う（無効なら 1）。ホイールの B は、スポークの裏の面の
+# すぐ奥にある羽根の板が真っ黒に焼かれていて（3359）、ゲームのサムネイルの白い板と合わない。ホイール以外の部品は、2026-11-29 に
+# B で見え方を確かめているので B のまま。
+PART_AO_WHEEL_BC7_CHANNEL='a'
 PART_AO_UV_CHANNEL=2
 # 1 枚の大きさの上限（ページが 1 枚の大きな画像にまとめる。陰はなだらかなので縮めても見え方は変わりにくい）
 PART_AO_MAX_SIZE=512
@@ -188,7 +193,7 @@ def _part_ao_scale(data:bytes,channel:str)->float:
         image,_meta=decode_swatch_image(data,mode='RGBA')
         if image is None:return 1.0
         if max(image.size)>256:image=image.resize((256,256))
-        values=np.asarray(image)[:,:,2 if channel=='b' else 0].astype(np.float32)
+        values=np.asarray(image)[:,:,{'b':2,'a':3}.get(channel,0)].astype(np.float32)
         values=values[values>8]
         if values.size<64:return 1.0
         top,bright=(float(value) for value in np.percentile(values,[PART_AO_REFERENCE_PERCENTILE,PART_AO_BRIGHT_PERCENTILE]))
@@ -237,9 +242,10 @@ class _PartAoLibrary:
         if self._zip is not None:self._zip.close()
 
 
-def _part_ao_add(passthrough,by_member:dict,maps:list,scale_jobs:list,member:str,source_zip,source_path,info,ref:str)->int:
-    """陰の画像 1 枚を maps に足し（同じ画像は 1 回）、番号を返す。渡せない画像は -1。"""
-    index=by_member.get(member)
+def _part_ao_add(passthrough,by_member:dict,maps:list,scale_jobs:list,member:str,source_zip,source_path,info,ref:str,
+                 bc7_channel:str=PART_AO_BC7_CHANNEL)->int:
+    """陰の画像 1 枚を maps に足し（同じ画像・同じチャンネルは 1 回）、番号を返す。渡せない画像は -1。"""
+    index=by_member.get((member,bc7_channel))
     if index is not None:return index
     data=source_zip.read(info)
     entry=passthrough.source_entry(data,ref,passthrough.zip_location(source_path,info),sha256(data).hexdigest())
@@ -247,12 +253,12 @@ def _part_ao_add(passthrough,by_member:dict,maps:list,scale_jobs:list,member:str
         index=-1
     else:
         desc=passthrough.descriptor('mask-r',[entry],PART_AO_MAX_SIZE)
-        # 陰の値のチャンネル：BC7（形式 9）は B、BC4・R8 などの 1 チャンネルの物は R（PART_AO_BC7_CHANNEL の説明）
-        desc['channel']=PART_AO_BC7_CHANNEL if entry['encoding']==9 else 'r'
+        # 陰の値のチャンネル：BC7（形式 9）は B（ホイールは A）、BC4・R8 などの 1 チャンネルの物は R（PART_AO_BC7_CHANNEL の説明）
+        desc['channel']=bc7_channel if entry['encoding']==9 else 'r'
         # 開けた面を白にそろえる倍率（_part_ao_scale）は、あとで糸に並べて求める
         scale_jobs.append((desc,data))
         index=len(maps);maps.append(desc)
-    by_member[member]=index
+    by_member[(member,bc7_channel)]=index
     return index
 
 
@@ -264,13 +270,14 @@ def part_ao_record(archive_path,archive,names:dict,media:str,instances)->dict|No
         from .. import swatch_passthrough as passthrough
     except ImportError:  # 研究の写しだけを読み込んだとき
         return None
-    wanted:dict[str,str|None]={}
+    wanted:dict[str,str|None]={};wheels:set[str]=set()
     for instance in instances:
         ref=getattr(instance,'ao_map','') or ''
         base=_part_ao_basename(instance.path)
+        if '/wheels/' in instance.path.replace('\\','/').casefold():wheels.add(base)
         if base not in wanted:wanted[base]=ref
         elif (wanted[base] or '').casefold()!=ref.casefold():wanted[base]=None  # 同じファイル名で違う画像：付けない
-    maps:list[dict]=[];by_member:dict[str,int]={};models:dict[str,int]={};skipped:Counter=Counter()
+    maps:list[dict]=[];by_member:dict[tuple[str,str],int]={};models:dict[str,int]={};skipped:Counter=Counter()
     scale_jobs:list[tuple[dict,bytes]]=[]
     library=_PartAoLibrary(archive_path);from_library=0
     try:
@@ -286,7 +293,8 @@ def part_ao_record(archive_path,archive,names:dict,media:str,instances)->dict|No
                 if found is None:
                     skipped['library_not_found' if shared else reason]+=1;continue
                 source_zip,info=found;source_path=library.path;member='library:'+shared
-            index=_part_ao_add(passthrough,by_member,maps,scale_jobs,member,source_zip,source_path,info,ref)
+            index=_part_ao_add(passthrough,by_member,maps,scale_jobs,member,source_zip,source_path,info,ref,
+                               PART_AO_WHEEL_BC7_CHANNEL if base in wheels else PART_AO_BC7_CHANNEL)
             if index<0:skipped['unsupported_texture']+=1;continue
             models[base]=index
             if member.startswith('library:'):from_library+=1

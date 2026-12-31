@@ -95,12 +95,12 @@ def list_liveries(root: Path, cars: Any) -> list[dict[str, Any]]:
         if match is None or not entry.is_dir() or not (Path(entry.path) / "C_livery").is_file():
             continue
         header = parse_header_file(Path(entry.path))
-        result.append({"id": entry.name, "title": header["title"], "creator": header["creator"], "date": header["date"],
-                       "car": cars.name(int(match.group(1))), "acquired": match.group(2)})
+        result.append({"id": entry.name, "path": entry.path, "title": header["title"], "creator": header["creator"],
+                       "date": header["date"], "car": cars.name(int(match.group(1))), "acquired": match.group(2)})
     # バイナルグループ（LayerGroup_*）も並べる（2026-12-13。選ぶと「バイナルグループを車に貼って見る」の画面で開く）
     for entry in sorted(os.scandir(root), key=lambda item: item.name):
         if _GROUP.fullmatch(entry.name) and entry.is_dir() and is_group_folder(entry.path):
-            result.append({**read_group_folder_entry(Path(entry.path)), "id": entry.name})
+            result.append({**read_group_folder_entry(Path(entry.path)), "id": entry.name, "path": entry.path})
     return result
 
 
@@ -503,6 +503,135 @@ def describe(value: Any, cars: Any) -> dict[str, Any]:
     header = parse_header_bytes(livery["files"].get("header", b""))
     return {"title": header["title"], "creator": header["creator"], "car": cars.name(livery["car_id"]),
             "thumb": thumb_url(livery["files"].get(THUMB_NAME))}
+
+
+# ---- 一覧から開いたときの並び（2026-12-26。Viewer の「前のペイント」「次のペイント」） ----
+# 設定画面が、開いたときの絞り込みと並びの順のペイントの場所をファイルに書き、Viewer へファイルと何番目かを渡す
+# （1,000 件を超えることがあり、起動の引数・受付の 1 通に入らないため）。ペイントそのものは書かない。
+OPEN_ORDER_FORMAT = "lo4fh6.viewer-open-order.v1"
+KEEP_OPEN_ORDERS = 8
+
+
+def open_orders_folder() -> Path:
+    return extracted_folder().parent / "open-orders"
+
+
+def save_open_order(paths: list[str]) -> Path:
+    """並びを書いて、そのファイルを返す（名前は中身の照合値。同じ並びなら書き直さない）。新しい KEEP_OPEN_ORDERS 件を残す。"""
+    import json
+    text = json.dumps({"format": OPEN_ORDER_FORMAT, "paths": [str(path) for path in paths]}, ensure_ascii=False)
+    root = open_orders_folder()
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / (hashlib.sha256(text.encode("utf-8")).hexdigest()[:24] + ".json")
+    if target.is_file():
+        os.utime(target)
+    else:
+        partial = target.with_suffix(f".{os.getpid()}.partial")
+        partial.write_text(text, encoding="utf-8")
+        os.replace(partial, target)
+    old = sorted((item for item in root.glob("*.json") if item != target), key=lambda item: item.stat().st_mtime, reverse=True)
+    for item in old[KEEP_OPEN_ORDERS - 1:]:
+        item.unlink(missing_ok=True)
+    return target
+
+
+def load_open_order(path: Any) -> list[str]:
+    """save_open_order が書いた並び。無い・形が違えば空（「前のペイント」「次のペイント」を出さない）。"""
+    import json
+    try:
+        data = json.loads(Path(str(path)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    paths = data.get("paths") if isinstance(data, dict) and data.get("format") == OPEN_ORDER_FORMAT else None
+    return paths if isinstance(paths, list) and all(isinstance(item, str) and item for item in paths) else []
+
+
+def open_order_from_uri(uri: str) -> tuple[str, int]:
+    """Organizer のレポートのリンクに付いた並び（order）を並びのファイルにして、(ファイル, 何番目か) を返す。無ければ ("", -1)。
+
+    order は「件数.番号」。番号は、目録の件の順列を 1 つの数にした物（i 件目は、残りの件の何番目かを、残りの件数を底にして
+    重ねる）を base64url にした物で、ブラウザーが渡せる長さ（約 2,000 字）に約 1,000 件の順番を収める。
+    check は目録の並びの印で、レポートの後に目録が作り直されていたら使わない（ペイントは開く）。
+    """
+    import base64
+    from urllib.parse import parse_qs, urlsplit
+    from organizer_preview_handoff import load_manifest
+    query = {key: values[0] for key, values in parse_qs(urlsplit(uri).query).items()}
+    if not query.get("order"):
+        return "", -1
+    records = load_manifest(query["manifest"])["records"]
+    ids = [str(record["record_id"]) for record in records]
+    if hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()[:16] != query.get("check"):
+        return "", -1
+    length, _, text = query["order"].partition(".")
+    count = int(length)
+    if not 1 < count <= len(ids):
+        return "", -1
+    number = int.from_bytes(base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)), "big")
+    left = list(range(len(ids)))
+    chosen = []
+    for _ in range(count):
+        number, place = divmod(number, len(left))
+        chosen.append(left.pop(place))
+    index = [ids[item] for item in chosen].index(query["record"])
+    folders = [Path(str(records[item]["source"]["path"])) for item in chosen]
+    paths = [str(folder.parent if folder.name.casefold() == "c_livery" else folder) for folder in folders]
+    return str(save_open_order(paths)), index
+
+
+LAST_OPENED_FORMAT = "lo4fh6.viewer-last-opened.v1"
+
+
+def last_opened_file() -> Path:
+    return extracted_folder().parent / "last-opened.json"
+
+
+def save_last_opened(path: str) -> None:
+    """一覧から開いた件のうち、今 Viewer に出ている物の場所（一覧の場所のまま）を書く（2026-12-26）。
+
+    設定画面と Viewer は別のプロセスなので、Viewer が開き終えるたびに書き、一覧を開いている設定画面が読んで
+    「最後に開いた」の印を合わせる。設定画面が無くても、書くだけで何も起きない。
+    """
+    import json
+    import time
+    target = last_opened_file()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_suffix(f".{os.getpid()}.partial")
+    partial.write_text(json.dumps({"format": LAST_OPENED_FORMAT, "path": str(path), "at": time.time()}, ensure_ascii=False),
+                       encoding="utf-8")
+    for left in (3, 2, 1, 0):
+        try:
+            os.replace(partial, target)
+            return
+        except PermissionError:  # 設定画面がちょうど読んでいる
+            if not left:
+                partial.unlink(missing_ok=True)
+                raise
+            time.sleep(0.05)
+
+
+def load_last_opened() -> tuple[str, float]:
+    """save_last_opened が書いた場所と時刻。無い・読めない・形が違えば ("", 0.0)。"""
+    import json
+    try:
+        data = json.loads(last_opened_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", 0.0
+    if not isinstance(data, dict) or data.get("format") != LAST_OPENED_FORMAT:
+        return "", 0.0
+    path, at = data.get("path"), data.get("at")
+    return (path, float(at)) if isinstance(path, str) and path and type(at) in (int, float) else ("", 0.0)
+
+
+def open_source(value: Any) -> tuple[Path, int]:
+    """一覧の 1 件（ペイントのフォルダーか ZIP）を、Viewer に渡せる (フォルダー, 車の番号) にする。開けなければ LiveryZipError。"""
+    if needs_copy(value):
+        return extract(value)
+    folder = Path(str(value))
+    match = _LIVERY.match(folder.name)
+    if match is None or not (folder / "C_livery").is_file():
+        raise LiveryZipError("zipNoLivery")
+    return folder, int(match.group(1))
 
 
 # ---- ドラッグ（livery-drop.js） ----

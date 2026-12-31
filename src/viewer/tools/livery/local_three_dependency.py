@@ -146,7 +146,8 @@ def _signed_local_source(repo: Path, expected: dict[str, str]) -> dict[str, byte
     GitにThirdPartyを保存せず、手元の既存PRIVATE資産から再接続する。
     """
     work = repo.parent / "work"
-    downloads = Path.home() / "Downloads"
+    from lo4fh6_desktop_suite.user_folders import downloads_dir
+    downloads = downloads_dir()
     for folder in (work, downloads):
         # 旧成功版の正規ZIPを直接読む。ユーザーのWindows作業フォルダーの外は探索しない。
         archive = folder / SIGNED_ARCHIVE_NAME

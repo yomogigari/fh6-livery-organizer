@@ -950,6 +950,20 @@ def _export_factory_livery_png(reader: _TextureReader, game_ref: str, output_dir
         return name
 
 
+def _factory_livery_png_opaque(path: Path) -> bool:
+    """書き出した板の画像が、全面で不透明か（2026-12-26）。
+
+    模様だけの板（ロゴ等）は透明な所がある。全面が不透明なのは、板そのものが部品の表面の物（4313 の後ろのウイング
+    wing_a の板。4×4 の白一色）や地の帯で、ページは塗る場所に結び付かない物を普通の部品として描く。
+    """
+    from PIL import Image
+    try:
+        with Image.open(path) as image:
+            return image.mode == "RGB" or (image.mode == "RGBA" and image.getchannel("A").getextrema()[0] == 255)
+    except OSError:
+        return False
+
+
 def _apply_factory_livery_opacity(image, alpha_data: bytes):
     """色の画像（RGBA）の A に、別の透明度の画像の R を掛けた画像を返す。読めなければ元の画像のまま。
 
@@ -1076,6 +1090,8 @@ def _factory_livery_record(runtime: dict, reader: _TextureReader, entry: str, ma
                     "tint_rgba_hex": "#ffffffff", "alpha": True},
         "base_color_texture": texture_ref,
     }
+    if texture_output_dir is not None and _factory_livery_png_opaque(texture_output_dir / texture_file):
+        record["texture"]["opaque"] = True
     if alpha_ref:
         record["alpha_texture"] = alpha_ref
     if color_hex is not None:
@@ -2767,7 +2783,8 @@ def carbin_placement_overrides(document: dict, vehicle_archive: Path
 # r20：純正の模様の板の画像に、別の透明度の画像（Alpha_Texture の R）を色の画像の A に掛けるようにした（2026-12-22。
 #      4354 Jaguar XJ-S Forza Edition の紫の模様のまわりの黒い塊。記録に alpha_texture を足し、画像の名前も変わる）。
 # r21：純正の模様の板の記録に、シェーダーの式で求めた艶（粗さ・金属度。factory_livery_surface）を足した（2026-12-22）。
-BODY_TRIM_CACHE_REVISION = "r21-20261222-factory-livery-surface"
+# r22：純正の模様の板の画像が全面で不透明の物に印（texture.opaque）を足した（2026-12-26。4313 917 LH の後ろのウイング）。
+BODY_TRIM_CACHE_REVISION = "r22-20261226-factory-livery-opaque"
 BODY_TRIM_CACHE_KIND = "body-trim-colors"
 _TEXTURE_FILE = re.compile(r"[0-9a-f]{64}\.png")
 

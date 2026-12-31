@@ -54,6 +54,7 @@ from organizer_preview_handoff import (
     parse_launch_uri,
     request_from_manifest,
 )
+import paint_prefetch
 from fh6_vinyl_runtime import ensure_local_vinyl_geometry
 from lo4fh6_desktop_suite.settings import viewer_appearance_options
 from fh6_gpu_livery_runtime_policy import (
@@ -242,8 +243,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--private-context-mask-visual-check", action="store_true",
         help="開発者専用: 0x40/0x50 Group Mask研究候補を実3D GPUで確認（未承認・通常入口不変）",
     )
+    parser.add_argument(
+        "--open-order", default="",
+        help="設定画面の一覧・検索から開いたときの、ペイントの並びのファイル（livery_picker.save_open_order。2026-12-26）",
+    )
+    parser.add_argument("--open-order-index", type=int, default=-1, help="--open-order の並びの何番目か（0 から）")
     parser.add_argument("--rebuild", action="store_true", help="ignore reusable cached output and prepare again")
     parser.add_argument("--prepare-only", action="store_true", help="prepare cache output only; do not start the local viewer")
+    parser.add_argument(
+        "--prepare-ahead", action="store_true",
+        help="--prepare-only と一緒に、並びの次のペイントを表示中に準備しておくときに Viewer が付ける（paint_prefetch。2026-12-31）",
+    )
     parser.add_argument("--no-open", action="store_true", help="prepare/start the local server without opening a viewer window")
     parser.add_argument(
         "--window-mode",
@@ -523,6 +533,9 @@ VIEWER_LIGHT_COLOR_CHOICES = ("standard", "morning", "day", "afternoon", "dusk",
 # 照明の欄の「床に車を映す」（2026-12-24、既定は止まっているとき）。切・止まっているとき・常に
 VIEWER_FLOOR_MIRROR_CHOICES = ("off", "still", "always")
 DEMO_MOSAIC_STRENGTH_CHOICES = (12, 24, 40)
+# スライドショー（並びのペイントの自動の切り替え。2026-12-31）の間隔の秒（既定は 10）と、続けて開けないときに止める件数
+SLIDESHOW_SECONDS_CHOICES = (5, 10, 20, 30)
+SLIDESHOW_MAX_FAILURES = 3
 VIEWER_DISPLAY_SETTINGS: dict[str, tuple[str, Any, Callable[[Any], bool]]] = {
     "language": ("viewer_language", "ja", lambda v: isinstance(v, str) and v in VIEWER_LANGUAGE_CHOICES),
     "auto_rotate": ("viewer_auto_rotate", False, lambda v: isinstance(v, bool)),
@@ -539,6 +552,8 @@ VIEWER_DISPLAY_SETTINGS: dict[str, tuple[str, Any, Callable[[Any], bool]]] = {
     # 照明の欄の「床に車を映す」（2026-12-23）。映すのは照明が スタジオ（ゲーム）のときだけ
     "studio_floor_mirror": ("viewer_studio_floor_mirror", "still",
                             lambda v: isinstance(v, str) and v in VIEWER_FLOOR_MIRROR_CHOICES),
+    # スライドショーの間隔（秒。2026-12-31）
+    "slideshow_seconds": ("viewer_slideshow_seconds", 10, lambda v: type(v) is int and v in SLIDESHOW_SECONDS_CHOICES),
     # 照明の欄の「照明の色」（2026-12-09、既定は標準）。どの照明の組（ゲーム風・Xbox風・スタジオ風）にも重ねる
     "light_color": ("viewer_light_color", "standard", lambda v: isinstance(v, str) and v in VIEWER_LIGHT_COLOR_CHOICES),
 }
@@ -1203,6 +1218,7 @@ def request_from_args(args: argparse.Namespace) -> dict[str, Any]:
         # 止めずに簡易の車輪で表示し、画面にその旨を出す（2026-11-21。GameDB を持たない利用者も
         # ペイントを見られるようにする）。
         wheel_source = "proxy"
+    open_order, open_order_index = _requested_open_order(args)
     normalized = {
         "format": request.get("format") or REQUEST_FORMAT_V1,
         "source": source,
@@ -1258,6 +1274,9 @@ def request_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "vehicle_name": _string(request.get("vehicle_name")),
         "share_code": _string(request.get("share_code")),
         "upload_date": _string(request.get("upload_date")),
+        # 「前のペイント」「次のペイント」の並び（2026-12-26）。設定画面からの起動の引数か、レポートのリンクから受け取る（JSON からは受けない）
+        "open_order": open_order,
+        "open_order_index": open_order_index,
     }
     if manifest_context:
         preview = manifest_context.get("preview") if isinstance(manifest_context.get("preview"), dict) else {}
@@ -2241,6 +2260,7 @@ def _retain_recent_paint_folders(output_root: Path, current: Path, *, keep: int 
     current_key = limit._key(current)
     candidates: list[tuple[float, Path]] = []
     leftovers: list[Path] = []
+    from paint_prefetch import MARKER
     try:
         entries = list(Path(output_root).iterdir())
     except OSError:
@@ -2252,6 +2272,12 @@ def _retain_recent_paint_folders(output_root: Path, current: Path, *, keep: int 
             leftovers.append(folder)
             continue
         if limit._key(folder) == current_key:
+            continue
+        with contextlib.suppress(OSError):
+            # 先に準備して開かなかった物は、残す数に数えずに消す（元のペイントと設定からいつでも作り直せる。2026-12-31）
+            made = (folder / MARKER).stat().st_mtime
+            if now - max(made, _paint_folder_last_used(folder)) >= protect_seconds:
+                leftovers.append(folder)
             continue
         try:
             request = json.loads((folder / limit.REQUEST_FILE).read_text(encoding="utf-8"))
@@ -3197,6 +3223,8 @@ def _start_vehicle_cache_limit(output_dir: Path, summary: dict, *,
     表示中の準備のフォルダーを覚え直すだけ。表示中の車のものは消さない（tools.livery.vehicle_cache_limit）。
     失敗しても表示は止めず、消した・消せなかった結果をブリッジのログに残す。
     """
+    if paint_prefetch.in_child():
+        return  # 並びの次のペイントを先に準備しているだけ
     try:
         from tools.livery.vehicle_cache_limit import (VEHICLE_CACHE_DIR, enforce_cache_limit,
                                                       limit_bytes_from_settings, remove_obsolete)
@@ -3803,6 +3831,7 @@ BRIDGE_PAGE_TEXT: dict[str, dict[str, str]] = {
         "error_title": "3Dプレビューを開始できませんでした",
         "error_log": "診断ログ",
         "error_detail": "",
+        "slideshow_stopped": "続けて {n} 件のペイントを開けなかったため、スライドショーを止めました。",
     },
     "en": {
         "preparing": "Preparing the 3D preview...",
@@ -3810,6 +3839,7 @@ BRIDGE_PAGE_TEXT: dict[str, dict[str, str]] = {
         "error_title": "Could not start the 3D preview",
         "error_log": "Diagnostic log",
         "error_detail": "The details below are for developers and may be in Japanese.",
+        "slideshow_stopped": "The slideshow stopped because {n} paints in a row could not be opened.",
     },
 }
 
@@ -3858,7 +3888,13 @@ main{{height:100%;display:grid;place-items:center}}section{{width:min(620px,86vw
 </section></main>{_page_language_script()}</body></html>'''
 
 
-def _error_html(message: str) -> str:
+def _error_html(message: str, *, slideshow_failures: int = 0) -> str:
+    """失敗の画面。slideshow_failures は、スライドショーを止めたときに続けて開けなかった件数（0 なら出さない）。"""
+    stopped = "".join(
+        f'<p data-slideshow="{language}" hidden>{html.escape(texts["slideshow_stopped"].format(n=slideshow_failures))}</p>'
+        for language, texts in BRIDGE_PAGE_TEXT.items()) if slideshow_failures else ""
+    show_stopped = ("<script>addEventListener('DOMContentLoaded',()=>{const p=document.querySelector('p[data-slideshow=\"'+document.documentElement.lang+'\"]');"
+                    "if(p)p.hidden=false;});</script>" if stopped else "")
     text = html.escape(message)
     log_path = html.escape(str(_bridge_log_path()))
     return f'''<!doctype html><html lang="ja"><head><meta charset="utf-8"><style>
@@ -3866,8 +3902,8 @@ html,body{{height:100%;margin:0;background:#120d0d;color:#f7eded;font-family:"Se
 main{{height:100%;display:grid;place-items:center}}section{{width:min(760px,88vw)}}h1{{font-size:22px}}pre{{white-space:pre-wrap;background:#211515;padding:16px;border-radius:8px}}
 p{{color:#d2bcbc}}
 </style></head><body><main><section><h1 data-text="error_title">3Dプレビューを開始できませんでした</h1>
-<p class="small" data-text="error_detail" hidden></p><pre>{text}</pre>
-<p><span data-text="error_log">診断ログ</span>: {log_path}</p></section></main>{_page_language_script()}</body></html>'''
+{stopped}<p class="small" data-text="error_detail" hidden></p><pre>{text}</pre>
+<p><span data-text="error_log">診断ログ</span>: {log_path}</p></section></main>{show_stopped}{_page_language_script()}</body></html>'''
 
 
 def _set_window_status(window: Any, message: str) -> None:
@@ -4026,6 +4062,8 @@ def _prepare_for_viewer(
     print(f"request: source={request['source']} car_id={request['car_id']} quality={request['quality']}")
     print(f"cache:   {output_dir}")
     output_dir.mkdir(parents=True, exist_ok=True)
+    if not paint_prefetch.in_child():
+        paint_prefetch.clear_marker(output_dir)  # 先に準備しておいた物を開いた（残す数に数える）
     vehicle_cache_root = (output_dir.parent / "_fh6-vehicle-cache").resolve()
     # 第一者v13は旧参照製品生成GLBの自動移動・再利用を禁止する。
     # 元のr485/段階③キャッシュは削除せず、独自Converter用に別キーで生成する。
@@ -4584,6 +4622,21 @@ class PreviewJsApi:
         self._body_parts_selection: dict[str, Any] | None = None
         # 窓で選んだホイールの大きさ（set_wheel_sizes。同じ車種の次のペイントへ引き継ぐ。2026-12-06）
         self._wheel_size_selection: dict[str, Any] | None = None
+        # 「前のペイント」「次のペイント」で頼んで、まだ開いていない並びの位置（続けて押したときは、最後に頼んだ位置から数える。
+        # 2026-12-26）。_order_sent は、この口が頼んだ位置（ほかから開いた件と見分ける）
+        self._order_requested: tuple[str, int] | None = None
+        self._order_sent: set[tuple[str, int]] = set()
+        self._order_lock = threading.RLock()
+        # 並びの次のペイントを先に準備する仕組み（ウィンドウを作る側が入れる。無ければ準備しない。paint_prefetch。2026-12-31）
+        self._prefetcher: paint_prefetch.PaintPrefetcher | None = None
+        self._order_step = 1          # 最後に押した向き（この向きの隣の 1 件を準備する）
+        self._opening = False         # ウィンドウの仕事のスレッドが 1 件を開いている間
+        self._display_complete = False  # 今の件が全部そろった（report_viewer_stage の complete）
+        # スライドショーの状態（ページを読み直しても続くよう、Python の側で持つ。2026-12-31）
+        self._slideshow: dict[str, Any] = {"playing": False}
+        self._slideshow_failures = 0
+        self._window_minimized: Callable[[], bool] = lambda: False  # ウィンドウを作る側が入れる
+        self._prefetch_turn = 0       # 件が替わるたびに増える（遅れて動く準備の始めを取りやめる）
 
     def save_auto_rotate_speed(self, value: Any) -> dict[str, Any]:
         """ページの「自動回転の速さ」で選んだ倍率を、Viewer の設定に保存する（次に開いたときも使う）。"""
@@ -4671,6 +4724,7 @@ class PreviewJsApi:
         """ページの「車体・部品」で選んだホイールの大きさで準備し直す（2026-12-06）。成功したら同じ車種の次のペイントへ
         引き継ぐ（_carry_wheel_size_selection）。返事の reload が True ならページが読み直す。"""
         with self._lock:
+            self._stop_prefetch("wheel sizes")
             result = _prepare_wheel_sizes(self.request, self.output_dir, self.vinyl_cache_root, self.state, value)
         if result.get("ok"):
             try:
@@ -4691,13 +4745,175 @@ class PreviewJsApi:
                 return {"ok": False, "retry": files is None}
             folder, car_id = (livery_picker.extract(value) if livery_picker.needs_copy(value)
                               else (Path(value), int(livery_picker.read_folder(Path(value))["car_id"])))
-            self._open_handler(_reopen_arguments({**self.request, "source": folder, "car_id": car_id}, self.output_dir))
+            # ドラッグしたペイントは一覧の並びに無いので、並びは引き継がない
+            self._open_handler(_reopen_arguments({**self.request, "source": folder, "car_id": car_id, "open_order": ""},
+                                                 self.output_dir))
         except livery_picker.LiveryZipError as exc:
             return {"ok": False, "reason": exc.reason}
         except Exception as exc:  # noqa: BLE001  開けない理由はページに出す
             _append_bridge_log(f"drop: failed: {type(exc).__name__}: {exc}")
             return {"ok": False}
         return {"ok": True}
+
+    def open_neighbor_paint(self, step: Any) -> dict[str, Any]:
+        """「前のペイント」（-1）・「次のペイント」（1）：設定画面の一覧・検索の並びの順で、この窓のペイントを替える（2026-12-26）。
+
+        並びは、開いたときの絞り込みと並びのまま。消えた・読めない物は飛ばし、飛ばした数を skipped で返す。続けて押したときは、
+        最後に頼んだ位置から数える（途中の件は、窓の順番の仕組みが最後の 1 件だけを開く）。最後の次は最初へ、最初の前は最後へ
+        つながる。ほかに件が無ければ何もしない（reason: end）。
+        """
+        if isinstance(step, bool) or step not in (-1, 1) or self._open_handler is None:
+            return {"ok": False, "reason": "unavailable"}
+        with self._order_lock:
+            request = dict(self.request)
+            order, index = _open_order(request)
+            if not order:
+                return {"ok": False, "reason": "unavailable"}
+            self._order_step = step
+            key = _string(request.get("open_order"))
+            if self._order_requested is not None and self._order_requested[0] == key:
+                index = self._order_requested[1]
+            skipped = 0
+            for distance in range(1, len(order)):
+                target = (index + step * distance) % len(order)
+                try:
+                    argv = self._neighbor_arguments(request, order, target)
+                    self._order_sent.add((key, target))
+                    self._order_requested = (key, target)
+                    self._open_handler(argv)
+                    return {"ok": True, "position": target + 1, "total": len(order), "skipped": skipped}
+                except Exception as exc:  # noqa: BLE001  読めない物は飛ばして、同じ向きの次を試す
+                    _append_bridge_log(f"open order: skipped {target + 1}/{len(order)}: {type(exc).__name__}: {exc}")
+                    self._order_requested = None
+                    skipped += 1
+            return {"ok": False, "reason": "unreadable" if skipped else "end", "skipped": skipped}
+
+    def _neighbor_arguments(self, request: dict[str, Any], order: list[str], target: int) -> list[str]:
+        """並びの target 番目を、このウィンドウで開く引数（読めなければ例外）。"""
+        import livery_picker
+        # FH6 を起動すると保存のフォルダーの番号が変わるので、並びを受け取った後でも、今の保存（current）を見る
+        folder, car_id = livery_picker.open_source(str(_prefer_current_gamesave_path(Path(order[target]))))
+        # 前の件のホイール・題名などの選択は引き継がない（一覧から開くときと同じ引数）
+        return _reopen_arguments({**request, "source": folder, "car_id": car_id, "open_order_index": target},
+                                 self.output_dir)
+
+    # ---- スライドショー（2026-12-31。ページの slideshow.mjs） ----
+
+    def slideshow_state(self) -> dict[str, Any]:
+        """再生中か、自動回転を元に戻すときの入・切（再読み込みしたページが、再生を続けるために聞く）。"""
+        with self._order_lock:
+            return dict(self._slideshow)
+
+    def set_slideshow(self, playing: Any, rotate: Any = True, rotate_before: Any = False) -> dict[str, Any]:
+        """再生・一時停止。rotate は今の回転の入・切、rotate_before は止めたときに戻す入・切（設定には保存しない）。"""
+        with self._order_lock:
+            self._slideshow = {"playing": playing is True, "rotate": rotate is not False,
+                               "rotate_before": rotate_before is True}
+            self._slideshow_failures = 0
+            return dict(self._slideshow)
+
+    def slideshow_next(self) -> dict[str, Any]:
+        """スライドショーの次の件へ。ウィンドウが最小化・非表示の間と、開いている途中は進めない（ページが少し後に頼み直す）。"""
+        with self._order_lock:
+            if not self._slideshow.get("playing"):
+                return {"ok": False, "reason": "stopped"}
+            if self._opening:
+                return {"ok": False, "reason": "busy"}
+        if self._window_minimized():
+            return {"ok": False, "reason": "hidden"}
+        return self.open_neighbor_paint(1)
+
+    def slideshow_page_failed(self) -> dict[str, Any]:
+        """ページで表示が止まった（読み直しもされなかった）。再生中なら次の件へ進む。"""
+        with self._order_lock:
+            if not self._slideshow.get("playing"):
+                return {"ok": False, "reason": "stopped"}
+            if self._opening:
+                return {"ok": False, "reason": "busy"}
+        moved = self._slideshow_after_failure()
+        return {"ok": True} if moved else {"ok": False, "reason": "failures", "failures": self._slideshow_failures}
+
+    def _slideshow_after_failure(self) -> bool:
+        """再生中に開けなかった件を飛ばして、次の件へ進む。続けて SLIDESHOW_MAX_FAILURES 件（並びの全部）開けなければ止める。"""
+        with self._order_lock:
+            if not self._slideshow.get("playing"):
+                return False
+            self._slideshow_failures += 1
+            order, _index = _open_order(self.request)
+            moved = (self._slideshow_failures < min(SLIDESHOW_MAX_FAILURES, len(order))
+                     and self.open_neighbor_paint(1).get("ok") is True)
+            if not moved:
+                self._slideshow = {**self._slideshow, "playing": False}
+            _append_bridge_log(f"slideshow: could not open a paint ({self._slideshow_failures} in a row); "
+                               + ("moving on" if moved else "stopped"))
+            return moved
+
+    # ---- 並びの次のペイントを、表示中に準備しておく（2026-12-31。paint_prefetch） ----
+
+    def _job_started(self) -> None:
+        """ウィンドウの仕事のスレッドが、次の件を開き始める。"""
+        with self._order_lock:
+            self._opening, self._display_complete = True, False
+            self._prefetch_turn += 1
+
+    def _job_finished(self) -> None:
+        """開き終えた（ページが全部そろえ終えていれば、ここで隣の件の準備を始める）。"""
+        with self._order_lock:
+            self._opening = False
+        self._prefetch_neighbor_soon()
+
+    def _stop_prefetch(self, reason: str) -> None:
+        """準備を中止し、まだ始めていない分も取りやめる。"""
+        with self._order_lock:
+            self._prefetch_turn += 1
+        if self._prefetcher is not None:
+            self._prefetcher.cancel(reason)
+
+    def _prefetch_neighbor_soon(self) -> None:
+        """全部そろって、開く処理も終わっていれば、少し後に隣の 1 件の準備を始める（別のスレッドで。失敗しても表示は変わらない）。"""
+        with self._order_lock:
+            if self._prefetcher is None or self._opening or not self._display_complete or self.state.get("error") is not None:
+                return
+            if not _string(self.request.get("open_order")):
+                return
+            self._prefetch_turn += 1
+            turn = self._prefetch_turn
+
+        def run() -> None:
+            time.sleep(paint_prefetch.START_DELAY_SECONDS)
+            try:
+                self._prefetch_neighbor(turn)
+            except Exception as exc:  # noqa: BLE001  準備しておけなくても、押したときにいつもどおり準備する
+                _append_bridge_log(f"paint prefetch: skipped: {type(exc).__name__}: {exc}")
+
+        threading.Thread(target=run, name="lo4fh6-paint-prefetch-start", daemon=True).start()
+
+    def _prefetch_neighbor(self, turn: int) -> None:
+        with self._order_lock:
+            if turn != self._prefetch_turn or self._prefetcher is None:
+                return
+            request, output_dir, step = dict(self.request), self.output_dir, self._order_step
+        order, index = _open_order(request)
+        for distance in range(1, len(order)):
+            try:
+                args = parse_args(self._neighbor_arguments(request, order, (index + step * distance) % len(order)))
+                target = request_from_args(args)
+                break
+            except Exception:  # noqa: BLE001  読めない物は、押したときと同じく飛ばす
+                continue
+        else:
+            return
+        target_dir, _vinyl = _standalone_paths(args, target, note=False)
+        selection = self._wheel_size_selection
+        if isinstance(selection, dict) and selection.get("car_id") == target["car_id"] and selection.get("sizes"):
+            target["wheel_sizes"] = selection["sizes"]  # 同じ車種へ引き継ぐ大きさ（_carry_wheel_size_selection と同じ）
+        if os.path.normcase(str(target_dir)) == os.path.normcase(str(output_dir)) or _prepared_and_kept(target_dir, target):
+            return
+        with self._order_lock:
+            if turn != self._prefetch_turn:
+                return
+            if self._prefetcher.start(_prefetch_key(target, target_dir), _prefetch_command(target, target_dir)):
+                _append_bridge_log(f"paint prefetch: started {target_dir.name}")
 
     def open_plain_paint(self, color: str, finish: str, language: str = "ja", parts: Any = None) -> dict[str, Any]:
         """この窓の車を、ペイント無し（地の色・仕上げ）で開き直す（2026-12-08）。
@@ -4797,6 +5013,12 @@ class PreviewJsApi:
             self.output_dir = output_dir
             self.vinyl_cache_root = vinyl_cache_root
             self._viewer_last_stage = ""
+        # 頼んだ位置に着いたか、ほかから開いた件に替わったら、数え直す（途中の件なら、最後に頼んだ位置を保つ）
+        opened = (_string(request.get("open_order")), request.get("open_order_index"))
+        with self._order_lock:
+            if opened == self._order_requested or opened not in self._order_sent:
+                self._order_requested = None
+                self._order_sent = set()
 
     def begin_image_save(self, filename: str, fmt: str, language: str = "ja") -> dict[str, Any]:
         """Windowsの保存先選択を開き、未保存ファイルの一時セッションを発行。
@@ -4843,6 +5065,10 @@ class PreviewJsApi:
         if stage in ("error", "context_lost"):
             # 段階に分けた表示で、第 1 段のページが止まったら、全部そろった中身で読み直す（_open_standalone_job が待つ）
             self._progressive_page_failed.set()
+        if stage == "complete":
+            self._display_complete = True
+            self._slideshow_failures = 0
+            self._prefetch_neighbor_soon()
         try:
             elapsed = max(0, min(600000, int(payload.get("elapsed_ms") or 0)))
         except (TypeError, ValueError):
@@ -4978,6 +5204,7 @@ class PreviewJsApi:
             _save_quality_preset(preset)
             return {"ok": True, "reload": False, "preset": preset, "quality": target_quality}
         with self._lock:
+            self._stop_prefetch("quality")
             quality_change_started = time.perf_counter()
             try:
                 updated = dict(self.request)
@@ -5028,6 +5255,67 @@ class PreviewJsApi:
             except Exception as exc:
                 _append_bridge_log(f"quality preset ERROR: {exc}\n{traceback.format_exc()}")
                 return {"ok": False, "error": str(exc), "preset": preset}
+
+
+# ---- 並びの次のペイントを、表示中に準備しておく（2026-12-31。paint_prefetch） ----
+
+
+def _prefetch_key(request: dict[str, Any], output_dir: Path) -> tuple[str, str]:
+    """準備の件の印（同じなら、先に準備した物をそのまま開ける）。"""
+    return os.path.normcase(str(Path(output_dir).resolve())), _prepared_request_key(request)
+
+
+def _prefetch_command(request: dict[str, Any], output_dir: Path) -> list[str]:
+    """先に準備する子プロセスの命令。品質などは、押したときにウィンドウが使う値を渡す（子はウィンドウの設定を読まない）。"""
+    from lo4fh6_desktop_suite.runtime import self_command
+    return self_command(
+        "bridge", "--source", str(request["source"]), "--game-folder", str(request["game_folder"]),
+        "--car-id", str(request["car_id"]), "--output-root", str(output_dir.parent), "--quality", _string(request["quality"]),
+        "--wheel-source", _string(request["wheel_source"]),
+        *(["--wheel-sizes", _string(request["wheel_sizes"])] if _string(request.get("wheel_sizes")) else []),
+        "--prepare-only", "--prepare-ahead")
+
+
+def _prepared_and_kept(output_dir: Path, request: dict[str, Any]) -> bool:
+    """このプロセスで前に開いて、準備の出力と車体の形がまだ残っているか（残っていれば、先に準備する物は無い）。"""
+    with _PREPARED_IN_PROCESS_LOCK:
+        recorded = _PREPARED_IN_PROCESS.get(os.path.normcase(str(output_dir.resolve())))
+    return (recorded is not None and recorded.get("request") == _prepared_request_key(request)
+            and all(Path(name).is_file() for name in recorded.get("files") or ()))
+
+
+def _prepare_ahead(request: dict[str, Any], output_dir: Path, vinyl_cache_root: Path) -> int:
+    """先に準備する子プロセスの本体：ウィンドウで開くときと同じ準備と、ホイール・タイヤの組み立てまでをキャッシュに残す。"""
+    # 立ち上がりの引数だけでなく、この処理を呼んだときは必ず「使った印を付けない・整理しない」にする
+    os.environ[paint_prefetch.CHILD_ENVIRONMENT] = "1"
+    if paint_prefetch.cache_limit_reached(output_dir.parent, load_shared_settings(_settings_path())):
+        _append_bridge_log("paint prefetch: skipped (cache limit)")
+        return 0
+    paint_prefetch.write_marker(output_dir)
+    record = output_dir / "organizer-preview-request.normalized.json"
+    with contextlib.suppress(OSError):
+        used = record.stat()
+    reused = _prepared_on_disk(output_dir, request)
+    _prepare_for_viewer(request, output_dir, vinyl_cache_root, rebuild=False, hide_subprocess_window=True)
+    if reused:
+        # 前に開いたフォルダーを使い回しただけなら、最後に使った日時（残すフォルダーを選ぶ順）を元に戻す
+        with contextlib.suppress(OSError, UnboundLocalError):
+            os.utime(record, ns=(used.st_atime_ns, used.st_mtime_ns))
+    from tools.livery.material_runtime import shared_archive_reads
+    with shared_archive_reads():
+        _load_output_into_server(LiveryInspectorServer(VIEWER_ROOT), output_dir, request)  # 受け付けは始めない
+    return 0
+
+
+def _use_prefetched(api: Any, request: dict[str, Any], output_dir: Path, closed: threading.Event) -> None:
+    """これから開く件を先に準備していれば使う（途中なら終わりを待つ）。違う件を準備していれば中止する。"""
+    prefetcher = getattr(api, "_prefetcher", None)
+    if isinstance(prefetcher, paint_prefetch.PaintPrefetcher):
+        # 準備の出力が済んだ印（近道の値）があれば、残りはホイール・タイヤの組み立てだけ
+        result = prefetcher.take(_prefetch_key(request, output_dir), (output_dir / PREPARED_GUARD_FILE).is_file,
+                                 closed.is_set)
+        if result != "none":
+            _append_bridge_log(f"paint prefetch: {result}")
 
 
 # ---- Viewer の窓の使い回し（2026-11-19）----
@@ -5250,7 +5538,56 @@ def _capture_caption(request: dict[str, Any] | None) -> dict[str, Any]:
             info = {}
         if info:
             caption["plain_paint"] = info
+    order, index = _open_order(request)
+    if order:
+        caption["open_order"] = {"position": index + 1, "total": len(order)}
     return caption
+
+
+def _requested_open_order(args: argparse.Namespace) -> tuple[str, int]:
+    """起動の引数の並び。無ければ、Organizer のレポートのリンクに付いた並び。読めなければ並び無しで開く。"""
+    order = _string(getattr(args, "open_order", ""))
+    uri = _string(getattr(args, "uri", ""))
+    if order or not uri:
+        return order, int(getattr(args, "open_order_index", -1))
+    import livery_picker
+    try:
+        return livery_picker.open_order_from_uri(uri)
+    except Exception as exc:  # noqa: BLE001  並びが読めなくても、ペイントは開く
+        _append_bridge_log(f"open order: could not read the report order: {type(exc).__name__}: {exc}")
+        return "", -1
+
+
+def _open_order(request: dict[str, Any] | None) -> tuple[list[str], int]:
+    """設定画面の一覧・検索・Organizer のレポートから開いた件の、ペイントの並びと何番目か（2026-12-26）。
+
+    並びの無い開き方（ドラッグなど）では ([], -1)（前後へ切り替えるボタンを出さない）。
+    """
+    path = _string((request or {}).get("open_order"))
+    if not path:
+        return [], -1
+    import livery_picker
+    order = livery_picker.load_open_order(path)
+    try:
+        index = int((request or {}).get("open_order_index"))
+    except (TypeError, ValueError):
+        return [], -1
+    return (order, index) if len(order) > 1 and 0 <= index < len(order) else ([], -1)
+
+
+def _tell_last_opened(request: dict[str, Any] | None) -> None:
+    """一覧から開いた件を開き終えたら、設定画面の一覧の「最後に開いた」の印のために場所を書く（2026-12-26）。
+
+    場所は一覧の並びの物を使う（ZIP の件は、依頼の source が作業用の写しなので使えない）。書けなくても表示は続ける。
+    """
+    order, index = _open_order(request)
+    if not order:
+        return
+    import livery_picker
+    try:
+        livery_picker.save_last_opened(order[index])
+    except OSError as exc:
+        _append_bridge_log(f"last opened: could not write: {type(exc).__name__}: {exc}")
 
 
 def _header_caption(source: str) -> dict[str, str]:
@@ -5281,7 +5618,7 @@ def _standalone_title(request: dict[str, Any]) -> str:
     return _string(request.get("title")) or _string(request.get("vehicle_name")) or "3D Preview"
 
 
-def _standalone_paths(args: argparse.Namespace, request: dict[str, Any]) -> tuple[Path, Path]:
+def _standalone_paths(args: argparse.Namespace, request: dict[str, Any], *, note: bool = True) -> tuple[Path, Path]:
     """依頼の品質・出力のフォルダー・図形のキャッシュを決め、記録に残す（main と窓の使い回しで共通）。
 
     品質の順（2026-11-28）：
@@ -5292,6 +5629,7 @@ def _standalone_paths(args: argparse.Namespace, request: dict[str, Any]) -> tupl
     2. 保存が無ければ、--quality / --quality-preset、無ければ Organizer の URI・manifest は既定の段（標準）、
        ほかは依頼の品質。
     ブラウザーで開く撮影の道具・準備だけの起動は、設定に依らず引数・依頼の品質を使う。
+    note=False なら記録に残さない（並びの次のペイントを先に準備する依頼を作るとき）。
     """
     saved = _saved_quality_preset() if _forwardable_standalone_launch(args) else None
     if saved is not None:
@@ -5303,6 +5641,8 @@ def _standalone_paths(args: argparse.Namespace, request: dict[str, Any]) -> tupl
     output_root = Path(manifest_output_root).resolve() if manifest_output_root and args.output_root == Path("organizer-preview-output") else args.output_root.resolve()
     output_dir = build_output_dir(output_root, request)
     vinyl_cache_root = (args.vinyl_cache_root.resolve() if args.vinyl_cache_root is not None else output_root / "_fh6-vinyl-geometry")
+    if not note:
+        return output_dir, vinyl_cache_root
     _append_bridge_log(
         f"launch request: source={request['source']} car_id={request['car_id']} quality={request['quality']} mode={args.window_mode}"
     )
@@ -6015,6 +6355,9 @@ def launch_standalone_preview(
     import livery_picker
     livery_picker.accept_dropped_paths()
     api._open_handler = lambda argv: jobs.put(_forwarded_standalone_job(argv))
+    api._window_minimized = lambda: keep_alive.hidden_since is not None or _window_reuse.own_windows_minimized()
+    if paint_prefetch.enabled():
+        api._prefetcher = paint_prefetch.PaintPrefetcher(_append_bridge_log)
     # ページの「Viewerを終了」：隠して残さず、すぐ終える（2026-11-22）
     api._quit_handler = lambda: (_remember_viewer_window(window), keep_alive.quit(window))[-1]
 
@@ -6027,6 +6370,13 @@ def launch_standalone_preview(
             try:
                 job = jobs.get(timeout=0.5)
             except queue.Empty:
+                if keep_alive.hidden_since is not None and not memos_released:
+                    api._stop_prefetch("window hidden")
+                    if api.slideshow_state().get("playing"):
+                        # ウィンドウを閉じたら再生も終える（次に開いた件で勝手に続けない）
+                        api.set_slideshow(False)
+                        with contextlib.suppress(Exception):
+                            window.evaluate_js("window.lo4fh6StopSlideshow && window.lo4fh6StopSlideshow();")
                 # 窓を隠して残している間は、同じ窓での入れ替えのために覚えた物を持ち続けない
                 memos_released = _release_memos_when_hidden(keep_alive, memos_released)
                 continue
@@ -6036,14 +6386,21 @@ def launch_standalone_preview(
                     job = jobs.get_nowait()
                 except queue.Empty:
                     break
+            api._job_started()
             keep_alive.shown_for_job()
             _open_standalone_job(window, api, state, job, closed)
+            api._job_finished()
+            # 次の依頼がもう届いていれば、この件はすぐ替わるので知らせない
+            if state.get("error") is None and not closed.is_set() and jobs.empty():
+                _tell_last_opened(job["request"])
 
     from viewer_app_icon import start_options as icon_options
     try:
         webview.start(worker, gui="edgechromium", debug=False, **_webview_start_options(),
                       **icon_options(webview.start))
     finally:
+        if api._prefetcher is not None:
+            api._prefetcher.close()
         if host is not None:
             host.close()
         server = state.get("server")
@@ -6213,6 +6570,7 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
                 state["progressive_page_open"] = True
             progressive = _ProgressiveDisplay(request, output_dir, open_first_stage, started=launch_started,
                                               server=swap_server or (early_page[0] if early_page else None))
+        _use_prefetched(api, request, output_dir, closed)
         import vehicle_preview
         with vehicle_preview.first_stage_listener(progressive.on_first_stage if progressive is not None else None):
             state["vinyl_resource_root"] = _prepare_for_viewer(
@@ -6369,9 +6727,12 @@ def _open_standalone_job(window: Any, api: "PreviewJsApi", state: dict[str, Any]
         _append_bridge_log(f"ERROR: {exc}\n{traceback.format_exc()}")
         if not closed.is_set() and _reopen_without_estimated_wheels(api, request, output_dir):
             return
+        playing = api._slideshow.get("playing") is True
+        if not closed.is_set() and playing and api._slideshow_after_failure():
+            return  # スライドショーは、開けない件を飛ばして続ける
         if not closed.is_set():
             try:
-                window.load_html(_error_html(str(exc)))
+                window.load_html(_error_html(str(exc), slideshow_failures=api._slideshow_failures if playing else 0))
             except Exception:
                 pass
 
@@ -6392,10 +6753,12 @@ def _reopen_without_estimated_wheels(api: PreviewJsApi, request: dict[str, Any],
 
 
 def _reopen_arguments(request: dict[str, Any], output_dir: Path) -> list[str]:
-    """同じペイントを、この窓で開く依頼（ドラッグで開くときと同じ形）。"""
+    """同じペイントを、この窓で開く依頼（ドラッグで開くときと同じ形）。一覧から開いた件なら、前後の並びも引き継ぐ。"""
+    order = _string(request.get("open_order"))
     return ["--source", str(request["source"]), "--game-folder", str(request["game_folder"]),
             "--car-id", str(request["car_id"]), "--output-root", str(output_dir.parent),
-            "--window-mode", "standalone", "--wheel-source", "source-verified"]
+            "--window-mode", "standalone", "--wheel-source", "source-verified",
+            *(["--open-order", order, "--open-order-index", str(request.get("open_order_index"))] if order else [])]
 
 
 def launch_browser_preview(
@@ -6483,6 +6846,8 @@ def main() -> int:
         # 窓で開く：変換の係を、窓を作る前に裏で立てる（2026-11-28）
         _start_background_warm(request.get("game_folder"))
     output_dir, vinyl_cache_root = _standalone_paths(args, request)
+    if args.prepare_only and args.prepare_ahead:
+        return _prepare_ahead(request, output_dir, vinyl_cache_root)
     if args.prepare_only:
         _prepare_for_viewer(request, output_dir, vinyl_cache_root, rebuild=args.rebuild)
         print("PREPARE PASS — organizer bridge did not start the viewer.")

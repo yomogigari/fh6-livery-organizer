@@ -121,6 +121,11 @@ def _running_host() -> tuple[int, int, str] | None:
     return port, pid, token
 
 
+def host_running() -> bool:
+    """依頼を渡せる Viewer のウィンドウが開いて（隠して待って）いるか（設定画面が、立ち上がりを待つのに使う。2026-12-26）。"""
+    return _running_host() is not None
+
+
 def _exchange(port: int, message: dict[str, Any]) -> object:
     """受付へ 1 行の JSON を送り、返事（JSON）を読む。読めなければ例外。"""
     with socket.create_connection(("127.0.0.1", port), timeout=CONNECT_SECONDS) as connection:
@@ -266,6 +271,29 @@ def raise_own_windows(pid: int | None = None) -> int:
         user32.SetWindowPos(hwnd, wintypes.HWND(-1), 0, 0, 0, 0, flags)  # HWND_TOPMOST
         user32.SetWindowPos(hwnd, wintypes.HWND(-2), 0, 0, 0, 0, flags)  # HWND_NOTOPMOST
     return len(found)
+
+
+def own_windows_minimized(pid: int | None = None) -> bool:
+    """このプロセス（pid）の最上位のウィンドウが、どれも最小化されているか隠れているか（2026-12-31。スライドショーを進めない
+    判断に使う）。Windows でなければ False。"""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    target = os.getpid() if pid is None else int(pid)
+    shown: list[Any] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _param):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == target and user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
+            shown.append(hwnd)
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return not shown
 
 
 def send_standby(parent_pid: int, *, log: Callable[[str], None] = append_log) -> bool:

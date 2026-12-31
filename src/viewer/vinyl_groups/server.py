@@ -29,7 +29,7 @@ SHARED_ROOT = VIEWER_SOURCE_ROOT / "tools" / "livery-inspector"
 # 3D の画面の locales も借りる（2026-12-02。ヘルプの文は 3 つの画面で 1 か所）
 # 日付の形（date-format.mjs）も借りる（2026-12-09。日付・日時の表示は 3 つの画面で 1 か所）
 SHARED_FILES = ("gpu-livery-renderer.js", "gpu-raster-logo.js", "native-image-save.mjs", "lo4fh6-ui.css",
-                "viewer-help.js", "locales/ja.js", "locales/en.js", "date-format.mjs")
+                "viewer-help.js", "creator-sns.mjs", "locales/ja.js", "locales/en.js", "date-format.mjs")
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -311,7 +311,9 @@ class VinylGroupServer:
             groups = catalog.list_groups(root) if root is not None and root.is_dir() else []
             if groups:
                 self._usage.ensure(root, [root / group["id"] for group in groups])
-            self._send_json(request, {"ok": True, "groups": groups})
+            import creator_sns
+            links = {"links": creator_sns.load(), "groups": creator_sns.load_groups()}
+            self._send_json(request, {"ok": True, "groups": groups, "creator_sns": links})
             return
         if parts == ["similar"]:
             self._send_json(request, {"ok": True, **self.similar()})

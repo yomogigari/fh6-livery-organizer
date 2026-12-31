@@ -156,6 +156,19 @@ export function wheelPolishedFinishResearchGate(routed, evidence) {
   return sourceWheelFinishEvidenceGate(routed, evidence);
 }
 
+// 塗装の色を入れた後の材質に、キャンディ塗装の映り込みの層（candyPaintLayer）を当てる。当てたら真。
+// 色は線形の値に FlakeColor を掛ける。上塗りの層は描かない（ホイールの材質は標準の PBR 材質のまま）。
+export function applyCandyWheelLayer(material, layer) {
+  if (!layer || !material?.color) return false;
+  const [r, g, b] = layer.flakeColorLinear;
+  material.color.r *= r;
+  material.color.g *= g;
+  material.color.b *= b;
+  material.metalness = layer.coverage;
+  material.roughness = layer.roughness;
+  return true;
+}
+
 // 標準入口が呼び出す単一路。機能ON/OFFを表す引数は持たない。
 // 採用可否は元ModelBin/材質ID/UV/外部色/Shader実SHAの入力証拠で決める。
 export function sourceWheelPrimaryPaintStandard(mesh, routed, {finishEvidence = null} = {}) {
@@ -206,6 +219,8 @@ export function sourceWheelPrimaryPaintStandard(mesh, routed, {finishEvidence = 
   material.roughness = decision.finish.roughness;
   material.metalness = decision.finish.metalness;
   material.envMapIntensity = decision.finish.envMapIntensity;
+  const candyApplied = applyCandyWheelLayer(material,
+    routed.colorOrigin === FINISH_MATERIAL_DEFINED ? null : decision.finish.candyLayer);
   const physicalClearcoat = material.isMeshPhysicalMaterial === true;
   if (physicalClearcoat) {
     material.clearcoat = decision.finish.clearcoat;
@@ -236,6 +251,7 @@ export function sourceWheelPrimaryPaintStandard(mesh, routed, {finishEvidence = 
     // 2色目・特殊Shaderを描かずプライマリ色で近似した場合の内訳（空なら近似なし）。
     lo4fh6_wheel_paint_shader_approximation: Array.isArray(decision.approximations)
       ? [...decision.approximations] : [],
+    lo4fh6_wheel_paint_candy_layer: candyApplied,
     lo4fh6_wheel_paint_research_xbox_approved: false,
   };
   material.needsUpdate = true;

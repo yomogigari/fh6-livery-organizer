@@ -219,6 +219,8 @@ def set_access_time_now(path: Path | str, now_ns: int | None = None) -> bool:
 
 def mark_used(path: Path | str) -> None:
     """最後に使った日時として、最終アクセス日時を今にする。更新日時は保つ（失敗しても準備は止めない）。"""
+    if os.environ.get("LO4FH6_PREPARE_AHEAD") == "1":
+        return  # 先に準備しているだけ（paint_prefetch）。見ていないペイントの準備は、使ったことにしない（2026-12-31）
     key = os.fspath(path)
     now = time.time_ns()
     if now - _MARKED_AT.get(key, -_MARK_INTERVAL_NS) < _MARK_INTERVAL_NS:

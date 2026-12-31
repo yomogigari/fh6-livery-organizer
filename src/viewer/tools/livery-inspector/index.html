@@ -69,7 +69,23 @@
     <div class="top-hud">
       <div class="hud hud-left">
         <strong id="title" data-i18n="status.loading_livery">リバリーを読み込み中</strong>
-        <span id="lo4fh6-build-label" class="lo4fh6-build-label" aria-label="実行中のViewerビルド" data-i18n-aria-label="build.aria">版: 確認中</span>
+        <!-- 前後のペイント（2026-12-26）。設定画面の一覧・検索から開いたときだけ、その絞り込みと並びの順で切り替える（open-order.mjs） -->
+        <span id="open-order" class="open-order hidden" role="group" aria-label="前後のペイント" data-i18n-aria-label="open_order.group">
+          <button id="open-order-previous" type="button" data-i18n="open_order.previous" data-i18n-title="open_order.previous_title" title="一覧の順で 1 つ前のペイントを開きます（← キー）">◀ 前のペイント</button>
+          <span id="open-order-position" class="open-order-position" role="status" aria-live="polite"></span>
+          <button id="open-order-next" type="button" data-i18n="open_order.next" data-i18n-title="open_order.next_title" title="一覧の順で 1 つ次のペイントを開きます（→ キー）">次のペイント ▶</button>
+          <!-- スライドショー（2026-12-31）。並びのペイントを、選んだ秒数ごとに自動で切り替える（slideshow.mjs） -->
+          <span id="slideshow" class="slideshow hidden" role="group" aria-label="スライドショー" data-i18n-aria-label="slideshow.group">
+            <button id="slideshow-toggle" type="button" aria-pressed="false">▶ スライドショー</button>
+            <select id="slideshow-seconds" title="切り替える間隔" aria-label="切り替える間隔" data-i18n-title="slideshow.seconds_title" data-i18n-aria-label="slideshow.seconds_title">
+              <option value="5" data-i18n="slideshow.seconds_5">5 秒</option>
+              <option value="10" selected data-i18n="slideshow.seconds_10">10 秒</option>
+              <option value="20" data-i18n="slideshow.seconds_20">20 秒</option>
+              <option value="30" data-i18n="slideshow.seconds_30">30 秒</option>
+            </select>
+          </span>
+        </span>
+        <span id="lo4fh6-build-label" class="lo4fh6-build-label" aria-label="実行中のViewerビルド" data-i18n-aria-label="build.aria">バージョン: 確認中</span>
         <!-- 車体/ビルドは常時表示。描画の細目と「診断テキストをコピー」は、既存IDを保持して折りたたむ（2026-11-21 整理）。 -->
         <details id="lo4fh6-status-panel" class="lo4fh6-status-panel lo4fh6-research-only hidden">
           <summary data-i18n="status.expand_details">描画情報・診断を表示</summary>
@@ -96,7 +112,7 @@
         <div class="hud hud-right" role="toolbar" data-i18n-aria-label="a11y.inspection_controls" aria-label="表示の操作">
           <button id="rotate" type="button" data-i18n-title="a11y.toggle_slow_automatic_rotation" title="ゆっくり自動で回す・止める" aria-pressed="false" data-i18n="toolbar.rotate">自動回転</button>
           <!-- ライトの入・切（2026-11-23）。点いている灯（前照灯・尾灯）の発光だけを変える。初めは入 -->
-          <button id="lights" type="button" title="点いている灯（前照灯・尾灯）の光を入・切します" aria-pressed="true" data-i18n="toolbar.lights" data-i18n-title="toolbar.lights_title">ライト</button>
+          <button id="lights" type="button" title="点いている灯（前照灯・尾灯）の光をオン・オフします" aria-pressed="true" data-i18n="toolbar.lights" data-i18n-title="toolbar.lights_title">ライト</button>
           <span class="viewer-save-group" role="group" aria-label="画像の保存" data-i18n-aria-label="toolbar.save_images">
             <button id="rm-capture-jpeg" type="button" title="現在視点をJPEG品質95で保存" data-i18n="toolbar.capture_jpeg" data-i18n-title="toolbar.capture_jpeg_title">現在視点JPEG</button>
             <button id="rm-capture-png" type="button" title="現在視点を無劣化PNGで保存" data-i18n="toolbar.capture_png" data-i18n-title="toolbar.capture_png_title">現在視点PNG</button>
@@ -225,15 +241,15 @@
               </label>
               <!-- 車体への映り込み（2026-12-24）。切にすると、ペイントの色と模様だけを見られる。どの照明でも使える。
                    設定 viewer_car_reflection に覚える。既定は入 -->
-              <label class="wheel-toggle" data-i18n-title="lighting.car_reflection_title" title="切にすると、車体・ガラス・ホイールに周りの景色や光が映らなくなり、ペイントの色と模様だけを見られます。どの照明でも使えます">
+              <label class="wheel-toggle" data-i18n-title="lighting.car_reflection_title" title="オフにすると、車体・ガラス・ホイールに周りの景色や光が映らなくなり、ペイントの色と模様だけを見られます。どの照明でも使えます">
                 <input id="car-reflection" type="checkbox" checked> <span data-i18n="lighting.car_reflection">車体への映り込み</span>
               </label>
               <!-- 床に車を映す（2026-12-23）。スタジオ（ゲーム）の照明の床に、車を鏡のように映す。描く量が増えるので選べる。
                    ほかの照明では選べない。設定 viewer_studio_floor_mirror に覚える。既定は止まっているとき -->
-              <label class="setting-control" data-i18n-title="lighting.studio_floor_mirror_title" title="スタジオ（ゲーム）の照明で、床に車を鏡のように映します。「常に」は視点を動かしている間も映します。動きが重いときは「止まっているとき」か「切」にしてください。車体をひっくり返しているときと、床より下から見ているときは映しません">
+              <label class="setting-control" data-i18n-title="lighting.studio_floor_mirror_title" title="スタジオ（ゲーム）の照明で、床に車を鏡のように映します。「常に」は視点を動かしている間も映します。動きが重いときは「止まっているとき」か「オフ」にしてください。車体をひっくり返しているときと、床より下から見ているときは映しません">
                 <span data-i18n="lighting.studio_floor_mirror">床に車を映す</span>
                 <select id="studio-floor-mirror" data-i18n-aria-label="lighting.studio_floor_mirror" aria-label="床に車を映す">
-                  <option value="off" data-i18n="lighting.studio_floor_mirror_off">切</option>
+                  <option value="off" data-i18n="lighting.studio_floor_mirror_off">オフ</option>
                   <option value="still" data-i18n="lighting.studio_floor_mirror_still" selected>止まっているとき</option>
                   <option value="always" data-i18n="lighting.studio_floor_mirror_always">常に</option>
                 </select>
@@ -499,7 +515,7 @@
     loadViewerSourceIdentity().catch(() => {
       publishBuildLabel(lo4fh6BootEnglish()
         ? 'Version: cannot identify the release or Git source (acceptance not determined)'
-        : '版: 配布／Git実行ソースを識別できません（受入状況未判定）', null);
+        : 'バージョン: 配布／Git実行ソースを識別できません（受入状況未判定）', null);
     });
     // 初期化遅延とファイル読込エラーを同じ「ファイル欠落」として表示しない。
     let bootFailureReported = false;

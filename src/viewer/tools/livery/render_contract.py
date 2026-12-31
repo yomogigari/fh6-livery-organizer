@@ -89,7 +89,11 @@ RENDER_CONTRACT_FORMAT = "lo4fh6_section_render_contract_v3"
 # 71: 地の模様の層（stock_livery.layers）に、模様の画像を持たず地の色を透明度の画像の形で切り抜く材質（268 の Stripes の
 #     POR_944_livery_black／white）の層を足した（color_hex。画像は地の色の一色に透明度を入れた物）。ページは、層に
 #     結び付く純正の模様の板を、板の材質でなく層の画像・切り抜き・上塗りで描く（4090 の翼の板。2026-12-23）。
-RENDER_CONTRACT_REVISION = 71
+# 72: 地の塗装の材質がカーボンの純正の模様（4313 の 917 LH Forza Edition）で、模様の画像に別の透明度の画像
+#     （Alpha_Texture）を掛け、黒い所はカーボンを見せるようにした（2026-12-26）。古い目録は全体が白いので作り直す。
+# 73: 部品の色の記録 r22 で、純正の模様の板の画像が全面で不透明の物に印（texture.opaque）を足した（2026-12-26。塗る場所に
+#     結び付かない板は、ペイントの有無によらず描く。4313 の後ろのウイングの板）。
+RENDER_CONTRACT_REVISION = 73
 MASK_PAGE_COUNT = 3
 MASK_CHANNELS = 4
 PROJECTION_MASK_CACHE_FORMAT = "lo4fh6_projection_mask_cache_v2"

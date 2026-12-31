@@ -29,6 +29,13 @@ h2 { font-size: 14px; margin: 0; color: var(--lo4-text-control); }
 .vg-card-thumb { aspect-ratio: 1 / 1; width: 100%; border-radius: 4px; background-color: #3a3f4a; display: block; object-fit: contain; }
 .vg-card-title { font-weight: 700; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vg-card-meta { color: var(--lo4-text-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vg-creator { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.vg-creator-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.creator-sns { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 20px; height: 16px; padding: 0; border: 0; border-radius: 5px; background: none; color: inherit; cursor: pointer; }
+.creator-sns:hover, .creator-sns:focus-visible { background: var(--lo4-control); color: var(--lo4-text); outline: none; }
+.creator-sns svg { width: 12px; height: 12px; fill: currentColor; }
+.creator-sns.link svg { width: 16px; height: 16px; }
+.creator-sns.bluesky { color: #1185fe; }
 .vg-card-position { font-variant-numeric: tabular-nums; }
 .vg-card-position:empty { display: none; }
 /* 日付と図形の数：幅が足りなければ切らずに次の行へ送る */

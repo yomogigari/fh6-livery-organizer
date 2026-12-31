@@ -122,6 +122,86 @@ def _decode_rgba(raw: bytes, mode: str = 'RGB'):
 # car_standard 系の原本ホイールの材質の色合い・粗さ（MTPR の名前の CRC32）。
 STANDARD_TINT_CRC32 = 0x53A946B6  # BaseColor_TintColorParam
 STANDARD_ROUGHNESS_SHIFT_CRC32 = None  # 初回に計算
+# 色合いの掛け方と倍率（car_standard・car_standard_coated）。
+TINT_MODE_PARAMETER = 'BaseColor_TintModeVector4'
+TINT_MULTIPLIER_PARAMETER = 'BaseColor_TintMultiplier_floatVal'
+# 画素ごとの差（色合いの掛かる割合の差 × 色合いの強さ）がこれを超えるときだけ、色合いを画像に焼き込む。
+TINT_IMAGE_THRESHOLD = 0.05
+# ペイントのホイールの記録の色で塗る部品（viewer.js の STANDARD_WHEEL_PAINT_CHANNELS）。記録の色は画像に掛けるので、
+# 原本の色合いは焼き込まない（焼き込むと、塗った色まで暗くなる）。
+RECORD_PAINTED_MATERIALS = frozenset(('rim', 'rim2', 'inner_rim', 'hub', 'lug'))
+
+
+def tint_fraction(metalness, mode_x: float, mode_y: float):
+    """色合いが掛かる割合（0〜1）。metalness は数値でも numpy の配列でもよい。
+
+    原本の car_standard_coated の DXIL の式（M は RoughMetalAO の G、x・y は BaseColor_TintModeVector4 の 1・2 番目）：
+      w＝M＋(1−2M)×y、色＝T＋x×(1−w)×(元の色−T)、T＝saturate(元の色×色合い×倍率)
+    x が 0 なら全面、x・y が 1 なら金属でない所だけ、x が 1・y が 0 なら金属の所だけに掛かる。黒地に銀のバッジは
+    x・y が 1 で、色合い（ほぼ黒）は地だけに掛かり、銀の印は元の画像の色のまま残る。
+    """
+    weight = metalness + (1.0 - 2.0 * metalness) * mode_y
+    return 1.0 - mode_x * (1.0 - weight)
+
+
+def _effective_tint(surface: dict) -> list[float] | None:
+    """色合い×倍率（線形、1 で切る）。色合いが分からなければ None。"""
+    tint = surface.get('tint_linear')
+    if not tint:
+        return None
+    multiplier = surface.get('tint_multiplier', 1.0)
+    return [min(1.0, max(0.0, float(v) * multiplier)) for v in tint]
+
+
+def _surface_base_factor(surface: dict) -> list[float] | None:
+    """画像全体に掛ける色合い（線形）。金属度の平均から求めた割合で、1（掛けない）と混ぜる。"""
+    tint = _effective_tint(surface)
+    if tint is None:
+        return None
+    fraction = min(1.0, max(0.0, surface.get('tint_fraction', 1.0)))
+    return [(1.0 - fraction) + fraction * v for v in tint]
+
+
+def _tint_image_request(record: dict, label: str) -> dict | None:
+    """色合いの掛かり方が画素ごとに変わる材質なら、画像に焼き込むための値。一様なら None（係数だけで描ける）。"""
+    surface = record.get('standard_surface')
+    if not surface or not surface.get('roughmetalao_texture') or not surface.get('metal_range'):
+        return None
+    if label.rsplit('/', 1)[-1].casefold() in RECORD_PAINTED_MATERIALS:
+        return None
+    tint = _effective_tint(surface)
+    if tint is None:
+        return None
+    mode = surface['tint_mode']
+    low, high = (tint_fraction(v, *mode) for v in surface['metal_range'])
+    if abs(high - low) * (1.0 - min(tint)) <= TINT_IMAGE_THRESHOLD:
+        return None
+    return {'reference': surface['roughmetalao_texture'], 'tint': surface['tint_linear'],
+            'multiplier': surface['tint_multiplier'], 'mode': list(mode)}
+
+
+def _tint_key(tint: dict | None) -> tuple | None:
+    return None if tint is None else (tint['reference'].casefold(), tuple(tint['tint']), tint['multiplier'],
+                                      tuple(tint['mode']))
+
+
+def _apply_tint_by_metalness(base, metal, tint: dict):
+    """元の画像（RGBA）に、色合いを画素ごとの金属度（metal、L）に応じて掛けた画像を返す。透明の値は変えない。"""
+    import numpy as np
+    from PIL import Image
+    if metal.size != base.size:
+        metal = metal.resize(base.size, Image.Resampling.BILINEAR)
+    pixels = np.asarray(base).copy()
+    steps = np.arange(256, dtype=np.float32) / 255.0
+    to_linear = np.where(steps <= 0.04045, steps / 12.92, ((steps + 0.055) / 1.055) ** 2.4).astype(np.float32)
+    fraction = tint_fraction(steps, *tint['mode']).astype(np.float32)[np.asarray(metal)]
+    for channel in range(3):
+        source = to_linear[pixels[..., channel]]
+        tinted = np.clip(source * (tint['tint'][channel] * tint['multiplier']), 0.0, 1.0)
+        linear = np.clip(source + fraction * (tinted - source), 0.0, 1.0)
+        encoded = np.where(linear <= 0.0031308, linear * 12.92, 1.055 * np.power(linear, 1.0 / 2.4) - 0.055)
+        pixels[..., channel] = np.rint(encoded * 255.0).astype(np.uint8)
+    return Image.fromarray(pixels)
 
 
 def _standard_wheel_surface(content: Path, mat_bytes: bytes, archive: Path, family: str, slots: dict) -> dict | None:
@@ -134,11 +214,14 @@ def _standard_wheel_surface(content: Path, mat_bytes: bytes, archive: Path, fami
       ShaderBin の既定値（部品の色付け body_trim_default_color と同じ）。
     - 粗さ・金属度：RoughMetalAO_Texture の R（粗さ）・G（金属度）の平均（参照製品 car_model_renderer.cpp
       のシェーダーも R＝粗さ・G＝金属度・B＝AO として読む。参照のみ）。粗さには Roughness_Shift_floatVal を足す。
+    - 色合いの掛け方：BaseColor_TintModeVector4 と金属度の範囲・平均から求めた割合（tint_fraction）と、倍率
+      BaseColor_TintMultiplier_floatVal。
     """
     global STANDARD_ROUGHNESS_SHIFT_CRC32
     import zlib
     from PIL import ImageStat
-    from .body_trim_default_color import _read_parameters_tolerant, _shader_color_default
+    from .body_trim_default_color import (_read_parameters_tolerant, _shader_color_default,
+                                          _shader_defaults_all)
     from .wheel_default_paint import _mtpr_blobs
     if STANDARD_ROUGHNESS_SHIFT_CRC32 is None:
         STANDARD_ROUGHNESS_SHIFT_CRC32 = zlib.crc32(b'Roughness_Shift_floatVal') & 0xFFFFFFFF
@@ -148,6 +231,11 @@ def _standard_wheel_surface(content: Path, mat_bytes: bytes, archive: Path, fami
             return None
         base, _ = _material_source(content, paths[0], archive)
         tint, shift = None, 0.0
+        defaults, _textures = _shader_defaults_all(content, family, {})
+        mode = defaults.get(TINT_MODE_PARAMETER)
+        multiplier = defaults.get(TINT_MULTIPLIER_PARAMETER)
+        mode_key = zlib.crc32(TINT_MODE_PARAMETER.encode('ascii'))
+        multiplier_key = zlib.crc32(TINT_MULTIPLIER_PARAMETER.encode('ascii'))
         for blob in _mtpr_blobs(base) + _mtpr_blobs(mat_bytes):
             for row in _read_parameters_tolerant(blob):
                 key = int(row['parameter_crc32'], 16)
@@ -156,12 +244,19 @@ def _standard_wheel_surface(content: Path, mat_bytes: bytes, archive: Path, fami
                     tint = [float(v) for v in value[:3]]
                 elif key == STANDARD_ROUGHNESS_SHIFT_CRC32 and isinstance(value, float):
                     shift = float(value)
+                elif key == mode_key and isinstance(value, list) and len(value) >= 2:
+                    mode = value
+                elif key == multiplier_key and isinstance(value, float):
+                    multiplier = value
+        # 値が無ければ、全面にそのまま掛ける（掛け方の引数を読まなかった今までと同じ）
+        mode = [float(v) for v in mode[:2]] if isinstance(mode, list) and len(mode) >= 2 else [0.0, 0.0]
+        multiplier = float(multiplier) if isinstance(multiplier, float) and multiplier >= 0.0 else 1.0
         tint_source = 'materialbin-or-material-instance'
         if tint is None:
             tint = _shader_color_default(content, family, 'BaseColor_TintColorParam', {})
             tint = [float(v) for v in tint[:3]] if isinstance(tint, list) and len(tint) >= 3 else None
             tint_source = 'shaderbin-dfpr-default'
-        rough = metal = None
+        rough = metal = metal_range = None
         reference = slots.get('RoughMetalAO_Texture')
         if reference:
             raw, _ = _texture_source(content, reference, archive)
@@ -170,15 +265,18 @@ def _standard_wheel_surface(content: Path, mat_bytes: bytes, archive: Path, fami
             from . import native_swatch
             histogram = (native_swatch.rgb_histogram(raw) if 0 < len(raw) < MAX_ORIGINAL_SWATCH else None)
             if histogram is not None and 1 <= histogram[1] <= MAX_TEXTURE_DIM and 1 <= histogram[2] <= MAX_TEXTURE_DIM:
-                means = ImageStat.Stat(list(histogram[0])).mean
+                stat = ImageStat.Stat(list(histogram[0]))
+                means, extrema = stat.mean, stat.extrema
             else:
                 image = _decode_rgba(raw).convert('RGB')
                 try:
-                    means = ImageStat.Stat(image).mean
+                    stat = ImageStat.Stat(image)
+                    means, extrema = stat.mean, stat.extrema
                 finally:
                     image.close()
             rough = min(1.0, max(0.04, means[0] / 255.0 + shift))
             metal = min(1.0, max(0.0, means[1] / 255.0))
+            metal_range = [v / 255.0 for v in extrema[1]]
     except Exception:  # noqa: BLE001  原本を読めなければ従来どおり（推測しない）
         return None
     if tint is None and rough is None:
@@ -186,7 +284,9 @@ def _standard_wheel_surface(content: Path, mat_bytes: bytes, archive: Path, fami
     if tint is not None and not all(0.0 <= v <= 4.0 for v in tint):
         return None
     return {'tint_linear': tint, 'tint_source': tint_source if tint is not None else None,
-            'roughness': rough, 'metalness': metal, 'roughness_shift': shift,
+            'tint_mode': mode, 'tint_multiplier': multiplier,
+            'tint_fraction': tint_fraction(metal, *mode) if metal is not None else 1.0,
+            'roughness': rough, 'metalness': metal, 'metal_range': metal_range, 'roughness_shift': shift,
             'roughmetalao_texture': reference}
 
 
@@ -283,8 +383,11 @@ def _wheel_material_record(content: Path, archive: Path, vehicle: zipfile.ZipFil
     return remembered("wheel-texture-material", [archive], key, compute, copy="deep", limit=256)
 
 
-def _wheel_image_payload(content: Path, archive: Path, diffuse: str, opacity: str | None) -> tuple[bytes, list]:
+def _wheel_image_payload(content: Path, archive: Path, diffuse: str, opacity: str | None,
+                         tint: dict | None = None) -> tuple[bytes, list]:
     """WheelStyle の原本 Texture2D（BaseColorAlpha と Alpha）を合わせた PNG と、その出典の記録。
+
+    tint（_tint_image_request の値）があれば、色合いも画素ごとの金属度に応じて掛ける。
 
     車の ZIP・ゲームのフォルダー・2 つの参照で決まるので、同じプロセスの中では覚えて使う（2026-11-23）。
     """
@@ -307,11 +410,19 @@ def _wheel_image_payload(content: Path, archive: Path, diffuse: str, opacity: st
                           'sha256':digest(mask_bytes),
                           'source_kind':source_mask['kind'],
                           **dimensions})
+        if tint:
+            metal_bytes,source_metal=_texture_source(content,tint['reference'],archive)
+            tinted=_apply_tint_by_metalness(base, _decode_rgba(metal_bytes).convert('RGB').getchannel('G'), tint)
+            base.close();base=tinted
+            proof.append({'parameter':'RoughMetalAO_Texture','reference':tint['reference'],
+                          'sha256':digest(metal_bytes),'source_kind':source_metal['kind'],
+                          'tint_linear':tint['tint'],'tint_multiplier':tint['multiplier'],'tint_mode':tint['mode'],
+                          'usage':'tint-by-metalness'})
         # 画素は同じで圧縮の仕方だけを選べる。最小化（optimize=True）は約 5 倍遅い（2026-11-20）。強さは png_settings（2026-11-21）
         stream=io.BytesIO();base.save(stream,format='PNG',compress_level=PNG_COMPRESS_LEVEL);payload=stream.getvalue();base.close()
         return payload, proof
 
-    key = (str(Path(content).resolve()), diffuse.casefold(), opacity.casefold() if opacity else None)
+    key = (str(Path(content).resolve()), diffuse.casefold(), opacity.casefold() if opacity else None, _tint_key(tint))
     # 画像は 1 台で数枚（1 枚 数 MB まで）。タイヤの段の終わりに捨てる（release_tire_stage_memos）
     return remembered("wheel-texture-image", [archive], key, compute, copy="deep", limit=24)
 
@@ -412,7 +523,8 @@ def warm_original_wheel_textures(glb_path: Path, *, content: Path, vehicle_archi
                 record = _wheel_material_record(content, archive, vehicle, vi, shader_cache, source, mid, label)
                 diffuse = record['slots'].get('BaseColorAlpha_Texture')
                 if record['family'] in SHADERS and diffuse:
-                    _wheel_image_source(content, archive, diffuse, record['slots'].get('Alpha_Texture'))
+                    _wheel_image_source(content, archive, diffuse, record['slots'].get('Alpha_Texture'),
+                                        _tint_image_request(record, label))
                 warmed += 1
             except Exception:  # noqa: BLE001  本番の処理が同じ理由で止まる
                 continue
@@ -516,19 +628,21 @@ def _wheel_passthrough(content: Path, archive: Path, diffuse: str, opacity: str 
     return {'passthrough': swatch_passthrough.descriptor('wheel', [base, mask]), 'proof': proof}
 
 
-def _wheel_image_source(content: Path, archive: Path, diffuse: str, opacity: str | None) -> dict:
-    """ホイールの画像：BC のまま渡せるなら {passthrough, proof}、渡せなければ {png, proof}。同じプロセスでは覚える。"""
+def _wheel_image_source(content: Path, archive: Path, diffuse: str, opacity: str | None,
+                        tint: dict | None = None) -> dict:
+    """ホイールの画像：BC のまま渡せるなら {passthrough, proof}、渡せなければ {png, proof}。同じプロセスでは覚える。
+    色合いを焼き込む材質（tint）は、原本の画像そのものではないので PNG にする。"""
     from .process_file_memo import remembered
 
     def compute() -> dict:
-        if WHEEL_SWATCH_PASSTHROUGH:
+        if WHEEL_SWATCH_PASSTHROUGH and tint is None:
             found = _wheel_passthrough(content, archive, diffuse, opacity)
             if found is not None:
                 return found
-        payload, proof = _wheel_image_payload(content, archive, diffuse, opacity)
+        payload, proof = _wheel_image_payload(content, archive, diffuse, opacity, tint)
         return {'png': payload, 'proof': proof}
 
-    key = (str(Path(content).resolve()), diffuse.casefold(), opacity.casefold() if opacity else None)
+    key = (str(Path(content).resolve()), diffuse.casefold(), opacity.casefold() if opacity else None, _tint_key(tint))
     return remembered("wheel-texture-source", [archive], key, compute, copy="deep", limit=24)
 
 
@@ -612,7 +726,9 @@ def attach_original_wheel_textures(doc:dict, binary:bytearray, *, content:Path,
                     f" PrimitiveCount={len(prims)})"
                 )
             opacity=slots.get('Alpha_Texture') if flat is None else None
-            image_key=((diffuse.casefold(),opacity.casefold() if opacity else None) if flat is None
+            # 色合いの掛かり方が画素ごとに変わる材質（黒地に銀のバッジ等）は、色合いを掛けた画像にする
+            baked_tint=_tint_image_request(record,label) if flat is None else None
+            image_key=((diffuse.casefold(),opacity.casefold() if opacity else None,_tint_key(baked_tint)) if flat is None
                        else ('flat-color', flat['rgba_hex'].lower()))
             if image_key not in images and flat is not None:
                 # 色一色の小さな Texture（Viewer の原本のホイールの経路は map を条件にするため）。
@@ -628,7 +744,7 @@ def attach_original_wheel_textures(doc:dict, binary:bytearray, *, content:Path,
                                              'approximation':flat.get('approximation')}])
             if image_key not in images:
                 # 画像（BC のまま渡す記録か、復号と PNG）は同じプロセスで覚えた物を使う（下ごしらえが先に求める。2026-11-23）
-                found=_wheel_image_source(content,archive,diffuse,opacity)
+                found=_wheel_image_source(content,archive,diffuse,opacity,baked_tint)
                 proof=found['proof']
                 if 'passthrough' in found:
                     from . import swatch_passthrough
@@ -661,12 +777,16 @@ def attach_original_wheel_textures(doc:dict, binary:bytearray, *, content:Path,
                         round(surface['roughness'],4) if surface and surface.get('roughness') is not None else 0.5)
                     surface=None
                 if surface:
-                    if surface.get('tint_linear'):
-                        pbr['baseColorFactor']=[min(1.0,max(0.0,v)) for v in surface['tint_linear']]+[1.0]
+                    factor=_surface_base_factor(surface)
+                    if factor is not None and baked_tint is None:
+                        pbr['baseColorFactor']=factor+[1.0]
                     if surface.get('roughness') is not None:
                         pbr['roughnessFactor']=round(surface['roughness'],4)
+                # 表の面だけを描く（ほかの部品と同じ）。両面にすると、スポークの裏の面が、そのすぐ外側にある
+                # 白い羽根の板（Audi の RS e-tron GT）などの手前に描かれて隠していた。原本のホイールの面の巻きと
+                # 頂点法線は全車で合っていて、裏から見える所には専用の形（BackFacingGeo・BlackHole）がある。
                 mat={'name':'OriginalWheel:'+label,
-                     'pbrMetallicRoughness':pbr,'doubleSided':True,
+                     'pbrMetallicRoughness':pbr,'doubleSided':False,
                      'extras':{'lo4fh6_original_source_wheel_texture':ORIGIN,
                                'modelbin_material_id':mid,
                                'source_modelbin_sha256':record['modelbin_sha'],

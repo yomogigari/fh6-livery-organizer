@@ -10,6 +10,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -19,6 +21,7 @@ from lo4fh6_desktop_suite.settings import (load_settings as load_suite_settings,
 from lo4fh6_desktop_suite.theme import PALETTES
 from lo4fh6_desktop_suite.runtime import is_packaged, self_command
 from lo4fh6_desktop_suite.date_format import format_display_date_text
+from lo4fh6_desktop_suite.user_folders import app_folder, documents_dir, follow_documents
 import viewer_window_reuse as window_reuse
 
 ROOT = Path(__file__).resolve().parent
@@ -33,6 +36,8 @@ SHARED_UI_CSS = ROOT / "tools" / "livery-inspector" / "lo4fh6-ui.css"
 HELP_SCRIPT = ROOT / "tools" / "livery-inspector" / "viewer-help.js"
 # 縮小画像からペイントを選ぶ画面（2026-12-04。設定画面に埋め込む）
 PICKER_SCRIPT = ROOT / "tools" / "livery-inspector" / "livery-picker.js"
+CREATOR_SNS_SCRIPT = ROOT / "tools" / "livery-inspector" / "creator-sns.mjs"
+CREATOR_SNS_EXPORT_LINE = "export {creatorSnsNode};\n"
 # ペイントを窓へドラッグする部品（3D の画面と同じ物）
 DROP_SCRIPT = ROOT / "tools" / "livery-inspector" / "livery-drop.js"
 # 日付の形（3D の画面と同じ部品。最後の export の行だけを外して、ペイントを選ぶ画面の前に埋め込む。2026-12-09）
@@ -80,8 +85,8 @@ def _build_identity_label() -> str:
         pass
     revision = _git_source_revision()
     if revision:
-        return f"版: Git開発ソース {revision[:12]}｜PRIVATE配布ビルド情報なし（未受入）"
-    return "版: 配布ビルド情報なし｜実行ソース未識別（確認が必要）"
+        return f"バージョン: Git開発ソース {revision[:12]}｜PRIVATE配布ビルド情報なし（未受入）"
+    return "バージョン: 配布ビルド情報なし｜実行ソース未識別（確認が必要）"
 
 
 def _build_identity_label_en() -> str:
@@ -159,7 +164,10 @@ def _picker_inline_script() -> str:
         if dates.count(DATE_FORMAT_EXPORT_LINE) != 1:
             return ""
         dates = dates.replace(DATE_FORMAT_EXPORT_LINE, "")
-        return dates + DROP_SCRIPT.read_text(encoding="utf-8") + PICKER_SCRIPT.read_text(encoding="utf-8")
+        sns = CREATOR_SNS_SCRIPT.read_text(encoding="utf-8")
+        if sns.count(CREATOR_SNS_EXPORT_LINE) != 1:
+            return ""
+        return dates + sns.replace(CREATOR_SNS_EXPORT_LINE, "") + DROP_SCRIPT.read_text(encoding="utf-8") + PICKER_SCRIPT.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return ""
 
@@ -170,7 +178,7 @@ def _picker_inline_script() -> str:
 PLAIN_SCRIPT = r"""(() => {
 const TEXT = {
   ja: {search: '車名で探す（例：2011 Koenigsegg Agera）', loading: '車の一覧を読み込んでいます...',
-    failed: '車の一覧を読み込めませんでした', none: '見つかりません', more: 'ほか {n} 台（語を足して絞ってください）',
+    failed: '車の一覧を読み込めませんでした', none: '見つかりません', more: 'ほか {n} 台（検索語を追加して絞り込んでください）',
     pick: '上の一覧から車を選んでください', black: '黒', red: '赤', white: '白', silver: '銀', factory: '工場出荷色 {n}', opening: 'ペイント無しで開いています...',
     autoBody: 'ボディに合わせる', autoFactory: '工場出荷色どおり',
     done: 'ペイント無しで開きました', openFailed: 'ペイント無しで開けませんでした', noGame: 'FH6フォルダーを確認してください'},
@@ -420,7 +428,7 @@ def log_path() -> Path:
 
 
 def default_output_root() -> Path:
-    return Path.home() / "Documents" / "Livery-Organizer-for-FH6" / "preview-cache"
+    return app_folder("preview-cache")
 
 
 def default_game_folder() -> Path:
@@ -594,7 +602,7 @@ def output_root_problem(output_value: str | Path, source: str | Path | None = No
 
 
 OUTPUT_PROBLEM_MESSAGES = {
-    "outputInGameSave": "preview-cache を GameSave（ペイントのセーブデータ）の中には置けません。ほかの場所を選んでください。",
+    "outputInGameSave": "preview-cache を GameSave（ペイントの保存データ）の中には置けません。ほかの場所を選んでください。",
     "outputInGameFolder": "preview-cache を FH6 のフォルダーの中には置けません。ほかの場所を選んでください。",
 }
 
@@ -636,12 +644,14 @@ def load_config(path: Path | None = None) -> dict[str, str]:
     paths = _suite_preferences()['paths'] if path is None else {}
     return {
         "game_folder": str(paths.get('game_folder') or data.get("game_folder") or default_game_folder()),
-        "output_root": str(paths.get('output_directory') or data.get("output_root") or default_output_root()),
+        "output_root": follow_documents(paths.get('output_directory') or data.get("output_root")) or str(default_output_root()),
         "last_livery_folder": str(prefer_current_livery_source(paths.get('livery_folder') or data.get('last_livery_folder')))
                               if (paths.get('livery_folder') or data.get('last_livery_folder')) else "",
         # ペイントを選ぶ一覧に利用者が足した場所（2026-12-13。Viewer だけの設定なので共通設定には書かない）。
         # 12-12 の形の zip_folder は 1 件目へ引き継ぐ
         "places": _config_places(data),
+        # 検索で、登録した場所（ゲームの保存・控え・足した場所）すべてから探すか（2026-12-26）
+        "search_all": data.get("search_all") is True,
     }
 
 
@@ -668,6 +678,7 @@ def save_config(values: dict[str, Any], path: Path | None = None) -> None:
         "last_livery_folder": str(prefer_current_livery_source(values["last_livery_folder"])) if values.get("last_livery_folder") else "",
         # 渡されなければ、前に覚えた場所のまま（ほかの保存で消さない）
         "places": _config_places(values) if "places" in values else load_config(target).get("places", []),
+        "search_all": (values if "search_all" in values else load_config(target)).get("search_all") is True,
     }
     temporary = target.with_suffix(target.suffix + ".tmp")
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -780,7 +791,7 @@ def _windows_file_dialog(title: str, initial: str = "", file_filter: str = "Game
     env = _child_env()
     env["LO4FH6_FILE_DIALOG_TITLE"] = title
     env["LO4FH6_FILE_DIALOG_FILTER"] = file_filter
-    initial_dir = Path(initial).parent if initial else Path.home() / "Documents"
+    initial_dir = Path(initial).parent if initial else documents_dir()
     env["LO4FH6_FILE_DIALOG_INITIAL_DIR"] = str(initial_dir) if initial_dir.is_dir() else ""
     result = subprocess.run(
         ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass",
@@ -963,8 +974,14 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 .livery-picker{{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;background:var(--lo4-bg);color:var(--lo4-text)}}
 .livery-picker-head{{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--lo4-line)}}.livery-picker-head .lo4-input{{flex:1 1 180px;width:auto}}
 .livery-picker-grid{{flex:1;overflow:auto;padding:12px 16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;align-content:start}}
-.livery-picker-card{{display:flex;flex-direction:column;gap:2px;padding:6px;text-align:left;font:inherit;color:inherit;cursor:pointer;background:var(--lo4-panel-solid);border:1px solid var(--lo4-line);border-radius:6px;min-width:0}}
-.livery-picker-card:hover,.livery-picker-card:focus-visible,.livery-picker-card.selected{{border-color:var(--lo4-accent)}}.livery-picker-card img{{width:100%;aspect-ratio:670/376;object-fit:contain}}
+.livery-picker-card{{position:relative;display:flex;background:var(--lo4-panel-solid);border:1px solid var(--lo4-line);border-radius:6px;min-width:0}}
+.livery-picker-body{{flex:1;display:flex;flex-direction:column;gap:2px;padding:6px 6px 40px;text-align:left;font:inherit;color:inherit;cursor:pointer;background:none;border:0;border-radius:6px;min-width:0}}
+.creator-sns{{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--lo4-text-muted);cursor:pointer;vertical-align:middle}}.creator-sns:hover,.creator-sns:focus-visible{{background:var(--lo4-control);color:var(--lo4-text)}}.creator-sns svg{{width:15px;height:15px;fill:currentColor}}.creator-sns.link svg{{width:19px;height:19px}}.creator-sns.bluesky{{color:#1185fe}}.livery-picker-card>.creator-sns{{position:absolute;left:6px;bottom:6px}}#paint-results .creator-sns{{width:26px;height:18px;margin:-1px 0}}
+.livery-picker-open{{position:absolute;right:6px;bottom:6px;min-height:28px;padding:3px 14px}}
+.livery-picker-note{{padding:6px 16px;border-bottom:1px solid var(--lo4-line)}}.livery-picker-note:empty{{display:none}}.livery-picker-note.error{{color:var(--lo4-danger-text)}}
+.livery-picker-all{{display:flex;gap:6px;align-items:center;white-space:nowrap}}.paint-search-all{{margin:-1px 0 6px 158px;width:fit-content}}
+.livery-picker-mark.last{{display:none;left:4px;right:auto;background:var(--lo4-accent);color:var(--lo4-bg);font-weight:700}}.livery-picker-card.opened .livery-picker-mark.last{{display:block}}
+.livery-picker-card:hover,.livery-picker-card:focus-within,.livery-picker-card.selected,.livery-picker-card.opened{{border-color:var(--lo4-accent)}}.livery-picker-card.opened{{box-shadow:0 0 0 1px var(--lo4-accent)}}.livery-picker-card img{{width:100%;aspect-ratio:670/376;object-fit:contain}}
 .livery-picker-card b,.livery-picker-card span{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 .livery-picker-thumb{{position:relative;display:block}}.livery-picker-mark{{position:absolute;right:4px;bottom:4px;padding:0 4px;border-radius:3px;font-size:10px;line-height:16px;background:rgba(0,0,0,.6);color:#fff;pointer-events:none}}.livery-picker-places{{grid-column:1/-1;max-width:860px}}.livery-picker-place-list{{list-style:none;margin:8px 0;padding:0}}.livery-picker-place-row{{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px solid var(--lo4-line)}}.livery-picker-place-name{{flex:1 1 300px;display:flex;flex-direction:column;min-width:0}}.livery-picker-place-name .small{{overflow-wrap:anywhere}}.livery-picker-place-ask{{flex:1 1 100%}}.livery-picker-place-foot{{display:flex;gap:8px}}.lo4-button-danger{{border-color:#c0392b;color:#c0392b}}.livery-picker-mark.group{{right:auto;left:4px;bottom:auto;top:4px;background:rgba(40,70,120,.75)}}
 .livery-picker-menu{{position:relative}}.livery-picker-menu:empty{{display:none}}.livery-picker-menu-list{{position:absolute;top:100%;left:0;z-index:2;margin-top:4px;min-width:220px;padding:4px 0;background:var(--lo4-panel-solid);border:1px solid var(--lo4-line);border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.25)}}.livery-picker-menu-list[hidden]{{display:none}}
@@ -972,26 +989,30 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 .plain-results{{margin:-2px 74px 6px 158px;max-height:220px;overflow:auto;border:1px solid var(--lo4-line);border-radius:6px;background:var(--lo4-panel-solid)}}.plain-results[hidden]{{display:none}}
 .plain-results button{{display:flex;gap:8px;align-items:baseline;width:100%;padding:5px 9px;border:0;border-bottom:1px solid var(--lo4-line);background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}}
 .plain-results button:hover,.plain-results button:focus-visible,.plain-results button.selected{{background:var(--lo4-control);outline:1px solid var(--lo4-accent)}}.plain-results button span{{color:var(--lo4-text-muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.plain-results button .paint-mark{{flex:none;padding:0 5px;border-radius:3px;font-size:11px;line-height:17px;background:rgba(0,0,0,.6);color:#fff}}.plain-results button .paint-mark.group{{background:rgba(40,70,120,.9)}}
 .plain-results p{{margin:6px 9px}}
 .plain-options{{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:flex-end;margin:6px 0 2px}}.plain-options label{{display:flex;gap:6px;align-items:center;white-space:nowrap}}.plain-options select{{width:auto}}.plain-head{{margin:2px 0 4px}}.plain-swatch{{display:inline-block;width:20px;height:20px;border-radius:4px;border:1px solid var(--lo4-line)}}.plain-swatch[hidden]{{display:none}}.plain-chosen{{flex:1 1 200px;min-width:0}}
-@media(max-width:700px){{.row{{grid-template-columns:1fr}}.gamedb-state,.livery-info,.plain-results{{margin-left:0;margin-right:0}}}}
+@media(max-width:700px){{.row{{grid-template-columns:1fr}}.gamedb-state,.livery-info,.plain-results,.paint-search-all{{margin-left:0;margin-right:0}}}}
 </style></head><body class="lo4-ui"><main><div class="title-row"><h1>Livery Viewer for FH6</h1><button class="lo4-help-button" id="gui-help" type="button" title="ヘルプ（? キー）" aria-label="ヘルプ（? キー）" hidden>?</button></div>
 <div class="small" id="lo4fh6-gui-build-id" style="font-weight:700;margin:0 0 8px" data-label-ja="{html.escape(_build_identity_label())}" data-label-en="{html.escape(_build_identity_label_en())}">{html.escape(_build_identity_label())}</div>
-<p data-i18n="description">Organizerと連携して3Dリバリーを表示します。ペイントを選んでください。</p>
+<p data-i18n="description">Organizerと連携して、ペイントを3Dで表示します。ペイントを選んでください。</p>
 <div class="card lo4-card"><div class="toolbar lo4-toolbar"><button class="lo4-button" onclick="registerIntegration()" data-i18n="register">Organizer連携を登録</button><button class="lo4-button" onclick="unregisterIntegration()" data-i18n="unregister">連携登録を解除</button></div>
-<label class="checkrow" for="standby"><input type="checkbox" id="standby"><span data-i18n="standby">Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。裏でメモリーを使います）</span></label></div>
+<label class="checkrow" for="standby"><input type="checkbox" id="standby"><span data-i18n="standby">Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。バックグラウンドでメモリーを使います）</span></label></div>
 <div class="card lo4-card"><div class="row"><label for="suite-language" data-i18n="language">言語</label><select class="lo4-select" id="suite-language"><option value="ja">日本語</option><option value="en">English</option></select><span></span></div>
 <div class="row"><label for="suite-theme" data-i18n="theme">表示テーマ</label><select class="lo4-select" id="suite-theme"><option value="system" data-i18n="system">システム設定</option><option value="light" data-i18n="light">ライト</option><option value="dark" data-i18n="dark">ダーク</option></select><span></span></div>
 </div>
 <div class="card lo4-card">
 <div class="row"><label data-i18n="game">FH6フォルダー</label><input class="lo4-input" id="game"><button class="lo4-button" onclick="chooseGame()" data-i18n="browse">参照...</button></div>
 <div class="row"><label data-i18n="livery">ペイント</label><input class="lo4-input" id="source"><button class="lo4-button" onclick="chooseLivery()" data-i18n="choosePaint">選ぶ...</button></div>
-<div class="row"><span></span><input class="lo4-input" id="paint-search" autocomplete="off" spellcheck="false" role="combobox" aria-controls="paint-results" aria-expanded="false" aria-label="ペイントを探す" placeholder="題名・作成者・車で探す"><span></span></div>
+<div class="row"><span></span><input class="lo4-input" id="paint-search" autocomplete="off" spellcheck="false" role="combobox" aria-controls="paint-results" aria-expanded="false" aria-label="ペイントを探す" placeholder="タイトル・作成者・車で探す"><span></span></div>
+<label class="checkrow paint-search-all" for="paint-search-all"><input type="checkbox" id="paint-search-all"><span data-i18n="searchAll">登録した場所すべてから探す</span></label>
 <div class="plain-results" id="paint-results" role="listbox" hidden></div>
 <div class="livery-info" id="livery-info" hidden></div>
 <div class="row"><label data-i18n="output">preview-cache</label><input class="lo4-input" id="output"><button class="lo4-button" onclick="chooseOutput()" data-i18n="browse">参照...</button></div>
 <div class="row"><label for="gamedb" data-i18n="gamedb">GameDB</label><input class="lo4-input" id="gamedb" spellcheck="false"><button class="lo4-button" onclick="chooseGamedb()" data-i18n="browse">参照...</button></div>
-<div class="gamedb-state small"><label style="white-space:nowrap"><input type="checkbox" id="gamedb-enabled" checked> <span data-i18n="gamedbEnabled">GameDB を使う</span></label><span id="gamedb-state" style="flex:1"></span><button class="lo4-button" id="gamedb-clear" onclick="clearGamedb()" data-i18n="gamedbClear" hidden>設定を外す</button></div>
+<div class="gamedb-state small"><label style="white-space:nowrap"><input type="checkbox" id="gamedb-enabled" checked> <span data-i18n="gamedbEnabled">GameDB を使う</span></label><span id="gamedb-state" style="flex:1"></span><button class="lo4-button" id="gamedb-clear" onclick="clearGamedb()" data-i18n="gamedbClear" hidden>設定を解除</button></div>
+<div class="row"><label for="kept" data-i18n="kept">コピーの保存先</label><input class="lo4-input" id="kept" readonly><button class="lo4-button" onclick="chooseKept()" data-i18n="browse">参照...</button></div>
+<div class="gamedb-state small"><span id="kept-state" style="flex:1"></span><button class="lo4-button" id="kept-reset" onclick="resetKept()" data-i18n="keptReset" hidden>既定に戻す</button></div>
 <div class="toolbar lo4-toolbar" style="justify-content:flex-end;margin-top:16px"><button class="lo4-button" onclick="openVinylGroups()" data-i18n="vinylGroups">バイナルグループを見る</button><button class="primary lo4-button lo4-button-primary" onclick="openPreview()" data-i18n="open">3Dプレビューを開く</button></div>
 </div>
 <div class="card lo4-card" id="plain-card">
@@ -1005,8 +1026,8 @@ pre{{height:calc(10 * 1.45em);font-size:14px;line-height:1.45;overflow:auto;back
 const INITIAL={initial};
 const INITIAL_SUITE={initial_suite};
 const I18N={{
- ja: {{liveryNotFound:'Livery_* フォルダーが見つかりません',cLiveryNotFound:'C_livery が見つかりません',carIdNotFound:'フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。',gameFolderInvalid:'FH6フォルダーを確認できません。インストール先または Content フォルダーを選択してください。',openFailed:'3Dプレビューを開始できませんでした',unsupportedSetting:'未対応の設定です',suiteSaveFailed:'共通表示設定を保存できません',suiteLoadFailed:'共通設定の読込に失敗しました。既存ファイルは変更していません',description:'Organizerと連携して3Dリバリーを表示します。ペイントを選んでください。',language:'言語',theme:'表示テーマ',system:'システム設定',light:'ライト',dark:'ダーク',register:'Organizer連携を登録',unregister:'連携登録を解除',game:'FH6フォルダー',livery:'ペイント',choosePaint:'選ぶ...',zipNoLivery:'この ZIP にはペイント（C_livery）がありません',zipManyLiveries:'ペイントが 2 つ以上入った ZIP は開けません',zipTooDeep:'ペイントが 2 階層以上のフォルダーの中にある ZIP は開けません',zipUnreadable:'この ZIP を読めませんでした',fileNoLivery:'ペイント（C_livery）がありません',output:'preview-cache',browse:'参照...',ready:'準備完了',log:'ログ',open:'3Dプレビューを開く',vinylGroups:'バイナルグループを見る',vinylGroupsOpening:'バイナルグループの画面を開いています...',vinylGroupsDone:'バイナルグループの画面を起動しました',vinylGroupsFailed:'バイナルグループの画面を開始できませんでした',chooseGame:'FH6フォルダーを選択してください...',chooseLivery:'Livery_* フォルダーを選択してください...',chooseOutput:'preview-cache フォルダーを選択してください...',selectFailed:'フォルダー選択に失敗しました',registering:'連携を登録しています...',unregistering:'連携登録を解除しています...',opening:'3Dプレビューを開始しています...',registerFailed:'Organizer連携を登録できませんでした',unregisterFailed:'Organizer連携を解除できませんでした',registerDone:'Organizer連携を登録しました',unregisterDone:'Organizer連携を解除しました',openDone:'3Dプレビューを起動しました',saveDone:'共通表示設定を保存しました',sourceMaterial:'原本材質',neutralGrade:'色補正中立化',wheelMode:'車輪・タイヤ',wheelProxy:'従来の車輪',wheelStock:'原本車輪（タイヤ補完）',wheelVerified:'原本4輪＋タイヤ（ローカル原本・研究比較）',appearanceError:'描画設定を保存できませんでした',standby:'Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。裏でメモリーを使います）',standbyDone:'Organizerの起動時の準備の設定を保存しました',standbyError:'設定を保存できませんでした',gamedb:'GameDB',gamedbEnabled:'GameDB を使う',gamedbOff:'GameDB を使わずに表示します（場所の設定は残ります）',gamedbTurnedOn:'GameDB を使います。次に開くプレビューから反映します',gamedbTurnedOff:'GameDB を使いません。次に開くプレビューから反映します',gamedbClear:'設定を外す',chooseGamedb:'GameDB のファイルを選択してください...',gamedbInUse:'この GameDB を使います（ロゴのステッカーと、ホイール・タイヤの位置・寸法をより正確に表示します）',gamedbFoundDefault:'既定の場所で見つけた GameDB を使います',gamedbEnvironment:'環境変数 LO4FH6_GAMEDB の GameDB を使います（この欄より優先されます）',gamedbNone:'GameDB は未設定です（無くても表示できます。あると、ロゴのステッカーと、ホイール・タイヤをより正確に表示します）',gamedbUnusable:'GameDB として使えません：',gamedbNotFound:'ファイルが見つかりません',gamedbNotSqlite:'SQLite のデータベースとして読めません',gamedbMissingTables:'車の表（data_car など）がそろっていません',gamedbInvalid:'内容を確認できません',gamedbSaveFailed:'GameDB の設定を保存できませんでした',gamedbSaved:'GameDB を設定しました',gamedbCleared:'GameDB の設定を外しました',outputInGameSave:'preview-cache を GameSave（ペイントのセーブデータ）の中には置けません。ほかの場所を選んでください。',outputInGameFolder:'preview-cache を FH6 のフォルダーの中には置けません。ほかの場所を選んでください。',plainHeading:'ペイント無しで車を見る',plainDescription:'ペイントが無い車も、地の塗装の色と仕上げを選んで見られます。',plainCar:'車名',plainColor:'色',plainFinish:'仕上げ',plainOpen:'ペイント無しで開く',plainCarInvalid:'この車は開けません',plainColorInvalid:'この車では選べない色です',plainFinishInvalid:'未対応の仕上げです',plainSecondary:'ボディ 2',plainWheel:'リム',plainCaliper:'ブレーキ',plainPartInvalid:'選べない色です'}},
- en: {{liveryNotFound:'The Livery_* folder was not found',cLiveryNotFound:'C_livery was not found',carIdNotFound:'The Car ID could not be read from the folder name. Choose a Livery_<Car ID>_* folder.',gameFolderInvalid:'The FH6 folder could not be confirmed. Choose the install folder or its Content folder.',openFailed:'Could not start the 3D preview',unsupportedSetting:'This setting is not supported',suiteSaveFailed:'Could not save the shared appearance settings',suiteLoadFailed:'Could not read the shared settings. The existing file was not changed',description:'Preview liveries in 3D and connect with Organizer. Choose a paint to start.',language:'Language',theme:'Theme',system:'Follow system',light:'Light',dark:'Dark',register:'Register Organizer integration',unregister:'Remove Organizer integration',game:'FH6 folder',livery:'Paint',choosePaint:'Choose',zipNoLivery:'This ZIP does not contain a paint (C_livery)',zipManyLiveries:'ZIP files with more than one paint cannot be opened',zipTooDeep:'The paint in this ZIP is more than one folder deep',zipUnreadable:'This ZIP could not be read',fileNoLivery:'There is no paint (C_livery) here',output:'preview-cache',browse:'Browse...',ready:'Ready',log:'Log',open:'Open 3D preview',vinylGroups:'View vinyl groups',vinylGroupsOpening:'Opening the vinyl group window...',vinylGroupsDone:'Vinyl group window launched',vinylGroupsFailed:'Could not start the vinyl group window',chooseGame:'Choose your FH6 folder...',chooseLivery:'Choose a Livery_* folder...',chooseOutput:'Choose preview-cache folder...',selectFailed:'Folder selection failed',registering:'Registering Organizer integration...',unregistering:'Removing Organizer integration...',opening:'Launching 3D preview...',registerFailed:'Could not register Organizer integration',unregisterFailed:'Could not remove Organizer integration',registerDone:'Organizer integration registered',unregisterDone:'Organizer integration removed',openDone:'3D preview launched',saveDone:'Shared appearance saved',sourceMaterial:'Source materials',neutralGrade:'Neutral livery grade',wheelMode:'Wheels / tires',wheelProxy:'Legacy wheels',wheelStock:'Recovered wheel with neutral tire',wheelVerified:'Local original wheels + tires (research comparison)',appearanceError:'Could not save rendering settings',standby:'Prepare the 3D preview when Organizer starts (faster first preview; uses memory in the background)',standbyDone:'Organizer startup preparation setting saved',standbyError:'Could not save the setting',gamedb:'GameDB',gamedbEnabled:'Use GameDB',gamedbOff:'Previews are shown without GameDB (the location setting is kept).',gamedbTurnedOn:'GameDB is on. It applies from the next preview you open.',gamedbTurnedOff:'GameDB is off. It applies from the next preview you open.',gamedbClear:'Clear',chooseGamedb:'Choose the GameDB file...',gamedbInUse:'This GameDB is used (logo stickers and wheel/tire placement and size are shown more accurately).',gamedbFoundDefault:'Using the GameDB found in the default folder.',gamedbEnvironment:'Using the GameDB from the LO4FH6_GAMEDB environment variable (it takes priority over this field).',gamedbNone:'No GameDB is set (previews still work; with a GameDB, logo stickers and wheels/tires are shown more accurately).',gamedbUnusable:'Cannot use this as a GameDB: ',gamedbNotFound:'the file was not found',gamedbNotSqlite:'it cannot be read as an SQLite database',gamedbMissingTables:'the vehicle tables (data_car, etc.) are missing',gamedbInvalid:'its contents could not be verified',gamedbSaveFailed:'Could not save the GameDB setting',gamedbSaved:'GameDB set',gamedbCleared:'GameDB setting cleared',outputInGameSave:'preview-cache cannot be inside GameSave (the paint save data). Choose another folder.',outputInGameFolder:'preview-cache cannot be inside the FH6 folder. Choose another folder.',plainHeading:'View a car without a livery',plainDescription:'Pick a base paint color and finish to view any car, even one without a paint.',plainCar:'Car',plainColor:'Color',plainFinish:'Finish',plainOpen:'Open without a livery',plainCarInvalid:'This car cannot be opened',plainColorInvalid:'This color is not available for this car',plainFinishInvalid:'This finish is not supported',plainSecondary:'Body 2',plainWheel:'Rims',plainCaliper:'Brakes',plainPartInvalid:'This color is not available'}}
+ ja: {{liveryNotFound:'Livery_* フォルダーが見つかりません',cLiveryNotFound:'C_livery が見つかりません',carIdNotFound:'フォルダー名からCar IDを取得できません。Livery_<Car ID>_* を選択してください。',gameFolderInvalid:'FH6フォルダーを確認できません。インストール先または Content フォルダーを選択してください。',openFailed:'3Dプレビューを開始できませんでした',unsupportedSetting:'未対応の設定です',suiteSaveFailed:'共通表示設定を保存できません',suiteLoadFailed:'共通設定の読込に失敗しました。既存ファイルは変更していません',description:'Organizerと連携して、ペイントを3Dで表示します。ペイントを選んでください。',language:'言語',theme:'表示テーマ',system:'システム設定',light:'ライト',dark:'ダーク',register:'Organizer連携を登録',unregister:'連携登録を解除',game:'FH6フォルダー',livery:'ペイント',searchAll:'登録した場所すべてから探す',choosePaint:'選ぶ...',zipNoLivery:'この ZIP にはペイント（C_livery）がありません',zipManyLiveries:'ペイントが 2 つ以上入った ZIP は開けません',zipTooDeep:'ペイントが 2 階層以上のフォルダーの中にある ZIP は開けません',zipUnreadable:'この ZIP を読めませんでした',fileNoLivery:'ペイント（C_livery）がありません',output:'preview-cache',browse:'参照...',ready:'準備完了',log:'ログ',open:'3Dプレビューを開く',vinylGroups:'バイナルグループを見る',vinylGroupsOpening:'バイナルグループの画面を開いています...',vinylGroupsDone:'バイナルグループの画面を起動しました',vinylGroupsFailed:'バイナルグループの画面を開始できませんでした',chooseGame:'FH6フォルダーを選択してください...',chooseLivery:'Livery_* フォルダーを選択してください...',chooseOutput:'preview-cache フォルダーを選択してください...',selectFailed:'フォルダー選択に失敗しました',registering:'連携を登録しています...',unregistering:'連携登録を解除しています...',opening:'3Dプレビューを開始しています...',registerFailed:'Organizer連携を登録できませんでした',unregisterFailed:'Organizer連携を解除できませんでした',registerDone:'Organizer連携を登録しました',unregisterDone:'Organizer連携を解除しました',openDone:'3Dプレビューを起動しました',saveDone:'共通表示設定を保存しました',sourceMaterial:'原本材質',neutralGrade:'色補正中立化',wheelMode:'車輪・タイヤ',wheelProxy:'従来の車輪',wheelStock:'原本車輪（タイヤ補完）',wheelVerified:'原本4輪＋タイヤ（ローカル原本・研究比較）',appearanceError:'描画設定を保存できませんでした',standby:'Organizerの起動時に3Dプレビューを準備しておく（最初の表示が速くなります。バックグラウンドでメモリーを使います）',standbyDone:'Organizerの起動時の準備の設定を保存しました',standbyError:'設定を保存できませんでした',gamedb:'GameDB',gamedbEnabled:'GameDB を使う',gamedbOff:'GameDB を使わずに表示します（場所の設定は残ります）',gamedbTurnedOn:'GameDB を使います。次に開くプレビューから反映します',gamedbTurnedOff:'GameDB を使いません。次に開くプレビューから反映します',gamedbClear:'設定を解除',chooseGamedb:'GameDB のファイルを選択してください...',gamedbInUse:'この GameDB を使います（ロゴのステッカーと、ホイール・タイヤの位置・寸法をより正確に表示します）',gamedbFoundDefault:'既定の場所で見つけた GameDB を使います',gamedbEnvironment:'環境変数 LO4FH6_GAMEDB の GameDB を使います（この欄より優先されます）',gamedbNone:'GameDB は未設定です（無くても表示できます。あると、ロゴのステッカーと、ホイール・タイヤをより正確に表示します）',gamedbUnusable:'GameDB として使えません：',gamedbNotFound:'ファイルが見つかりません',gamedbNotSqlite:'SQLite のデータベースとして読めません',gamedbMissingTables:'車の表（data_car など）がそろっていません',gamedbInvalid:'内容を確認できません',gamedbSaveFailed:'GameDB の設定を保存できませんでした',gamedbSaved:'GameDB を設定しました',gamedbCleared:'GameDB の設定を解除しました',kept:'コピーの保存先',chooseKept:'コピーの保存先を選択してください...',keptReset:'既定に戻す',keptDefault:'既定の保存先です（Organizer の「選択→コピーを保存」で使います）',keptCustom:'選んだ保存先を使います（以前の保存先のコピーも「選ぶ」の一覧に表示されます）',keptMissing:'この保存先が見つかりません。取り外したドライブの場合は、接続すると使えます',keptSaved:'コピーの保存先を変更しました。以前のコピーは移動していません',keptResetDone:'コピーの保存先を既定に戻しました。以前のコピーは移動していません',keptSaveFailed:'コピーの保存先を保存できませんでした',keptInGameSave:'コピーを GameSave（ペイントの保存データ）の中には保存できません。ほかの場所を選んでください。',keptInGameFolder:'コピーを FH6 のフォルダーの中には保存できません。ほかの場所を選んでください。',outputInGameSave:'preview-cache を GameSave（ペイントの保存データ）の中には置けません。ほかの場所を選んでください。',outputInGameFolder:'preview-cache を FH6 のフォルダーの中には置けません。ほかの場所を選んでください。',plainHeading:'ペイント無しで車を見る',plainDescription:'ペイントが無い車も、地の塗装の色と仕上げを選んで見られます。',plainCar:'車名',plainColor:'色',plainFinish:'仕上げ',plainOpen:'ペイント無しで開く',plainCarInvalid:'この車は開けません',plainColorInvalid:'この車では選べない色です',plainFinishInvalid:'未対応の仕上げです',plainSecondary:'ボディ 2',plainWheel:'リム',plainCaliper:'ブレーキ',plainPartInvalid:'選べない色です'}},
+ en: {{liveryNotFound:'The Livery_* folder was not found',cLiveryNotFound:'C_livery was not found',carIdNotFound:'The Car ID could not be read from the folder name. Choose a Livery_<Car ID>_* folder.',gameFolderInvalid:'The FH6 folder could not be confirmed. Choose the install folder or its Content folder.',openFailed:'Could not start the 3D preview',unsupportedSetting:'This setting is not supported',suiteSaveFailed:'Could not save the shared appearance settings',suiteLoadFailed:'Could not read the shared settings. The existing file was not changed',description:'Preview liveries in 3D and connect with Organizer. Choose a paint to start.',language:'Language',theme:'Theme',system:'Follow system',light:'Light',dark:'Dark',register:'Register Organizer integration',unregister:'Remove Organizer integration',game:'FH6 folder',livery:'Paint',searchAll:'Search all locations',choosePaint:'Choose',zipNoLivery:'This ZIP does not contain a paint (C_livery)',zipManyLiveries:'ZIP files with more than one paint cannot be opened',zipTooDeep:'The paint in this ZIP is more than one folder deep',zipUnreadable:'This ZIP could not be read',fileNoLivery:'There is no paint (C_livery) here',output:'preview-cache',browse:'Browse...',ready:'Ready',log:'Log',open:'Open 3D preview',vinylGroups:'View vinyl groups',vinylGroupsOpening:'Opening the vinyl group window...',vinylGroupsDone:'Vinyl group window launched',vinylGroupsFailed:'Could not start the vinyl group window',chooseGame:'Choose your FH6 folder...',chooseLivery:'Choose a Livery_* folder...',chooseOutput:'Choose preview-cache folder...',selectFailed:'Folder selection failed',registering:'Registering Organizer integration...',unregistering:'Removing Organizer integration...',opening:'Launching 3D preview...',registerFailed:'Could not register Organizer integration',unregisterFailed:'Could not remove Organizer integration',registerDone:'Organizer integration registered',unregisterDone:'Organizer integration removed',openDone:'3D preview launched',saveDone:'Shared appearance saved',sourceMaterial:'Source materials',neutralGrade:'Neutral livery grade',wheelMode:'Wheels / tires',wheelProxy:'Legacy wheels',wheelStock:'Recovered wheel with neutral tire',wheelVerified:'Local original wheels + tires (research comparison)',appearanceError:'Could not save rendering settings',standby:'Prepare the 3D preview when Organizer starts (faster first preview; uses memory in the background)',standbyDone:'Organizer startup preparation setting saved',standbyError:'Could not save the setting',gamedb:'GameDB',gamedbEnabled:'Use GameDB',gamedbOff:'Previews are shown without GameDB (the location setting is kept).',gamedbTurnedOn:'GameDB is on. It applies from the next preview you open.',gamedbTurnedOff:'GameDB is off. It applies from the next preview you open.',gamedbClear:'Clear',chooseGamedb:'Choose the GameDB file...',gamedbInUse:'This GameDB is used (logo stickers and wheel/tire placement and size are shown more accurately).',gamedbFoundDefault:'Using the GameDB found in the default folder.',gamedbEnvironment:'Using the GameDB from the LO4FH6_GAMEDB environment variable (it takes priority over this field).',gamedbNone:'No GameDB is set (previews still work; with a GameDB, logo stickers and wheels/tires are shown more accurately).',gamedbUnusable:'Cannot use this as a GameDB: ',gamedbNotFound:'the file was not found',gamedbNotSqlite:'it cannot be read as an SQLite database',gamedbMissingTables:'the vehicle tables (data_car, etc.) are missing',gamedbInvalid:'its contents could not be verified',gamedbSaveFailed:'Could not save the GameDB setting',gamedbSaved:'GameDB set',gamedbCleared:'GameDB setting cleared',kept:'Saved copies',chooseKept:'Choose the folder for saved copies...',keptReset:'Use default',keptDefault:'Default folder (used by Selected -> Save copies in Organizer).',keptCustom:'Using the folder you chose (copies in earlier folders are still listed under Choose).',keptMissing:'This folder was not found. If it is on a removed drive, connect the drive to use it.',keptSaved:'The folder for saved copies was changed. Existing copies were not moved.',keptResetDone:'The folder for saved copies is back to the default. Existing copies were not moved.',keptSaveFailed:'Could not save the folder for saved copies',keptInGameSave:'Saved copies cannot be inside GameSave (the paint save data). Choose another folder.',keptInGameFolder:'Saved copies cannot be inside the FH6 folder. Choose another folder.',outputInGameSave:'preview-cache cannot be inside GameSave (the paint save data). Choose another folder.',outputInGameFolder:'preview-cache cannot be inside the FH6 folder. Choose another folder.',plainHeading:'View a car without a livery',plainDescription:'Pick a base paint color and finish to view any car, even one without a paint.',plainCar:'Car',plainColor:'Color',plainFinish:'Finish',plainOpen:'Open without a livery',plainCarInvalid:'This car cannot be opened',plainColorInvalid:'This color is not available for this car',plainFinishInvalid:'This finish is not supported',plainSecondary:'Body 2',plainWheel:'Rims',plainCaliper:'Brakes',plainPartInvalid:'This color is not available'}}
 }};
 const languageInput=document.getElementById('suite-language');
 const themeInput=document.getElementById('suite-theme');
@@ -1026,6 +1047,7 @@ function applySuiteUi(language,theme){{
   const buildId=document.getElementById('lo4fh6-gui-build-id');
   if(buildId)buildId.textContent=(lang==='en'?buildId.dataset.labelEn:buildId.dataset.labelJa)||buildId.textContent;
   showGamedb(gamedbLast);
+  showKept(keptLast);
   requestAnimationFrame(fitWindow);
 }}
 // 窓の大きさを中身に合わせる（2026-11-21）。中身の下の端を測って Python に渡し、Python が枠の分を足して窓を変える。
@@ -1096,7 +1118,7 @@ async function unregisterIntegration(){{
     status(r&&r.ok?tr('unregisterDone'):failureText(r,'unregisterFailed'),!(r&&r.ok));
   }} catch(e) {{log(String(e));status(tr('unregisterFailed'),true)}}
 }}
-async function openPreview(){{status(tr('opening'));const r=await pywebview.api.open_preview(source.value,game.value,output.value);if(r.source)source.value=r.source;log(r.output||'');status(r.ok?tr('openDone'):failureText(r,'openFailed'),!r.ok)}}
+async function openPreview(){{status(tr('opening'));const r=await pywebview.api.open_preview(source.value,game.value,output.value,window.chosenLiveryOrder?.(source.value)??null);if(r.source)source.value=r.source;log(r.output||'');status(r.ok?tr('openDone'):failureText(r,'openFailed'),!r.ok)}}
 // バイナルグループを見る道具を別の窓で開く（2026-12-01）。保存のデータの場所は Livery_* フォルダーの親から決める。
 async function openVinylGroups(){{status(tr('vinylGroupsOpening'));try{{const r=await pywebview.api.open_vinyl_groups(source.value,game.value);log((r&&r.output)||'');status(r&&r.ok?tr('vinylGroupsDone'):failureText(r,'vinylGroupsFailed'),!(r&&r.ok))}}catch(e){{log(String(e));status(tr('vinylGroupsFailed'),true)}}}}
 window.addEventListener('beforeunload',()=>{{pywebview.api.save_settings(source.value,game.value,output.value)}});
@@ -1130,12 +1152,29 @@ function afterGamedb(r){{
   else if(r.reason==='gamedbSaveFailed')status(tr('gamedbSaveFailed'),true);
   else status(tr('gamedbUnusable')+tr(r.reason||'gamedbInvalid'),true);
 }}
+// ペイントの控えの置き場（2026-12-27）：選ぶとその場で覚える。前の控えは動かさない。
+var keptLast={{}};
+function showKept(state){{
+  keptLast=state||{{}};
+  const input=document.getElementById('kept'),label=document.getElementById('kept-state'),reset=document.getElementById('kept-reset');
+  if(!input||!label)return;
+  input.value=keptLast.path||'';input.title=keptLast.path||'';
+  label.textContent=!keptLast.path?'':tr(keptLast.missing?'keptMissing':keptLast.custom?'keptCustom':'keptDefault');
+  reset.hidden=!keptLast.custom;
+  requestAnimationFrame(fitWindow);
+}}
+function afterKept(r,done){{
+  if(!r||!r.ok){{if(r&&r.message)log(r.message);status(tr((r&&r.reason)||'keptSaveFailed'),true);return}}
+  showKept(r);status(r.cancelled?tr('ready'):tr(done));
+}}
+async function chooseKept(){{status(tr('chooseKept'));try{{afterKept(await pywebview.api.choose_kept_folder(),'keptSaved')}}catch(e){{log(String(e));status(tr('selectFailed'),true)}}}}
+async function resetKept(){{try{{afterKept(await pywebview.api.reset_kept_folder(),'keptResetDone')}}catch(e){{log(String(e));status(tr('keptSaveFailed'),true)}}}}
 async function chooseGamedb(){{status(tr('chooseGamedb'));try{{afterGamedb(await pywebview.api.choose_gamedb_file())}}catch(e){{status(tr('selectFailed'),true)}}}}
 async function saveGamedb(){{try{{afterGamedb(await pywebview.api.set_gamedb(document.getElementById('gamedb').value))}}catch(e){{status(tr('gamedbSaveFailed'),true)}}}}
 async function clearGamedb(){{try{{afterGamedb(await pywebview.api.clear_gamedb())}}catch(e){{status(tr('gamedbSaveFailed'),true)}}}}
 document.getElementById('gamedb-enabled').addEventListener('change',async e=>{{try{{afterGamedb(await pywebview.api.set_gamedb_enabled(e.target.checked))}}catch(error){{status(tr('gamedbSaveFailed'),true)}}}});
 document.getElementById('gamedb').addEventListener('change',()=>{{void saveGamedb()}});
-window.addEventListener('pywebviewready',()=>{{pywebview.api.gamedb_state().then(showGamedb).catch(()=>{{}})}});
+window.addEventListener('pywebviewready',()=>{{pywebview.api.gamedb_state().then(showGamedb).catch(()=>{{}});pywebview.api.kept_state().then(showKept).catch(()=>{{}})}});
 </script><script>{picker_script}</script><script>{plain_script}</script><script>{help_script}</script></body></html>'''
 
 
@@ -1161,12 +1200,88 @@ def _work_area_logical() -> tuple[int, int]:
         return 0, 0
 
 
+class ViewerOpener:
+    """Viewer で開く依頼を 1 本の順番で渡す（2026-12-26）。
+
+    一覧の「開く」は続けて押せるので、押すたびに Viewer を起動すると、届く順が入れ替わる・ウィンドウが 2 つ開くことが
+    ある。開いている Viewer があれば、受付（viewer_window_reuse）へ直接渡し、同じウィンドウの中で切り替える。無ければ起動し、
+    受付ができるまで次の依頼を渡さずに待つ。待つ間に続けて届いた依頼は、最後に押した 1 件だけを残す。
+    """
+
+    HOST_WAIT_SECONDS = 60.0
+    POLL_SECONDS = 0.1
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._tickets = 0
+        self._latest = 0
+        self._pending: list[str] | None = None
+        self._thread: threading.Thread | None = None
+
+    def ticket(self) -> int:
+        """押した順の番号。ZIP の読み取りなどで準備の時間が違っても、後に押した物を先の物で上書きしないために使う。"""
+        with self._lock:
+            self._tickets += 1
+            return self._tickets
+
+    def submit(self, ticket: int, command: list[str]) -> bool:
+        """依頼を渡す。もっと後に押した依頼が先に届いていれば、何もせずに False。"""
+        with self._lock:
+            if ticket < self._latest:
+                return False
+            self._latest = ticket
+            self._pending = command
+            if self._thread is None:
+                # 設定画面をすぐ閉じても渡し終えるように、daemon にしない
+                self._thread = threading.Thread(target=self._run, name="lo4fh6-viewer-opener")
+                self._thread.start()
+        return True
+
+    def wait_idle(self, timeout: float | None = None) -> None:
+        """渡し終えるまで待つ（試験で使う）。"""
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
+    def _run(self) -> None:
+        while True:
+            with self._lock:
+                command, self._pending = self._pending, None
+                if command is None:
+                    self._thread = None
+                    return
+            try:
+                self._deliver(command)
+            except Exception as exc:  # noqa: BLE001  渡せなくても次の依頼は受ける。理由はログに残す
+                window_reuse.append_log(f"viewer gui: could not open the viewer: {type(exc).__name__}: {exc}")
+
+    def _deliver(self, command: list[str]) -> None:
+        forwardable = command[:2] == bridge_command()
+        if forwardable and window_reuse.forward(command[2:], str(ROOT)):
+            return
+        log = log_path()
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8", errors="replace") as handle:
+            # 子の Viewer は自分で始まりと終わりを持つ。設定画面は起動するだけ
+            process = subprocess.Popen(command, cwd=str(ROOT), stdout=handle, stderr=subprocess.STDOUT, text=True,
+                                       encoding="utf-8", errors="replace", env=_child_env(), creationflags=_creationflags())
+        deadline = time.monotonic() + self.HOST_WAIT_SECONDS
+        while forwardable and time.monotonic() < deadline and process.poll() is None and not window_reuse.host_running():
+            time.sleep(self.POLL_SECONDS)
+
+
 class LauncherApi:
     def __init__(self) -> None:
         # pywebview の Window は非公開に保つ。pywebview は、公開の
         # js_api の項目を奥までたどる。Window を出すと、
         # ネイティブの WebView2・Accessibility の COM の物を、作業の糸からたどってしまう。
         self._window: Any = None
+        self._opener = ViewerOpener()
+        # 一覧に出した物（一覧の元の鍵 → {場所: バイナルグループか}）。縮小画像・バイナルグループ・前後の並びは、
+        # ここにある場所だけを扱う（ページからの任意の場所は受けない）
+        self._listed: dict[str, dict[str, bool]] = {}
+        # この設定画面を開いた時刻。前に使ったときの「最後に開いた」は出さない
+        self._started = time.time()
 
     def fit_window(self, need_width: Any, need_height: Any, inner_width: Any, inner_height: Any) -> dict[str, Any]:
         """窓の大きさを、ページが測った中身の大きさ（CSS の px）に合わせる（2026-11-21）。
@@ -1246,22 +1361,59 @@ class LauncherApi:
         import livery_picker
         return livery_picker.Cars(load_config().get("game_folder", ""), _suite_preferences()['ui'].get('language', 'ja'))
 
+    def _remember_listed(self, key: str, liveries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """一覧に出した場所の控え。読み直しの間も画面は前の一覧を出しているので、読み終わったときに入れ替える。"""
+        self._listed[key] = {str(item["path"]): item.get("kind") == "group" for item in liveries}
+        return liveries
+
+    def _listed_kind(self, path: Any) -> bool | None:
+        """一覧に出した場所なら、バイナルグループか（真偽）。出していなければ None。"""
+        text = str(path or "")
+        return next((items[text] for items in list(self._listed.values()) if text in items), None)
+
     def list_liveries(self, kept: bool = False) -> dict[str, Any]:
         import livery_keep
         import livery_picker
         cfg = load_config()
+        key = "kept" if kept else "saved"
         try:
             if kept:
-                self._picker_root = root = livery_keep.kept_root()
-                return {"ok": True, "root": str(root),
-                        "liveries": livery_picker.list_liveries(root, self._livery_cars()) if root.is_dir() else []}
+                root = livery_keep.kept_root()
+                cars = self._livery_cars()
+                found = livery_keep.list_kept(lambda folder: livery_picker.list_liveries(folder, cars))
+                return {"ok": True, "root": str(root), "liveries": self._remember_listed(key, found)}
             last = Path(cfg["last_livery_folder"]).parent if cfg.get("last_livery_folder") else None
-            self._picker_root = root = livery_picker.find_root(_suite_preferences()['paths'].get('save_folder'), last)
+            root = livery_picker.find_root(_suite_preferences()['paths'].get('save_folder'), last)
             if root is None:
+                self._remember_listed(key, [])
                 return {"ok": False, "empty": True}
-            return {"ok": True, "root": str(root), "liveries": livery_picker.list_liveries(root, self._livery_cars())}
+            found = livery_picker.list_liveries(root, self._livery_cars())
+            return {"ok": True, "root": str(root), "liveries": self._remember_listed(key, found)}
         except Exception as exc:  # noqa: BLE001  一覧が読めなくても、フォルダーの選択は使える
+            self._remember_listed(key, [])
             return {"ok": False, "message": str(exc)}
+
+    def item_thumb(self, path: str) -> str:
+        """一覧に出した 1 件（フォルダーか ZIP）の縮小画像。"""
+        import livery_picker
+        return livery_picker.read_place_thumb(Path(str(path))) if self._listed_kind(path) is not None else ""
+
+    def last_opened(self) -> dict[str, Any]:
+        """一覧から開いた件のうち、今 Viewer に出ている物（一覧の「最後に開いた」の印。2026-12-26）。
+
+        Viewer の「前のペイント」「次のペイント」で替わった物も入る。まだ無ければ空。at は新しい知らせかを見分ける時刻。
+        """
+        import livery_picker
+        path, at = livery_picker.load_last_opened()
+        return {"path": path, "at": at} if path and at >= self._started else {}
+
+    def set_search_all(self, enabled: bool) -> dict[str, Any]:
+        """検索の「登録した場所すべてから探す」のオン・オフを覚える（2026-12-26）。"""
+        try:
+            save_config({**load_config(), "search_all": enabled is True})
+        except OSError as exc:
+            return {"ok": False, "message": str(exc)}
+        return {"ok": True}
 
     # ---- 一覧の元に利用者が足した場所（2026-12-12。12-13 に ZIP とフォルダーを分けない形へ）。----
     # 直下と 1 階層下のペイントのフォルダー・ZIP を並べ、選ぶと今の道筋（フォルダーはそのまま、ZIP は read_zip → store）で開く。
@@ -1276,31 +1428,25 @@ class LauncherApi:
 
     def list_place(self, index: int) -> dict[str, Any]:
         import livery_picker
-        self._picker_root = None
-        self._picker_items = {}
         root = self._place(index)
         if root is None:
             return {"ok": False, "gone": True}
         if not root.is_dir():
+            self._remember_listed(str(root), [])
             return {"ok": False, "missing": True, "root": str(root)}
         try:
             found = livery_picker.list_place(root, self._livery_cars())
         except Exception as exc:  # noqa: BLE001  一覧が読めなくても、ほかの選び方は使える
+            self._remember_listed(str(root), [])
             return {"ok": False, "message": str(exc), "root": str(root)}
-        # 縮小画像は、この一覧に出した物だけを読む（ページからパスを受けない）
-        self._picker_items = {item["id"]: Path(item["path"]) for item in found["liveries"]}
+        self._remember_listed(str(root), found["liveries"])
         return {"ok": True, "root": str(root), **found}
-
-    def place_thumb(self, item_id: str) -> str:
-        import livery_picker
-        path = getattr(self, "_picker_items", {}).get(str(item_id or ""))
-        return livery_picker.read_place_thumb(path) if path is not None else ""
 
     def add_place(self) -> dict[str, Any]:
         """フォルダーを選んで場所を足す。もう足してある場所なら、その場所の番号を返す。取り消したときは path が空。"""
         cfg = load_config()
         places = cfg.get("places", [])
-        path = self._folder("場所を足す", places[-1] if places else "")
+        path = self._folder("場所を追加", places[-1] if places else "")
         if not path:
             return {"path": ""}
         updated = _config_places({"places": [*places, str(Path(path))]})
@@ -1355,13 +1501,6 @@ class LauncherApi:
         root.mkdir(parents=True, exist_ok=True)
         os.startfile(root)
 
-    def livery_thumb(self, livery_id: str) -> str:
-        import livery_picker
-        root = getattr(self, "_picker_root", None)
-        name = str(livery_id or "")
-        allowed = LIVERY_NAME_RE.match(name) or livery_picker._GROUP.fullmatch(name)
-        return livery_picker.read_thumb(root / name) if root and allowed and Path(name).name == name else ""
-
     def livery_info(self, value: str) -> dict[str, Any]:
         """選んだペイント（フォルダーか ZIP）の題名・車・縮小画像。"""
         import livery_picker
@@ -1374,19 +1513,28 @@ class LauncherApi:
             return {"ok": False}
         return {"ok": bool(info), **info}
 
+    def creator_sns(self) -> dict[str, Any]:
+        """作成者の SNS のリンク（X・Bluesky）。Organizer の設定のフォルダーの creator-sns.json を読むだけ。"""
+        import creator_sns
+        return {"links": creator_sns.load(), "groups": creator_sns.load_groups()}
+
+    def open_creator_sns(self, name: str) -> bool:
+        """登録済みの作成者の SNS をブラウザーで開く。ページからは作成者名だけを受け取り、URL は受けない。"""
+        import webbrowser
+
+        import creator_sns
+        link = creator_sns.find(str(name or ""), creator_sns.load(), creator_sns.load_groups())
+        return bool(link) and webbrowser.open_new_tab(link["url"])
+
     def open_vinyl_group_item(self, value: str) -> dict[str, Any]:
         """一覧で選んだバイナルグループ（2026-12-13）を、「バイナルグループを車に貼って見る」の画面（バイナルグループの道具）で開く。
 
-        開けるのは、今の一覧に出した物だけ（ページからの任意のパスは受けない）。ZIP と、名前が LayerGroup_* でないフォルダーは
+        開けるのは、一覧に出した物だけ（ページからの任意のパスは受けない）。ZIP と、名前が LayerGroup_* でないフォルダーは
         作業用のフォルダーへ LayerGroup_* の形で写して渡す。車に貼るときの下地のペイントは、ゲームの保存から選ぶ。
         """
         import livery_picker
         text = str(value or "").strip()
-        listed = {str(path) for path in getattr(self, "_picker_items", {}).values()}
-        root = getattr(self, "_picker_root", None)
-        if root is not None:
-            listed.add(str(Path(root) / Path(text).name))
-        if text not in listed or not livery_picker.is_group_source(text):
+        if self._listed_kind(text) is None or not livery_picker.is_group_source(text):
             return {"ok": False, "reason": "vinylGroupsFailed"}
         try:
             folder = livery_picker.group_folder_for(text)
@@ -1427,6 +1575,38 @@ class LauncherApi:
         if problem:
             return {"path": "", "reason": problem}
         return {"path": path}
+
+    # ---- ペイントの控えの置き場（2026-12-27） ----
+    def kept_state(self) -> dict[str, Any]:
+        import livery_keep
+        root = livery_keep.kept_root()
+        custom = bool(livery_keep.configured_root())
+        # 選んだ置き場は、選んだときにはあった場所。既定の置き場は、初めて控えるときに作るので、無くてよい
+        return {"ok": True, "path": str(root), "custom": custom, "missing": custom and not root.is_dir()}
+
+    def choose_kept_folder(self) -> dict[str, Any]:
+        import livery_keep
+        try:
+            root = livery_keep.kept_root()
+            path = self._folder("コピーの保存先", str(root) if root.is_dir() else "")
+            if not path:
+                return {**self.kept_state(), "cancelled": True}
+            cfg = load_config()
+            problem = output_root_problem(path, cfg.get("last_livery_folder", ""), cfg.get("game_folder", ""))
+            if problem:
+                return {"ok": False, "reason": problem.replace("output", "kept", 1)}
+            livery_keep.set_kept_root(str(path))
+        except Exception as exc:  # noqa: BLE001  選べない・設定を書けないときは、今の置き場のまま
+            return {"ok": False, "message": str(exc)}
+        return self.kept_state()
+
+    def reset_kept_folder(self) -> dict[str, Any]:
+        import livery_keep
+        try:
+            livery_keep.set_kept_root("")
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "message": str(exc)}
+        return self.kept_state()
 
     # ---- GameDB（2026-11-21。使うのは Viewer だけなので、Viewer の設定画面で設定する） ----
     def gamedb_state(self) -> dict[str, Any]:
@@ -1557,7 +1737,25 @@ class LauncherApi:
         warning = _save_suite_paths(_remembered_livery(source), game_folder, output_root)
         return {'ok': not bool(warning), 'warning': warning}
 
-    def open_preview(self, source_value: str, game_value: str, output_value: str) -> dict[str, Any]:
+    def _open_order_arguments(self, order: Any, source_value: str) -> list[str]:
+        """一覧・検索から開いたときの並び（ページが渡す場所の並び）を、Viewer に渡す引数にする（2026-12-26）。
+
+        一覧に出したペイントだけを使う（バイナルグループは別の画面で開くので外す）。2 件に満たない・開く物が並びに
+        無いときは空（Viewer は「前のペイント」「次のペイント」を出さない）。
+        """
+        import livery_picker
+        paths = [path for path in order if self._listed_kind(path) is False] if isinstance(order, list) else []
+        if len(paths) < 2 or source_value not in paths:
+            return []
+        try:
+            saved = livery_picker.save_open_order(paths)
+        except OSError:  # 並びを書けなくても、ペイントは開く
+            return []
+        return ["--open-order", str(saved), "--open-order-index", str(paths.index(source_value))]
+
+    def open_preview(self, source_value: str, game_value: str, output_value: str, order: Any = None) -> dict[str, Any]:
+        """ペイントを Viewer で開く。order は、一覧・検索から開いたときの、そのときの絞り込みと並びの順の場所。"""
+        ticket = self._opener.ticket()
         try:
             source_value = str(source_value or "").strip().strip('"')
             import livery_picker
@@ -1583,27 +1781,10 @@ class LauncherApi:
             return {"ok": False, "message": str(exc), "reason": "openFailed", "detail": type(exc).__name__, "output": ""}
 
         command = preview_command(source, game, output, car_id, viewer_wheel_source())
-        log = log_path()
-        log.parent.mkdir(parents=True, exist_ok=True)
-        handle = log.open("a", encoding="utf-8", errors="replace")
-        try:
-            process = subprocess.Popen(
-                command,
-                cwd=str(ROOT),
-                stdout=handle,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=_child_env(),
-                creationflags=_creationflags(),
-            )
-        finally:
-            handle.close()
-
-        # 裏の糸から pywebview の Window に触れない。
-        # 子の Viewer は自分で始まりと終わりを持つ。起動役は起動するだけ。
-        # こうして、画面の糸でない所から WebView2 の COM に触れるのを避ける。
+        if command[:2] == bridge_command():
+            command += self._open_order_arguments(order, source_value)
+        # 裏の糸から pywebview の Window に触れない（画面の糸でない所から WebView2 の COM に触れるのを避ける）
+        self._opener.submit(ticket, command)
         return {
             "ok": True,
             "source": source_value if copied else str(source),
@@ -1655,6 +1836,7 @@ class LauncherApi:
         parts は 2 色目・リム・ブレーキの選択（plain_paint.validate_parts。2026-12-09）。
         """
         import plain_paint
+        ticket = self._opener.ticket()
         try:
             color, finish = plain_paint.validate_choice(color, finish)
             # 純正のペイントの入・切（parts の stock_livery。無ければ入。2026-12-13）
@@ -1686,11 +1868,7 @@ class LauncherApi:
         except Exception as exc:
             return {"ok": False, "message": str(exc), "reason": "openFailed", "detail": type(exc).__name__, "output": ""}
         command = preview_command(source, game, output, car_id, viewer_wheel_source()) + ["--title", title]
-        log = log_path()
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with log.open("a", encoding="utf-8", errors="replace") as handle:
-            subprocess.Popen(command, cwd=str(ROOT), stdout=handle, stderr=subprocess.STDOUT, text=True,
-                             encoding="utf-8", errors="replace", env=_child_env(), creationflags=_creationflags())
+        self._opener.submit(ticket, command)
         return {"ok": True, "message": "ペイント無しで開きました", "output": subprocess.list2cmdline(command),
                 "car_id": car_id, "source": str(source)}
 

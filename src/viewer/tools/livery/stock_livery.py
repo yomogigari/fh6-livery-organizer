@@ -21,6 +21,10 @@
 ページは画像を繰り返しで貼る（2026-12-15）。材質が平らでない RoughMetalAO_Texture（R＝粗さ・G＝金属度）を持つときは
 （4232 Cayman WTA の模様は金属の赤）、その画像も書き出し（layers[].rmao）、ページは模様の透明度の分だけ粗さ
 （R＋Roughness_Shift）・金属度（G）に効かせる。
+
+地の塗装の材質がカーボン（car_carbonfiber）の純正の模様もある（2026-12-26。4313 の 917 LH Forza Edition）：白い塗装の
+画像を、別の透明度の画像（Alpha_Texture）の白い所にだけ描き、黒い所はカーボンを見せる（carbon_mask）。透明度が模様の画像の A だけにある車も同じ
+（2177・2996・3554・3744。見本の色でなくカーボンの色を見せる）。
 """
 from __future__ import annotations
 
@@ -39,6 +43,12 @@ ROUGHNESS_SHIFT_PARAMETER = "Roughness_Shift_floatVal"
 # 0.5 で切り、下回る画素を描かない（discard）。偽なら透明度を 1 とみなし切らない。
 ALPHA_TRANSPARENCY_PARAMETER = "AlphaTransparencyBool"
 ALPHA_TEXTURE_PARAMETER = "Alpha_Texture"
+# カーボンの上に純正の模様を描く印（2026-12-26）。car_carbonfiber の PSO（CarRTBuffer を dxc で読んだ）は、模様の覆う割合を
+# UniqueLiverySwitchBool が偽なら 0、真なら MaskedLiveryBool が偽で 1、真で BaseColorAlpha の A × Alpha_Texture の R
+# （同じ UV の TEXCOORD0）を 0.5 の前後で鋭く分けた値にする。割合 0 の所はカーボンの織り目のまま（切り抜かない）。
+CARBON_FAMILY = "car_carbonfiber"
+UNIQUE_LIVERY_PARAMETER = "UniqueLiverySwitchBool"
+MASKED_LIVERY_PARAMETER = "MaskedLiveryBool"
 # 地の色（線形の RGB。UserColorOverrideBool が偽のとき使う）
 PAINT_COLOR_PARAMETER = "PaintColorColorParam"
 # 模様の UV（GLB の TEXCOORD_0）
@@ -88,12 +98,12 @@ def rmao_reference(runtime: dict | None) -> tuple[str, float]:
 
 
 def _effective_parameters(runtime: dict | None, material_path: str, content_root: Path | None,
-                          vehicle_archive: Path | None) -> dict | None:
-    """模様の材質（car_automotive_paint 系）の、親→材質の順に重ねた値（名前 → {"value": 値}）。読めなければ None。"""
+                          vehicle_archive: Path | None, families: str = "car_automotive_paint") -> dict | None:
+    """模様の材質（families で始まるシェーダー。既定は car_automotive_paint 系）の、親→材質の順に重ねた値（名前 → {"value": 値}）。読めなければ None。"""
     if not isinstance(runtime, dict) or not runtime.get("available") or content_root is None:
         return None
     family = str(runtime.get("shader_family") or "")
-    if not family.startswith("car_automotive_paint"):
+    if not family.startswith(families):
         return None
     try:
         from .material_runtime import _material_source
@@ -130,6 +140,32 @@ def alpha_cutout_reference(runtime: dict | None, material_path: str, content_roo
         return False, ""
     enabled = (effective.get(ALPHA_TRANSPARENCY_PARAMETER) or {}).get("value") is True
     return enabled, (alpha_ref if enabled else "")
+
+
+def carbon_mask(runtime: dict | None, material_path: str, content_root: Path | None,
+                vehicle_archive: Path | None) -> tuple[bool, str]:
+    """カーボンの地に、模様を透明度の形で重ねる材質か（2026-12-26）と、別の透明度の画像（Alpha_Texture。白一色・無しは空）。
+
+    当たるのは、シェーダーが car_carbonfiber で UniqueLiverySwitchBool が真の物。MaskedLiveryBool は、材質に書いていなければ
+    シェーダーの既定の真（part_material_fields の MASKED_LIVERY の説明）。読めない物は (False, "")（今までどおり）。
+    """
+    if not isinstance(runtime, dict) or not runtime.get("available") or runtime.get("shader_family") != CARBON_FAMILY:
+        return False, ""
+    effective = _effective_parameters(runtime, material_path, content_root, vehicle_archive, CARBON_FAMILY)
+    if effective is None or (effective.get(UNIQUE_LIVERY_PARAMETER) or {}).get("value") is not True \
+            or (effective.get(MASKED_LIVERY_PARAMETER) or {}).get("value", True) is not True:
+        return False, ""
+    reference = next((str(row.get("path") or "") for row in runtime.get("material_texture_bindings") or []
+                      if isinstance(row, dict) and row.get("parameter_name") == ALPHA_TEXTURE_PARAMETER), "")
+    return True, "" if _is_flat(reference) else reference
+
+
+def carbon_ground_hex(runtime: dict | None) -> str:
+    """カーボンの地の表示の色（織り目の 2 色 WeaveColorTintA／B の平均、sRGB の #rrggbb。部品のカーボンと同じ決め方）。無ければ空。"""
+    from .finish_display_color import carbon_display_hex
+    focus = (runtime or {}).get("effective_focus") or {}
+    first, second = ((focus.get(f"WeaveColorTint{name}ColorParam") or {}).get("value") for name in "AB")
+    return (carbon_display_hex(None, False, first, second) or "")[:7]
 
 
 def cutout_color_reference(runtime: dict | None, material_path: str, content_root: Path | None,
@@ -226,8 +262,15 @@ def stock_livery_contract(material: dict | None, stickers: dict | None, *, conte
                        "texture": None, "rmao": None})
         if color_hex:
             layers[-1]["color_hex"] = color_hex
+        on_carbon, carbon_ref = carbon_mask(layer_runtime, path, content_root, vehicle_archive)
+        ground = carbon_ground_hex(layer_runtime) if on_carbon else ""
+        if ground:
+            # 模様を重ねない所に見せるカーボンの色。工場出荷色の見本の色（4313 は白）は、模様の塗装の色なので使わない
+            layers[-1]["ground_hex"] = ground
         rmao_refs.append(rmao_reference(layer_runtime))
-        cutouts.append(alpha_cutout_reference(layer_runtime, path, content_root, vehicle_archive))
+        cutout, alpha_ref = alpha_cutout_reference(layer_runtime, path, content_root, vehicle_archive)
+        # カーボンの地：透明度の画像の形で重ねるだけで、部品は切り抜かない（2026-12-26）
+        cutouts.append((cutout, alpha_ref or (carbon_ref if ground else "")))
     result["layers"] = layers
     result["bindings"] = sorted({binding for layer in layers for binding in layer["bindings"]})
     if turned_off:
@@ -263,8 +306,8 @@ def stock_livery_contract(material: dict | None, stickers: dict | None, *, conte
                 if cutout:
                     # ページは、この層の部品の模様の透明度が 0.5 を下回る画素を描かない（ゲームの discard と同じ）
                     layer["alpha_cutout"] = True
-                    if alpha_ref:
-                        layer["alpha_texture"] = alpha_ref
+                if alpha_ref:
+                    layer["alpha_texture"] = alpha_ref
                 if rmao_ref:
                     try:
                         rmao_file = _export_factory_livery_png(reader, rmao_ref, Path(texture_dir))

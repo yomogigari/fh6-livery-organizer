@@ -13,15 +13,17 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import parse_qs, urlsplit
 
+from lo4fh6_desktop_suite.settings import load_settings, update_settings
+from lo4fh6_desktop_suite.user_folders import app_folder, app_folders
 from organizer_preview_handoff import URI_SCHEME, load_manifest
 
 URI_HOST = "keep"
 _LIVERY = re.compile(r"Livery_(\d{4})_\d{14}")
 MESSAGES = {
-    "ja": {"title": "ペイントの控え", "kept": "{n} 件の控えを残しました。", "already": "{n} 件は、もう控えがあります。",
-           "missing": "{n} 件は、保存のデータに見つかりませんでした。", "failed": "{n} 件は控えを残せませんでした。FH6 で消さないでください。",
-           "where": "Viewer の設定画面の「ペイントを選ぶ」で「控え」を選ぶと見られます。\n{path}",
-           "stale": "レポートが作り直されているため、控えを残しませんでした。新しいレポートを開いて、もう一度選んでください。"},
+    "ja": {"title": "ペイントのコピー", "kept": "{n} 件のコピーを保存しました。", "already": "{n} 件は、すでにコピーがあります。",
+           "missing": "{n} 件は、保存データに見つかりませんでした。", "failed": "{n} 件はコピーを保存できませんでした。FH6 で削除しないでください。",
+           "where": "Viewer の設定画面の「ペイントを選ぶ」で「保存したコピー」を選ぶと表示できます。\n{path}",
+           "stale": "レポートが作り直されているため、コピーを保存しませんでした。新しいレポートを開いて、もう一度選んでください。"},
     "en": {"title": "Paint copies", "kept": "Copies saved: {n}.", "already": "Already saved: {n}.",
            "missing": "Not found in the save data: {n}.", "failed": "Could not be saved: {n}. Do not delete these in FH6.",
            "where": "To view them, open Choose a paint in the Viewer settings window and select Saved copies.\n{path}",
@@ -33,12 +35,86 @@ class StaleReportError(ValueError):
     """レポートと目録の並びが違う（番号が別のペイントを指すので、何も写さない）。"""
 
 
+KEPT_DIR = "kept-liveries"
+FORMER_LIMIT = 8  # 覚えておく前の置き場の数
+
+
+def _viewer_settings() -> dict[str, Any]:
+    try:
+        return load_settings()["apps"]["viewer"]
+    except (OSError, ValueError, KeyError, TypeError):  # 壊れた共有設定は読まない（既定の置き場を使う）
+        return {}
+
+
+def _same(left: Path, right: Path) -> bool:
+    return os.path.normcase(os.path.normpath(left)) == os.path.normcase(os.path.normpath(right))
+
+
+def configured_root() -> str:
+    """利用者が選んだ控えの置き場。既定のままなら空。"""
+    value = _viewer_settings().get("kept_folder")
+    return value.strip() if isinstance(value, str) else ""
+
+
 def kept_root() -> Path:
-    return Path.home() / "Documents" / "Livery-Organizer-for-FH6" / "kept-liveries"
+    """控えを置く場所。選んだ置き場が今つながっていなくても、黙って既定の場所へは書かない。"""
+    chosen = configured_root()
+    return Path(chosen) if chosen else app_folder(KEPT_DIR)
+
+
+def kept_roots() -> list[Path]:
+    """控えを読む場所。今の置き場と、前に使っていた置き場・既定の場所（置き場を変えても、前の控えを見られるように）。"""
+    former = _viewer_settings().get("kept_former")
+    candidates = [kept_root(), *(Path(item) for item in (former if isinstance(former, list) else [])
+                                 if isinstance(item, str) and item.strip()), *app_folders(KEPT_DIR)]
+    roots: list[Path] = []
+    for candidate in candidates:
+        if not any(_same(candidate, root) for root in roots):
+            roots.append(candidate)
+    return roots
+
+
+def set_kept_root(value: str) -> None:
+    """控えの置き場を覚える（空なら既定へ戻す）。控えは動かさず、今までの置き場も読む場所として覚える。"""
+    previous = kept_root()
+    chosen = os.path.normpath(value) if value else ""
+    current = Path(chosen) if chosen else app_folder(KEPT_DIR)
+    former = [previous, *kept_roots()[1:]]
+    kept = [str(root) for root in former if not _same(root, current)
+            and not any(_same(root, default) for default in app_folders(KEPT_DIR))]
+    update_settings({"apps": {"viewer": {"kept_folder": chosen, "kept_former": kept[:FORMER_LIMIT]}}})
+
+
+def list_kept(list_folder: Callable[[Path], list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """すべての置き場の控え。同じ名前・同じ中身の控えが 2 か所にあるときは、今の置き場の物だけを出す。"""
+    result: list[dict[str, Any]] = []
+    seen: dict[str, list[str]] = {}
+    for index, root in enumerate(kept_roots()):
+        try:
+            found = list_folder(root) if root.is_dir() else []
+        except OSError:
+            if index == 0:
+                raise
+            continue  # 前の置き場が読めなくても、今の置き場の一覧は出す
+        for item in found:
+            path = str(item["path"])
+            others = seen.setdefault(Path(path).name, [])
+            if any(_same_paint(Path(path), Path(other)) for other in others):
+                continue
+            others.append(path)
+            result.append(item)
+    return result
+
+
+def _same_paint(left: Path, right: Path) -> bool:
+    try:
+        return (left / "C_livery").read_bytes() == (right / "C_livery").read_bytes()
+    except OSError:
+        return False
 
 
 def is_kept(value: Any) -> bool:
-    return bool(value) and Path(str(value)).parent == kept_root()
+    return bool(value) and any(_same(Path(str(value)).parent, root) for root in kept_roots())
 
 
 def keep_request_uri(argv: list[str]) -> str:
@@ -73,11 +149,16 @@ def requested_folders(uri: str) -> list[Path]:
     return [folder.parent if folder.name.casefold() == "c_livery" else folder for folder in folders]
 
 
-def keep(folder: Path, root: Path) -> str:
-    """ペイント 1 件を写し、書いた物を読み直して確かめる。結果は kept・already・missing・failed。"""
+def keep(folder: Path, root: Path, others: Iterable[Path] = ()) -> str:
+    """ペイント 1 件を写し、書いた物を読み直して確かめる。結果は kept・already・missing・failed。
+
+    others（前の置き場）に同じ名前・同じ中身の控えがあるときは、写さずに already にする。
+    """
     match = _LIVERY.fullmatch(folder.name)
     if match is None or not (folder / "C_livery").is_file():
         return "missing"
+    if any(_same_paint(folder, other / folder.name) for other in others):
+        return "already"
     partial = None
     try:
         files = {item.name: item.read_bytes() for item in folder.iterdir() if item.is_file()}
@@ -102,10 +183,10 @@ def keep(folder: Path, root: Path) -> str:
     return "failed"
 
 
-def keep_all(folders: Iterable[Path], root: Path) -> dict[str, int]:
+def keep_all(folders: Iterable[Path], root: Path, others: Iterable[Path] = ()) -> dict[str, int]:
     counts = dict.fromkeys(("kept", "already", "missing", "failed"), 0)
     for folder in folders:
-        counts[keep(folder, root)] += 1
+        counts[keep(folder, root, others)] += 1
     return counts
 
 
@@ -120,7 +201,7 @@ def run(uri: str, language: str, current_path: Callable[[Path], Path], show: Cal
     text = MESSAGES.get(language, MESSAGES["ja"])
     root = kept_root()
     try:
-        counts = keep_all(map(current_path, requested_folders(uri)), root)
+        counts = keep_all(map(current_path, requested_folders(uri)), root, kept_roots()[1:])
     except (OSError, ValueError, KeyError, TypeError):
         show(text["title"], text["stale"])
         return 1

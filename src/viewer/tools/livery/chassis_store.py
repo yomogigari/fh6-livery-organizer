@@ -49,6 +49,9 @@ PATTERN = "*.local-chassis-v*.glb"
 # 消した印（2026-11-21）
 EVICTED_SUFFIX = ".evicted.json"
 EVICTED_FORMAT = "lo4fh6.evicted-glb.v1"
+# 並びの次のペイントを先に準備して（paint_prefetch）作り、まだ開いていない車体の GLB の印（2026-12-31）。残す KEEP_EXPANDED 台に
+# 数えず、開いたとき（prepare_for_use）に外す。開かなければ、PROTECT_SECONDS の後の整理で GLB と一緒に消える
+AHEAD_SUFFIX = ".prepared-ahead"
 # 部品の選択肢（ボディーキット）の重ね合わせの GLB は圧縮する（1 個 1〜13 MB、lzma で約 4 分の 1。2026-11-20）。
 OVERLAY_PATTERN = "*.overlay-firstparty-v*.glb"
 # 展開したまま残す数（今の車を含む）。重ね合わせは 1 台に選択肢の数だけあるので多めに残す。
@@ -72,6 +75,14 @@ def compressed_path(glb: Path) -> Path:
 
 def evicted_path(glb: Path) -> Path:
     return glb.with_name(glb.name + EVICTED_SUFFIX)
+
+
+def ahead_path(glb: Path) -> Path:
+    return glb.with_name(glb.name + AHEAD_SUFFIX)
+
+
+def _preparing_ahead() -> bool:
+    return os.environ.get("LO4FH6_PREPARE_AHEAD") == "1"
 
 
 def _last_used_ns(path: Path) -> int:
@@ -198,6 +209,9 @@ def adopt_evicted_identity(glb: Path) -> bool:
     with _LOCK:
         if not glb.is_file():
             return False
+        if _preparing_ahead():
+            with contextlib.suppress(OSError):
+                ahead_path(glb).touch()
         record = read_evicted_record(glb)
         adopted = False
         if record is not None:
@@ -271,6 +285,9 @@ def prepare_for_use(glb: Path) -> bool:
     """
     with _LOCK:
         restored = _restore_locked(glb)
+        if not _preparing_ahead():
+            with contextlib.suppress(OSError):
+                ahead_path(glb).unlink(missing_ok=True)
         if glb.is_file():
             _mark_used(glb)
         return restored
@@ -284,7 +301,9 @@ def _ranked_candidates(mesh_dir: Path, pattern: str, keep_count: int, keep: Path
         return [], None
     keep_resolved = keep.resolve() if keep is not None else None
     ranked = sorted(expanded, key=lambda path: (path.resolve() == keep_resolved, _last_used_ns(path)), reverse=True)
-    return ranked[max(1, keep_count):], keep_resolved
+    waiting = [path for path in ranked if path.resolve() != keep_resolved and ahead_path(path).exists()]
+    ranked = [path for path in ranked if path not in waiting]
+    return ranked[max(1, keep_count):] + waiting, keep_resolved
 
 
 def evict(mesh_dir: Path, keep: Path | None = None, *, now_ns: int | None = None) -> list[Path]:
@@ -331,6 +350,8 @@ def _evict_chassis(mesh_dir: Path, keep: Path | None, now_ns: int) -> list[Path]
                 if record is None or _last_used_ns(path) != before or not _matches(record, path):
                     continue
                 path.unlink()
+                with contextlib.suppress(OSError):
+                    ahead_path(path).unlink(missing_ok=True)
                 with contextlib.suppress(OSError):
                     compressed_path(path).unlink(missing_ok=True)  # 以前の版の写しも、もう要らない
             removed.append(path)
@@ -415,6 +436,8 @@ def _clean_partials(mesh_dir: Path, now_ns: int) -> None:
 def schedule_maintenance(mesh_dir: Path, keep: Path | None = None) -> threading.Thread | None:
     """準備の後に呼ぶ：裏の糸で evict と retire_legacy_copies を動かす（同じプロセスでは 1 本だけ。動いていれば何もしない）。"""
     global _WORKER
+    if _preparing_ahead():
+        return None  # 先に準備しているだけの子プロセスは、キャッシュを整理しない
     with _LOCK:
         if _WORKER is not None and _WORKER.is_alive():
             return None

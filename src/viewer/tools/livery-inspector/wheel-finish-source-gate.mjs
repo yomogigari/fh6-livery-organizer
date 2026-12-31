@@ -11,6 +11,21 @@ export const ORIGINAL_WHEEL_DEFAULT = 'original-wheel-mati-default';
 const ownFinite = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key)
   && typeof obj[key] === 'number' && Number.isFinite(obj[key]);
 
+// キャンディ塗装（car_candy_paint_user）の映り込みの層。原本のシェーダーの DXIL の式：
+//   ラメの量 c＝FlakeCoverage、拡散＝(1−c)×塗装の色、映り込みの F0＝c×FlakeColor×塗装の色、粗さ＝FlakeRoughness。
+// CandyPaint は c が 1 なので拡散が無く、塗装の色の金属として映る。Three.js では金属度を c、色を
+// FlakeColor×塗装の色にして同じ重みで描く。値が揃わなければ null（今までの近似のまま）。
+export const CANDY_PAINT_FAMILY = 'car_candy_paint_user';
+export function candyPaintLayer(finish) {
+  const params = finish?.game_material_parameters;
+  if (finish?.shader_family !== CANDY_PAINT_FAMILY || params?.user_color_enabled !== true) return null;
+  const flake = params.flake_color;
+  const unit = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+  if (!Array.isArray(flake) || flake.length < 3 || !flake.slice(0, 3).every(unit)
+      || !unit(params.flake_coverage) || !unit(params.flake_roughness)) return null;
+  return {flakeColorLinear: flake.slice(0, 3), coverage: params.flake_coverage, roughness: params.flake_roughness};
+}
+
 export function sourceWheelFinishEvidence(record) {
   const finish = record?.finish_material;
   if (record?.color_origin === ORIGINAL_WHEEL_DEFAULT
@@ -54,6 +69,7 @@ export function sourceWheelFinishEvidence(record) {
       shaderSha256: finish.source_shader_sha256 || null,
       materialPath: finish.material_path || null,
       numInputColors: finish.num_input_colors,
+      candyLayer: candyPaintLayer(finish),
       source: typeof values.source === 'string' ? values.source : '',
       basis: typeof values.basis === 'string' ? values.basis : '',
       gameBrdfVerified: false,

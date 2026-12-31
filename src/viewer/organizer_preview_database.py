@@ -17,7 +17,7 @@ from typing import Mapping
 GAMEDB_ENV_VAR = "LO4FH6_GAMEDB"
 SETTINGS_FORMAT = "lo4fh6_preview_settings_v2"
 SETTINGS_DATABASE_KEY = "database"
-DEFAULT_DATABASE_DIR = Path("Documents") / "Livery-Organizer-for-FH6" / "game-data"
+DEFAULT_DATABASE_DIR = Path("Documents") / "Livery-Organizer-for-FH6" / "game-data"  # 利用者のフォルダーから見た場所
 DEFAULT_DATABASE_NAME = "fh6-gamedb.sqlite"
 REQUIRED_TABLES = {
     "data_car",
@@ -214,19 +214,29 @@ def forget_database(*, settings_file: Path | None = None, suite_settings_file: P
 
 
 def _stable_candidates(*, home: Path | None = None) -> list[Path]:
-    base = Path(home) if home is not None else Path.home()
-    root = base / DEFAULT_DATABASE_DIR
-    candidates = [root / DEFAULT_DATABASE_NAME]
-    try:
-        snapshots = sorted(
-            root.glob("fh6-gamedb-*.sqlite"),
-            key=lambda item: item.stat().st_mtime_ns,
-            reverse=True,
-        )
-    except OSError:
-        snapshots = []
-    candidates.extend(snapshots)
+    """決まった置き場の候補。「ドキュメント」を移しているときは移した先、次に ``%USERPROFILE%\\Documents`` の下。"""
+    candidates: list[Path] = []
+    for root in _stable_folders(home):
+        candidates.append(root / DEFAULT_DATABASE_NAME)
+        try:
+            candidates.extend(sorted(
+                root.glob("fh6-gamedb-*.sqlite"),
+                key=lambda item: item.stat().st_mtime_ns,
+                reverse=True,
+            ))
+        except OSError:
+            pass
     return candidates
+
+
+def _stable_folders(home: Path | None) -> list[Path]:
+    if home is not None:
+        return [Path(home) / DEFAULT_DATABASE_DIR]
+    try:
+        from lo4fh6_desktop_suite.user_folders import app_folders
+    except ImportError:
+        return [Path.home() / DEFAULT_DATABASE_DIR]
+    return app_folders("game-data")
 
 
 def resolve_database_path(
