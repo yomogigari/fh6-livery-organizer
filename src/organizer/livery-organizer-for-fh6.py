@@ -6841,7 +6841,7 @@ body.creator-sort-mode #creatorGroupedSections {{
   display:block;
 }}
 .empty-state {{
-  display:none; text-align:center; padding:45px 20px; opacity:.65;
+  display:none; text-align:center; padding:45px 20px;
 }}
 .empty-state.show {{ display:block; }}
 .lightbox {{
@@ -12511,12 +12511,41 @@ header > :not(.stat-quick-filter-panel) {{
 .hero-copyright:hover {{
   text-decoration:underline;
 }}
-/* 0 件の項目は控えめにします（押すことはできます）。 */
-.stat-card.is-zero:not(.active) {{
-  opacity:.42;
+/* 0 件の項目は隠します（1 件以上になると出ます）。「未決定」の 0 件は整理が終わった印なので残します。 */
+.stat-card.is-zero:not(.active):not(#undecidedStatAction) {{
+  display:none;
 }}
-.stat-card.is-zero:not(.active):is(:hover, :focus-visible) {{
-  opacity:1;
+.stat-card.is-zero:not(.active) {{
+  opacity:.6;
+}}
+
+/* 幅が足りないときは、画面の外へ出さずに折り返します。 */
+@media (min-width:901px) and (max-width:1240px) {{
+  .card-first-toolbar {{
+    flex-wrap:wrap;
+  }}
+  .card-first-toolbar > #q {{
+    flex-basis:200px;
+  }}
+}}
+
+/* 検索欄の隣の、表示中の件数 */
+.result-count {{
+  flex:0 0 auto;
+  align-self:center;
+  padding:0 4px;
+  font-size:13px;
+  font-weight:650;
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}}
+.result-count.is-filtered {{
+  color:var(--accent-text, var(--accent-strong));
+  font-weight:800;
+}}
+.empty-state button {{
+  margin-top:14px;
+  padding:9px 18px;
 }}
 
 /* 枚数の少ない車種を横に並べます。幅（列の数）は layoutCarGroups が決めます。 */
@@ -12563,7 +12592,7 @@ body.compact #groupedSections {{
   font-size:11px;
 }}
 
-/* キー操作の案内は、押したときだけ開きます。 */
+/* キー操作の案内は検索欄の並びに置き、押したときだけ開きます。右下に固定するのは「上へ」だけです。 */
 .keyboard-guide {{
   z-index:80;
   display:flex;
@@ -12575,10 +12604,10 @@ body.compact #groupedSections {{
 .keyboard-guide > * {{
   pointer-events:auto;
 }}
-.keyboard-guide details {{
+.toolbar-keys {{
   position:relative;
+  margin:0;
 }}
-.keyboard-guide summary,
 .scroll-top-float {{
   min-height:32px;
   padding:7px 12px;
@@ -12590,16 +12619,34 @@ body.compact #groupedSections {{
   font-size:11px;
   font-weight:700;
   line-height:1.4;
+  cursor:pointer;
+}}
+.toolbar-keys > summary {{
+  display:flex;
+  align-items:center;
+  height:100%;
+  box-sizing:border-box;
+  padding:8px 11px;
+  border:1px solid var(--line-strong, var(--line));
+  border-radius:10px;
+  background:var(--control-bg, Canvas);
+  font-size:13px;
+  font-weight:650;
+  white-space:nowrap;
   list-style:none;
   cursor:pointer;
 }}
-.keyboard-guide summary::-webkit-details-marker {{
+.toolbar-keys > summary:hover {{
+  background:var(--control-hover, Canvas);
+}}
+.toolbar-keys > summary::-webkit-details-marker {{
   display:none;
 }}
-.keyboard-guide .keyboard-guide-keys {{
+.toolbar-keys .keyboard-guide-keys {{
   position:absolute;
   right:0;
-  bottom:calc(100% + 6px);
+  top:calc(100% + 7px);
+  z-index:91;
   display:grid;
   grid-template-columns:repeat(2, max-content);
   gap:6px 14px;
@@ -12609,7 +12656,7 @@ body.compact #groupedSections {{
   background:var(--surface-elevated, Canvas);
   box-shadow:0 12px 34px rgba(0, 0, 0, .28);
 }}
-.keyboard-guide .keyboard-guide-keys span {{
+.toolbar-keys .keyboard-guide-keys span {{
   padding:0;
   border:0;
   background:none;
@@ -13442,7 +13489,7 @@ body.compact .card .topline .icon-trash {{
   .hero-copyright {{
     display:none;
   }}
-  .keyboard-guide details {{
+  .toolbar-keys {{
     display:none;
   }}
   .lightbox {{
@@ -13572,10 +13619,12 @@ body.compact .card .topline .icon-trash {{
   </div>
   <div class="mobile-actions">
     <button id="mobileFilterToggle" type="button" aria-expanded="false">絞り込み・並び替え</button>
+    <span class="result-count" data-result-count></span>
     <span id="mobileFilterSummary">条件なし</span>
   </div>
   <div class="toolbar card-first-toolbar" id="filterToolbar">
     <input id="q" type="search" placeholder='検索…  例 v:0363 c:creator n:"title" t:tag m:memo'>
+    <span class="result-count" data-result-count role="status" title="いま表示しているペイントの件数 / 全体の件数"></span>
     <select id="sortOrder" aria-label="並び順">
       <optgroup label="基本">
         <option value="manufacturer">メーカー順</option>
@@ -13621,6 +13670,7 @@ body.compact .card .topline .icon-trash {{
       <button type="button" data-next-unfinished-vehicle title="現在の表示条件で次の未完了車種へ移動します">次の未完了車種へ</button>
     </span>
     <button id="helpAction" class="help-action" type="button">ヘルプ</button>
+    <details id="keyboardGuide" class="toolbar-keys"><summary>キー操作</summary><div class="keyboard-guide-keys"><span>← → 前後へ移動</span><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>C 3Dで並べる</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span></div></details>
 
     <div id="filterPanel" class="filter-panel hidden" aria-hidden="true">
       <div class="filter-panel-tabs" role="tablist" aria-label="絞り込みメニュー">
@@ -14145,14 +14195,13 @@ body.compact .card .topline .icon-trash {{
   </div>
 </main>
 
-<div id="emptyState" class="empty-state">条件に一致するペイントがありません。検索条件や絞り込みを変更してください。</div>
+<div id="emptyState" class="empty-state">条件に一致するペイントがありません。検索条件や絞り込みを変更してください。<div><button id="emptyStateClear" type="button">絞り込みを解除</button></div></div>
 <div id="selectionFloat" class="selection-float hidden" role="group" aria-label="選んでいるペイントの操作">
   <button id="sideBySideFloat" class="side-by-side-float hidden" type="button" title="選んだ2件を、Livery Viewer for FH6 で左右に並べて3D表示します（C キー）">選んだ2件を3Dで並べる</button>
   <button id="selectionClearFloat" class="side-by-side-float selection-clear-float" type="button" title="選んでいるペイントの選択を、すべて外します（Esc キー）">選択解除</button>
 </div>
 <div class="keyboard-guide">
   <button id="scrollTopFloat" class="scroll-top-float" type="button" title="ページの一番上へ戻ります">↑ 上へ</button>
-  <details id="keyboardGuide"><summary>キー操作</summary><div class="keyboard-guide-keys"><span>← → 前後へ移動</span><span>/ 検索</span><span>? ヘルプ</span><span>F FH6移動</span><span>K 残す</span><span>D 削除候補</span><span>U 未決定</span><span>Space 選択</span><span>C 3Dで並べる</span><span>Ctrl+Z 元に戻す</span><span>Ctrl+Y やり直す</span></div></details>
 </div>
 <nav class="mobile-bottom-nav" aria-label="スマホ用ナビゲーション">
   <button type="button" data-mobile-action="all">一覧</button>
@@ -14947,6 +14996,7 @@ const REPORT_LABEL_OLDEST = {json.dumps(report_label_oldest, ensure_ascii=False)
 const REPORT_BASELINE_NOT_SET = {json.dumps(report_baseline_not_set, ensure_ascii=False)};
 const REPORT_BASELINE_PREFIX = {json.dumps(report_baseline_prefix, ensure_ascii=False)};
 const REPORT_ITEM_SUFFIX = {json.dumps(report_item_suffix, ensure_ascii=False)};
+const REPORT_COUNT_UNIT = {json.dumps(report_text(" 件", " paints"), ensure_ascii=False)};
 const REPORT_PREVIEW_3D_LABEL = {json.dumps(report_text("プレビュー", "Preview"), ensure_ascii=False)};
 const REPORT_PREVIEW_3D_TITLE = {json.dumps(report_text("Livery Viewer for FH6でこのペイントを3D表示します。Viewerの「前のペイント」「次のペイント」で、今の並び順のまま続けて見られます。", "Open this paint in 3D with Livery Viewer for FH6. In the Viewer, use Previous and Next to go through the paints in the current order."), ensure_ascii=False)};
 
@@ -18949,6 +18999,7 @@ function refreshFilteredView(options = {{}}) {{
 
   const stateSummary = collectCardStateSummary();
   document.getElementById("visibleCount").textContent = visible;
+  updateResultCount(visible);
   document.getElementById("emptyState").classList.toggle("show", visible === 0);
   document.getElementById("keepCount").textContent = stateSummary.keep;
   document.getElementById("deleteCount").textContent = stateSummary.deleted;
@@ -19077,6 +19128,7 @@ function refreshLiveSearchView() {{
   syncLiveSearchLayout();
   const visibleCount = document.getElementById("visibleCount");
   if (visibleCount) visibleCount.textContent = String(visible);
+  updateResultCount(visible);
   document.getElementById("emptyState")?.classList.toggle("show", visible === 0);
   renderActiveFilterChips();
   updateMobileFilterSummary();
@@ -22158,6 +22210,7 @@ multiFilterSelects.forEach(select => select.addEventListener("change", () => {{
 }}));
 sortOrder.addEventListener("change", applyAndPersist);
 
+document.getElementById("emptyStateClear").addEventListener("click", () => document.getElementById("clearFilters").click());
 document.getElementById("clearFilters").addEventListener("click", () => {{
   q.value = "";
   multiFilterSelects.forEach(select => setFilterValues(select, []));
@@ -23170,6 +23223,15 @@ function renderActiveFilterChips() {{
     close.addEventListener("click", () => {{ item.remover(); applyAndPersist(); }});
     chip.append(label, close);
     host.appendChild(chip);
+  }});
+}}
+
+// 検索欄の隣に、表示中の件数を出します（絞り込んでいるときは「表示中 / 全体」）。
+function updateResultCount(visible) {{
+  const filtered = visible !== cards.length, number = value => value.toLocaleString("en-US");
+  document.querySelectorAll("[data-result-count]").forEach(label => {{
+    label.textContent = `${{filtered ? `${{number(visible)}} / ` : ""}}${{number(cards.length)}}${{REPORT_COUNT_UNIT}}`;
+    label.classList.toggle("is-filtered", filtered);
   }});
 }}
 

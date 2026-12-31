@@ -519,6 +519,8 @@ REPORT_TEXT = {
     "最初の未完了車種へ": "First unfinished vehicle",
     "前の未完了車種へ": "Previous unfinished vehicle",
     "次の未完了車種へ": "Next unfinished vehicle",
+    "いま表示しているペイントの件数 / 全体の件数": "Paints shown now / all paints",
+    "絞り込みを解除": "Clear Filters",
     "連続整理: OFF": "Sequential review: OFF",
     "連続整理: ON": "Sequential review: ON",
     "Nキーでも次の未決定へ移動できます。未完了車種は現在の表示順を基準に先頭 / 前 / 次へ移動でき、Vキーで次、Shift+Vで前へ移動します。連続整理オン時はK/Dのあと自動で次へ進みます。": "N also moves to the next undecided card. Unfinished vehicles can be moved to first / previous / next in the current display order; V moves next and Shift+V moves previous. With Sequential review ON, K/D automatically advances to the next card.",
